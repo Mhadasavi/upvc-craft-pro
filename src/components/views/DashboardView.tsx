@@ -1,6 +1,7 @@
-import React, { useState, useMemo, useRef } from 'react';
-import { Customer, Invoice, PaymentRecord, Quotation, QuotationStatus } from '../../types';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus } from '../../types';
 import { formatINR } from '../../utils/calculations';
+import { getScopedKey } from '../../utils/storage';
 import { CutListModal } from '../modals/CutListModal';
 import { CustomerModal } from '../modals/CustomerModal';
 import { RecordPaymentModal } from '../modals/RecordPaymentModal';
@@ -38,12 +39,17 @@ interface DashboardViewProps {
   quotations: Quotation[];
   customers: Customer[];
   invoices?: Invoice[];
+  businessProfile?: BusinessProfile;
+  isProfileHydrating?: boolean;
   searchQuery?: string;
   onNavigateNewQuote: () => void;
   onViewQuote: (quote: Quotation) => void;
   onSendWhatsApp: (quote: Quotation) => void;
-  onNavigateTab?: (tab: 'dashboard' | 'new-quotation' | 'create-invoice' | 'quotations' | 'invoices' | 'customers' | 'products-rates' | 'settings') => void;
+  onNavigateTab?: (tab: 'dashboard' | 'new-quotation' | 'create-invoice' | 'quotations' | 'invoices' | 'customers' | 'products-rates' | 'settings' | 'admin') => void;
+  onOpenShopSettings?: () => void;
   onAddNewCustomer?: (customer: Customer) => void;
+  onUpdateCustomer?: (customer: Customer) => void;
+  onDeleteCustomer?: (customerId: string) => void;
   onAddPayment?: (invoiceId: string, payment: PaymentRecord) => void;
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
   onConvertToInvoice?: (quote: Quotation) => void;
@@ -53,12 +59,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   quotations,
   customers,
   invoices = [],
+  businessProfile,
+  isProfileHydrating = false,
   searchQuery: externalSearchQuery,
   onNavigateNewQuote,
   onViewQuote,
   onSendWhatsApp,
   onNavigateTab,
+  onOpenShopSettings,
   onAddNewCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
   onAddPayment,
   onUpdateQuoteStatus,
   onConvertToInvoice,
@@ -73,6 +84,59 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | QuotationStatus>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7days' | '30days' | 'thisMonth'>('all');
   const { t, language } = useLanguage();
+
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(getScopedKey('upvc_onboarding_dismissed')) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const onboardingSteps = useMemo(() => {
+    if (!businessProfile) return [];
+    return [
+      {
+        label: language === 'hi' ? 'फ़ोन एवं पता जोड़ें' : 'Shop Address & Phone',
+        done: Boolean(businessProfile.mobile?.trim() && businessProfile.address?.trim()),
+      },
+      {
+        label: language === 'hi' ? 'GSTIN नंबर' : 'GSTIN Registration',
+        done: Boolean(businessProfile.gstin?.trim()),
+      },
+      {
+        label: language === 'hi' ? 'बैंक एवं UPI विवरण' : 'Bank & UPI Details',
+        done: Boolean(businessProfile.bankName?.trim() || businessProfile.upiId?.trim()),
+      },
+      {
+        label: language === 'hi' ? 'कंपनी लोगो' : 'Company Logo',
+        done: Boolean(businessProfile.companyLogoUrl || businessProfile.logoUrl),
+      },
+    ];
+  }, [businessProfile, language]);
+
+  const completedOnboardingCount = onboardingSteps.filter((s) => s.done).length;
+  const showOnboardingCard =
+    !isProfileHydrating &&
+    Boolean(businessProfile) &&
+    !onboardingDismissed &&
+    completedOnboardingCount < onboardingSteps.length;
+
+  useEffect(() => {
+    if (!isProfileHydrating && onboardingSteps.length > 0 && completedOnboardingCount === onboardingSteps.length && !onboardingDismissed) {
+      setOnboardingDismissed(true);
+      try {
+        localStorage.setItem(getScopedKey('upvc_onboarding_dismissed'), 'true');
+      } catch {}
+    }
+  }, [isProfileHydrating, onboardingSteps.length, completedOnboardingCount, onboardingDismissed]);
+
+  const handleDismissOnboarding = () => {
+    setOnboardingDismissed(true);
+    try {
+      localStorage.setItem(getScopedKey('upvc_onboarding_dismissed'), 'true');
+    } catch {}
+  };
 
   // Ref to scroll to sections
   const recentQuotesRef = useRef<HTMLDivElement>(null);
@@ -232,7 +296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] mx-auto p-4 sm:p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-6">
       {/* 1. Compact Welcome Banner */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 py-2 border-b border-slate-200/80 dark:border-slate-800">
         <div>
@@ -251,6 +315,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <span>{t('dashboard.newQuoteBtn')}</span>
         </button>
       </div>
+
+      {/* Onboarding Checklist for New Shops */}
+      {showOnboardingCard && (
+        <div className="bg-gradient-to-r from-blue-50 via-indigo-50/70 to-white dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 rounded-2xl border border-blue-200 dark:border-blue-800/60 p-5 shadow-xs flex flex-col gap-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {language === 'hi' ? 'अपनी वर्कशॉप प्रोफ़ाइल पूरी करें' : 'Complete Your Workshop Setup'}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  {completedOnboardingCount} of {onboardingSteps.length} details ready — these appear on your printed Quotations &amp; GST Invoices
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {(onOpenShopSettings || onNavigateTab) && (
+                <button
+                  type="button"
+                  onClick={() => (onOpenShopSettings ? onOpenShopSettings() : onNavigateTab?.('settings'))}
+                  className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span>{language === 'hi' ? 'सेटिंग्स खोलें' : 'Complete Shop Settings'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDismissOnboarding}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800 cursor-pointer"
+                title="Dismiss checklist"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {onboardingSteps.map((step) => (
+              <div
+                key={step.label}
+                className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                  step.done
+                    ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-white dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {step.done ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <Clock className="w-4 h-4 text-amber-500 shrink-0" />
+                )}
+                <span className="truncate">{step.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 2. Four Actionable Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -817,7 +943,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-400 font-semibold uppercase text-[11px] border-b border-slate-200 dark:border-slate-800">
                 <th className="py-3 px-4">Quote Ref</th>
-                <th className="py-3 px-4">Customer &amp; Project</th>
+                <th className="py-3 px-4">Customer</th>
                 <th className="py-3 px-4">Date</th>
                 <th className="py-3 px-4 text-center">Items (Qty)</th>
                 <th className="py-3 px-4 text-right">Area (Sq.Ft)</th>
@@ -894,10 +1020,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-grid grid-cols-3 items-center justify-items-center gap-1.5">
                           <button
                             onClick={() => onViewQuote(q)}
-                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/20 rounded-lg transition-colors"
+                            className="w-7 h-7 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/20 rounded-lg transition-colors cursor-pointer"
                             title="Open in Builder"
                             type="button"
                           >
@@ -905,21 +1031,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </button>
                           <button
                             onClick={() => onSendWhatsApp(q)}
-                            className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/20 rounded-lg transition-colors"
+                            className="w-7 h-7 flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/20 rounded-lg transition-colors cursor-pointer"
                             title="Share on WhatsApp"
                             type="button"
                           >
                             <MessageSquare className="w-4 h-4" />
                           </button>
-                          {q.status === 'confirmed' && (
+                          {q.status === 'confirmed' ? (
                             <button
                               onClick={() => setCutListQuote(q)}
-                              className="p-1.5 text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 rounded-lg transition-colors"
+                              className="w-7 h-7 flex items-center justify-center text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 rounded-lg transition-colors cursor-pointer"
                               title="Workshop Cut-List"
                               type="button"
                             >
                               <Scissors className="w-4 h-4" />
                             </button>
+                          ) : (
+                            <span className="w-7 h-7 inline-block" aria-hidden="true" />
                           )}
                         </div>
                       </td>
@@ -956,6 +1084,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onAddNewCustomer(c);
             setIsCustomerModalOpen(false);
           }}
+          onUpdateCustomer={onUpdateCustomer}
+          onDeleteCustomer={onDeleteCustomer}
         />
       )}
 

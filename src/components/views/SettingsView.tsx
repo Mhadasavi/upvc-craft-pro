@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AppSettings,
   BusinessProfile,
@@ -7,8 +7,10 @@ import {
   Quotation,
   QuotationNumberFormat,
   MeasurementUnit,
+  ProfileBrandOption,
   ProfileFoilColor,
 } from '../../types';
+import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import {
   Settings,
   Save,
@@ -49,6 +51,7 @@ import {
 } from '../../utils/calculations';
 import { exportDatabaseBackup, clearAllStorageData } from '../../utils/storage';
 import { ThemeMode } from '../../utils/theme';
+import { parseGstinStructure } from '../../utils/gstLookup';
 
 type SettingsTab = 'quotation' | 'invoice' | 'product' | 'customer' | 'shop';
 
@@ -82,6 +85,52 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsData, setSettingsData] = useState<AppSettings>(appSettings);
   const [isSaved, setIsSaved] = useState(false);
   const { language, setLanguage, t } = useLanguage();
+  const isProfileDirtyRef = useRef(false);
+  const profileDataRef = useRef<BusinessProfile>(profileData);
+  profileDataRef.current = profileData;
+  const [newBrandInput, setNewBrandInput] = useState('');
+  const [newBrandFoil, setNewBrandFoil] = useState<ProfileFoilColor>('white');
+
+  const configuredBrands: ProfileBrandOption[] =
+    settingsData.product.profileBrands && settingsData.product.profileBrands.length > 0
+      ? settingsData.product.profileBrands
+      : DEFAULT_PROFILE_BRANDS;
+
+  const handleAddBrandInSettings = () => {
+    const trimmed = newBrandInput.trim();
+    if (!trimmed) return;
+    if (configuredBrands.some((b) => b.name.toLowerCase() === trimmed.toLowerCase())) {
+      handleProductSettingChange('defaultProfileBrand', trimmed);
+      setNewBrandInput('');
+      return;
+    }
+    const created: ProfileBrandOption = {
+      id: `brand-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      series: '60mm Series',
+      foilColor: newBrandFoil,
+    };
+    setSettingsData((prev) => ({
+      ...prev,
+      product: {
+        ...prev.product,
+        profileBrands: [...configuredBrands, created],
+        defaultProfileBrand: created.name,
+        defaultColorFoil: created.foilColor,
+      },
+    }));
+    setNewBrandInput('');
+  };
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (!isProfileDirtyRef.current) {
+      setProfileData(profile);
+    }
+  }, [profile]);
 
   const handleExportBackup = () => {
     const jsonStr = exportDatabaseBackup();
@@ -112,7 +161,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   });
 
   const handleProfileChange = (field: keyof BusinessProfile, value: any) => {
-    setProfileData((prev) => ({ ...prev, [field]: value }));
+    isProfileDirtyRef.current = true;
+    setProfileData((prev) => {
+      const next = { ...prev, [field]: value };
+      profileDataRef.current = next;
+      return next;
+    });
   };
 
   const handleCompanyLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -126,7 +180,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       reader.onload = (uploadEvent) => {
         const dataUrl = uploadEvent.target?.result as string;
         if (dataUrl) {
-          const updated = { ...profileData, companyLogoUrl: dataUrl };
+          const updated = { ...profileDataRef.current, companyLogoUrl: dataUrl };
+          isProfileDirtyRef.current = false;
+          profileDataRef.current = updated;
           setProfileData(updated);
           onUpdateProfile(updated);
         }
@@ -136,7 +192,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRemoveCompanyLogo = () => {
-    const updated = { ...profileData, companyLogoUrl: undefined };
+    const updated = { ...profileDataRef.current, companyLogoUrl: undefined };
+    isProfileDirtyRef.current = false;
+    profileDataRef.current = updated;
     setProfileData(updated);
     onUpdateProfile(updated);
   };
@@ -152,7 +210,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       reader.onload = (uploadEvent) => {
         const dataUrl = uploadEvent.target?.result as string;
         if (dataUrl) {
-          const updated = { ...profileData, avatarUrl: dataUrl, logoUrl: dataUrl };
+          const updated = { ...profileDataRef.current, avatarUrl: dataUrl, logoUrl: dataUrl };
+          isProfileDirtyRef.current = false;
+          profileDataRef.current = updated;
           setProfileData(updated);
           onUpdateProfile(updated);
         }
@@ -162,7 +222,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleRemoveUserAvatar = () => {
-    const updated = { ...profileData, avatarUrl: undefined, logoUrl: undefined };
+    const updated = { ...profileDataRef.current, avatarUrl: undefined, logoUrl: undefined };
+    isProfileDirtyRef.current = false;
+    profileDataRef.current = updated;
     setProfileData(updated);
     onUpdateProfile(updated);
   };
@@ -209,7 +271,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    onUpdateProfile(profileData);
+    isProfileDirtyRef.current = false;
+    onUpdateProfile(profileDataRef.current);
     onUpdateAppSettings(settingsData);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
@@ -300,7 +363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   ];
 
   return (
-    <div className="max-w-[1520px] mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -989,12 +1052,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div>
                 <label className="font-bold text-slate-800 block mb-1">Default Profile Brand</label>
-                <input
-                  type="text"
+                <select
                   value={settingsData.product.defaultProfileBrand}
-                  onChange={(e) => handleProductSettingChange('defaultProfileBrand', e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+                  onChange={(e) => {
+                    const selectedName = e.target.value;
+                    const match = configuredBrands.find((b) => b.name === selectedName);
+                    setSettingsData((prev) => ({
+                      ...prev,
+                      product: {
+                        ...prev.product,
+                        defaultProfileBrand: selectedName,
+                        defaultColorFoil: match ? match.foilColor : prev.product.defaultColorFoil,
+                      },
+                    }));
+                  }}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+                >
+                  {configuredBrands.map((b) => (
+                    <option key={b.id} value={b.name}>
+                      {b.name}
+                    </option>
+                  ))}
+                  {!configuredBrands.some((b) => b.name === settingsData.product.defaultProfileBrand) && (
+                    <option value={settingsData.product.defaultProfileBrand}>
+                      {settingsData.product.defaultProfileBrand}
+                    </option>
+                  )}
+                </select>
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <input
+                    type="text"
+                    placeholder="Add new brand (e.g. Rehau Euro 60)"
+                    value={newBrandInput}
+                    onChange={(e) => setNewBrandInput(e.target.value)}
+                    className="flex-1 min-w-[160px] h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <select
+                    value={newBrandFoil}
+                    onChange={(e) => setNewBrandFoil(e.target.value as ProfileFoilColor)}
+                    className="h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="white">White</option>
+                    <option value="wooden">Wooden</option>
+                    <option value="grey">Grey</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleAddBrandInSettings}
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -1050,7 +1160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Site Fitting &amp; Fix (₹/sq.ft)</label>
+                  <label className="font-bold text-slate-800 block mb-1">Installation Charges (₹/sq.ft)</label>
                   <input
                     type="number"
                     value={settingsData.product.siteFittingRatePerSqFt}
@@ -1408,9 +1518,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <label className="font-bold text-slate-800 block mb-1">Official GSTIN Number</label>
                     <input
                       type="text"
+                      maxLength={15}
+                      placeholder="e.g. 09ABCDE1234F1Z5"
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                       value={profileData.gstin}
-                      onChange={(e) => handleProfileChange('gstin', e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        const cleanGstin = e.target.value.toUpperCase().replace(/\s+/g, '').slice(0, 15);
+                        const gstStruct = cleanGstin.length >= 2 ? parseGstinStructure(cleanGstin) : null;
+                        isProfileDirtyRef.current = true;
+                        setProfileData((prev) => {
+                          const next = {
+                            ...prev,
+                            gstin: cleanGstin,
+                            state:
+                              gstStruct && (!prev.state || prev.state === 'Maharashtra') && gstStruct.stateCode !== '27'
+                                ? gstStruct.stateName
+                                : prev.state,
+                          };
+                          profileDataRef.current = next;
+                          return next;
+                        });
+                      }}
                     />
                   </div>
                 </div>
@@ -1422,6 +1550,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="w-full p-2.5 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     value={profileData.address}
                     onChange={(e) => handleProfileChange('address', e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">City</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Ghaziabad / Noida"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      value={profileData.city}
+                      onChange={(e) => handleProfileChange('city', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">State</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Uttar Pradesh"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      value={profileData.state}
+                      onChange={(e) => handleProfileChange('state', e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">PIN Code</label>
+                    <input
+                      type="text"
+                      maxLength={10}
+                      placeholder="e.g. 201009"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      value={profileData.pinCode}
+                      onChange={(e) => handleProfileChange('pinCode', e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Shop Email Address</label>
+                  <input
+                    type="email"
+                    placeholder="e.g. workshop@company.com"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    value={profileData.email}
+                    onChange={(e) => handleProfileChange('email', e.target.value)}
                   />
                 </div>
               </div>

@@ -1,5 +1,7 @@
 import {
+  DimensionDisplayMode,
   MeasurementUnit,
+  PricingMode,
   QuotationItem,
   WorkshopCutItem,
   Quotation,
@@ -54,12 +56,58 @@ export function formatDimension(widthInches: number, heightInches: number): {
 }
 
 /**
+ * Format item dimensions according to selected print dimension display mode
+ */
+export function getItemDimensionDisplays(
+  item: Pick<QuotationItem, 'unit' | 'rawWidth' | 'rawHeight' | 'widthInInches' | 'heightInInches'>,
+  mode: DimensionDisplayMode = 'in-mm'
+): { primary: string; secondary?: string; parts: string[] } {
+  const wIn = item.unit === 'in' ? item.rawWidth : Math.round(item.widthInInches * 100) / 100;
+  const hIn = item.unit === 'in' ? item.rawHeight : Math.round(item.heightInInches * 100) / 100;
+  const wMm = item.unit === 'mm' ? Math.round(item.rawWidth) : Math.round(item.widthInInches * 25.4);
+  const hMm = item.unit === 'mm' ? Math.round(item.rawHeight) : Math.round(item.heightInInches * 25.4);
+  const wFt = item.unit === 'ft' ? item.rawWidth : Math.round((item.widthInInches / 12) * 100) / 100;
+  const hFt = item.unit === 'ft' ? item.rawHeight : Math.round((item.heightInInches / 12) * 100) / 100;
+
+  const inStr = `${wIn}" × ${hIn}"`;
+  const mmStr = `${wMm} × ${hMm} mm`;
+  const ftStr = `${wFt} ft × ${hFt} ft`;
+
+  switch (mode) {
+    case 'in':
+      return { primary: inStr, parts: [inStr] };
+    case 'mm':
+      return { primary: mmStr, parts: [mmStr] };
+    case 'ft':
+      return { primary: ftStr, parts: [ftStr] };
+    case 'all':
+      return { primary: inStr, secondary: `${mmStr} • ${ftStr}`, parts: [inStr, mmStr, ftStr] };
+    case 'in-mm':
+    default:
+      return { primary: inStr, secondary: mmStr, parts: [inStr, mmStr] };
+  }
+}
+
+/**
  * Calculate area in square feet
  */
 export function calculateAreaSqFt(widthInches: number, heightInches: number): number {
   if (widthInches <= 0 || heightInches <= 0) return 0;
   const area = (widthInches * heightInches) / 144;
   return Math.round(area * 100) / 100;
+}
+
+/**
+ * Compute per-unit hardware cost from selected hardware accessories
+ */
+export function getHardwareCostPerUnit(accessories: {
+  heavyDutyRollers?: boolean;
+  crescentLock?: boolean;
+}): number {
+  let cost = 0;
+  if (accessories.heavyDutyRollers) cost += 300;
+  if (accessories.crescentLock) cost += 300;
+  return cost;
 }
 
 /**
@@ -76,7 +124,9 @@ export function calculateItemCost(
     steelReinforcement: boolean;
     georgianBars: boolean;
   },
-  customFittingCostPerSqFt?: number
+  customFittingCostPerSqFt?: number,
+  pricingMode: PricingMode = 'auto',
+  fixedUnitPrice?: number
 ): {
   materialBase: number;
   hardwareTotal: number;
@@ -86,10 +136,26 @@ export function calculateItemCost(
   gstAmount: number;
   totalWithGst: number;
 } {
+  if (pricingMode === 'fixed_unit' && fixedUnitPrice !== undefined && !isNaN(fixedUnitPrice)) {
+    const unitPrice = Math.max(0, fixedUnitPrice);
+    const subtotal = Math.round(unitPrice * quantity * 100) / 100;
+    const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
+    const totalWithGst = Math.round((subtotal + gstAmount) * 100) / 100;
+    return {
+      materialBase: subtotal,
+      hardwareTotal: 0,
+      fittingTotal: 0,
+      meshTotal: 0,
+      subtotal,
+      gstAmount,
+      totalWithGst,
+    };
+  }
+
   const totalArea = areaPerUnitSqFt * quantity;
 
   // Base profile + glass rate per sq.ft
-  let effectiveRate = ratePerSqFt;
+  let effectiveRate = Math.max(0, ratePerSqFt);
   if (accessories.steelReinforcement) {
     effectiveRate += 15; // Extra heavy GI reinforcement
   }
@@ -215,7 +281,11 @@ export function generateWhatsAppMessage(
         `${idx + 1}. *${item.name}* (${item.locationTag || 'General'})\n` +
         `   Size: ${item.widthInInches}" × ${item.heightInInches}" | Qty: ${item.quantity}\n` +
         `   Glass: ${item.glassPackage}\n` +
-        `   Rate: ₹${item.ratePerSqFt}/sq.ft | Amt: ₹${item.itemTotal.toLocaleString('en-IN')}`
+        `   Rate: ${
+          item.pricingMode === 'fixed_unit'
+            ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit (Fixed)`
+            : `₹${item.ratePerSqFt}/sq.ft`
+        } | Amt: ₹${item.itemTotal.toLocaleString('en-IN')}`
     )
     .join('\n\n');
 

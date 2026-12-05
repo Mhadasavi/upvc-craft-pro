@@ -1,13 +1,27 @@
 -- ==============================================================================
--- uPVC Craft Pro — Supabase PostgreSQL Schema Migration
+-- uPVC Craft Pro — Multi-Tenant Supabase PostgreSQL Schema
+-- Run this ENTIRE script once in Supabase Dashboard -> SQL Editor -> New Query
 -- ==============================================================================
 
 -- Enable UUID extension
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- 1. Customers Table
-CREATE TABLE IF NOT EXISTS customers (
+-- 0. User Profiles & Role Access Table
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  shop_name TEXT NOT NULL,
+  role TEXT CHECK (role IN ('super_admin', 'user')) DEFAULT 'user',
+  status TEXT CHECK (status IN ('active', 'pending', 'suspended')) DEFAULT 'active',
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 1. Customers Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.customers (
   id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
   name TEXT NOT NULL,
   company_name TEXT,
   mobile TEXT NOT NULL,
@@ -15,31 +29,39 @@ CREATE TABLE IF NOT EXISTS customers (
   address TEXT NOT NULL,
   city TEXT NOT NULL,
   gstin VARCHAR(15),
+  shipping_address TEXT,
+  shipping_city TEXT,
+  shipping_state TEXT,
+  same_as_billing BOOLEAN DEFAULT true,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 2. Quotations Table
-CREATE TABLE IF NOT EXISTS quotations (
+-- 2. Quotations Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.quotations (
   id TEXT PRIMARY KEY,
-  quote_number TEXT UNIQUE NOT NULL,
-  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  quote_number TEXT NOT NULL,
+  customer_id TEXT REFERENCES public.customers(id) ON DELETE SET NULL,
+  customer_snapshot JSONB,
   date TEXT NOT NULL,
   valid_until TEXT NOT NULL,
   status TEXT CHECK (status IN ('draft', 'sent', 'confirmed', 'invoiced')) DEFAULT 'draft',
   notes TEXT,
   delivery_timeline TEXT DEFAULT '7-10 Working Days',
   payment_terms TEXT DEFAULT '50% Advance, 40% Dispatch, 10% Handover',
+  extra_charges JSONB DEFAULT '[]'::jsonb,
   subtotal NUMERIC(12, 2) NOT NULL DEFAULT 0,
   gst_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
   grand_total NUMERIC(12, 2) NOT NULL DEFAULT 0,
   total_area_sqft NUMERIC(10, 2) NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ DEFAULT now()
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (user_id, quote_number)
 );
 
 -- 3. Quotation Line Items (Engineering & CAD Data)
-CREATE TABLE IF NOT EXISTS quotation_items (
+CREATE TABLE IF NOT EXISTS public.quotation_items (
   id TEXT PRIMARY KEY,
-  quotation_id TEXT REFERENCES quotations(id) ON DELETE CASCADE,
+  quotation_id TEXT REFERENCES public.quotations(id) ON DELETE CASCADE,
   item_number INT NOT NULL,
   name TEXT NOT NULL,
   location_tag TEXT,
@@ -71,13 +93,15 @@ CREATE TABLE IF NOT EXISTS quotation_items (
   reinforcement_thickness TEXT
 );
 
--- 4. Invoices Table
-CREATE TABLE IF NOT EXISTS invoices (
+-- 4. Invoices Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.invoices (
   id TEXT PRIMARY KEY,
-  invoice_number TEXT UNIQUE NOT NULL,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  invoice_number TEXT NOT NULL,
   quotation_id TEXT,
   quote_number TEXT,
-  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_id TEXT REFERENCES public.customers(id) ON DELETE SET NULL,
+  customer_snapshot JSONB,
   date TEXT NOT NULL,
   due_date TEXT NOT NULL,
   total_amount NUMERIC(12, 2) NOT NULL,
@@ -85,13 +109,15 @@ CREATE TABLE IF NOT EXISTS invoices (
   balance_due NUMERIC(12, 2) NOT NULL,
   status TEXT CHECK (status IN ('pending', 'partially_paid', 'paid', 'cancelled')) DEFAULT 'pending',
   notes TEXT,
-  created_at TIMESTAMPTZ DEFAULT now()
+  extra_charges JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (user_id, invoice_number)
 );
 
 -- 5. Invoice Line Items
-CREATE TABLE IF NOT EXISTS invoice_items (
+CREATE TABLE IF NOT EXISTS public.invoice_items (
   id TEXT PRIMARY KEY,
-  invoice_id TEXT REFERENCES invoices(id) ON DELETE CASCADE,
+  invoice_id TEXT REFERENCES public.invoices(id) ON DELETE CASCADE,
   item_number INT NOT NULL,
   name TEXT NOT NULL,
   location_tag TEXT,
@@ -124,9 +150,9 @@ CREATE TABLE IF NOT EXISTS invoice_items (
 );
 
 -- 6. Milestone Payments Table
-CREATE TABLE IF NOT EXISTS invoice_payments (
+CREATE TABLE IF NOT EXISTS public.invoice_payments (
   id TEXT PRIMARY KEY,
-  invoice_id TEXT REFERENCES invoices(id) ON DELETE CASCADE,
+  invoice_id TEXT REFERENCES public.invoices(id) ON DELETE CASCADE,
   amount NUMERIC(12, 2) NOT NULL,
   payment_date TEXT NOT NULL,
   payment_mode TEXT CHECK (payment_mode IN ('UPI', 'NEFT', 'Cash', 'Cheque')),
@@ -135,18 +161,20 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 7. Master Rate Sheet Table
-CREATE TABLE IF NOT EXISTS rate_sheet_items (
+-- 7. Master Rate Sheet Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.rate_sheet_items (
   id TEXT PRIMARY KEY,
-  typology_id TEXT UNIQUE NOT NULL,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  typology_id TEXT NOT NULL,
   name TEXT NOT NULL,
   base_rate_per_sqft NUMERIC(10, 2) NOT NULL,
-  category TEXT NOT NULL
+  category TEXT NOT NULL,
+  UNIQUE (user_id, typology_id)
 );
 
--- 8. Business Profile Table
-CREATE TABLE IF NOT EXISTS business_profile (
-  id INT PRIMARY KEY DEFAULT 1,
+-- 8. Business Profile Table (One Per User)
+CREATE TABLE IF NOT EXISTS public.business_profile (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
   shop_name TEXT NOT NULL,
   tagline TEXT,
   owner_name TEXT NOT NULL,
@@ -164,12 +192,23 @@ CREATE TABLE IF NOT EXISTS business_profile (
   upi_id TEXT,
   rate_tier TEXT DEFAULT 'Standard Commercial',
   terms_and_conditions JSONB DEFAULT '[]'::jsonb,
+  logo_url TEXT,
+  company_logo_url TEXT,
+  avatar_url TEXT,
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
--- 9. Custom Verified GST Registry Table
-CREATE TABLE IF NOT EXISTS custom_gst_registry (
-  gstin VARCHAR(15) PRIMARY KEY,
+-- 9. Application Settings Table (One Per User)
+CREATE TABLE IF NOT EXISTS public.app_settings (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ DEFAULT now()
+);
+
+-- 10. Custom Verified GST Registry Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.custom_gst_registry (
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  gstin VARCHAR(15) NOT NULL,
   company_name TEXT NOT NULL,
   trade_name TEXT,
   name TEXT,
@@ -180,52 +219,180 @@ CREATE TABLE IF NOT EXISTS custom_gst_registry (
   mobile TEXT,
   email TEXT,
   tax_payer_type TEXT,
-  created_at TIMESTAMPTZ DEFAULT now()
+  created_at TIMESTAMPTZ DEFAULT now(),
+  PRIMARY KEY (user_id, gstin)
 );
 
 -- Performance Indexes
-CREATE INDEX IF NOT EXISTS idx_quotations_customer_id ON quotations(customer_id);
-CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices(customer_id);
-CREATE INDEX IF NOT EXISTS idx_invoices_quotation_id ON invoices(quotation_id);
-CREATE INDEX IF NOT EXISTS idx_quotation_items_qid ON quotation_items(quotation_id);
-CREATE INDEX IF NOT EXISTS idx_invoice_items_invid ON invoice_items(invoice_id);
-CREATE INDEX IF NOT EXISTS idx_invoice_payments_invid ON invoice_payments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_customers_user_id ON public.customers(user_id);
+CREATE INDEX IF NOT EXISTS idx_quotations_user_id ON public.quotations(user_id);
+CREATE INDEX IF NOT EXISTS idx_quotations_customer_id ON public.quotations(customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_user_id ON public.invoices(user_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON public.invoices(customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_quotation_id ON public.invoices(quotation_id);
+CREATE INDEX IF NOT EXISTS idx_quotation_items_qid ON public.quotation_items(quotation_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_items_invid ON public.invoice_items(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_invid ON public.invoice_payments(invoice_id);
+CREATE INDEX IF NOT EXISTS idx_rate_sheet_user_id ON public.rate_sheet_items(user_id);
+
+-- Auto-create Profile Row on User Signup
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+  INSERT INTO public.profiles (id, email, full_name, shop_name, role, status)
+  VALUES (
+    NEW.id,
+    COALESCE(NEW.email, ''),
+    COALESCE(NEW.raw_user_meta_data->>'full_name', 'Shop Owner'),
+    COALESCE(NEW.raw_user_meta_data->>'shop_name', 'My uPVC Workshop'),
+    'user',
+    'active'
+  )
+  ON CONFLICT (id) DO NOTHING;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+  AFTER INSERT ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- Backfill profiles for any users who signed up before this schema ran
+INSERT INTO public.profiles (id, email, full_name, shop_name, role, status)
+SELECT
+  u.id,
+  COALESCE(u.email, ''),
+  COALESCE(u.raw_user_meta_data->>'full_name', 'Shop Owner'),
+  COALESCE(u.raw_user_meta_data->>'shop_name', 'My uPVC Workshop'),
+  'user',
+  'active'
+FROM auth.users u
+ON CONFLICT (id) DO NOTHING;
 
 -- Enable Row Level Security (RLS)
-ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
-ALTER TABLE quotations ENABLE ROW LEVEL SECURITY;
-ALTER TABLE quotation_items ENABLE ROW LEVEL SECURITY;
-ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
-ALTER TABLE invoice_items ENABLE ROW LEVEL SECURITY;
-ALTER TABLE invoice_payments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE rate_sheet_items ENABLE ROW LEVEL SECURITY;
-ALTER TABLE business_profile ENABLE ROW LEVEL SECURITY;
-ALTER TABLE custom_gst_registry ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quotations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quotation_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoice_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoice_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rate_sheet_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.business_profile ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.custom_gst_registry ENABLE ROW LEVEL SECURITY;
 
--- Default open policies for authenticated/anon shop access (customize as needed)
-CREATE POLICY "Allow public read customers" ON customers FOR SELECT USING (true);
-CREATE POLICY "Allow public write customers" ON customers FOR ALL USING (true);
+-- Phase 2 Admin Security Helpers (SECURITY DEFINER avoids RLS recursion on profiles)
+CREATE OR REPLACE FUNCTION public.is_super_admin()
+RETURNS BOOLEAN AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = auth.uid() AND role = 'super_admin' AND status = 'active'
+  );
+$$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
 
-CREATE POLICY "Allow public read quotations" ON quotations FOR SELECT USING (true);
-CREATE POLICY "Allow public write quotations" ON quotations FOR ALL USING (true);
+-- Prevent non-admin users from changing their own role or status via browser API
+CREATE OR REPLACE FUNCTION public.protect_profile_role_status()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF (NEW.role IS DISTINCT FROM OLD.role OR NEW.status IS DISTINCT FROM OLD.status) THEN
+    IF auth.uid() IS NOT NULL AND NOT public.is_super_admin() THEN
+      RAISE EXCEPTION 'Only an active super_admin can modify user role or status';
+    END IF;
+  END IF;
+  NEW.updated_at = now();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
-CREATE POLICY "Allow public read quotation_items" ON quotation_items FOR SELECT USING (true);
-CREATE POLICY "Allow public write quotation_items" ON quotation_items FOR ALL USING (true);
+DROP TRIGGER IF EXISTS trg_protect_profile_role_status ON public.profiles;
+CREATE TRIGGER trg_protect_profile_role_status
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW EXECUTE FUNCTION public.protect_profile_role_status();
 
-CREATE POLICY "Allow public read invoices" ON invoices FOR SELECT USING (true);
-CREATE POLICY "Allow public write invoices" ON invoices FOR ALL USING (true);
+-- Aggregate usage stats RPC for Admin Console (returns counts only, never private client rows)
+CREATE OR REPLACE FUNCTION public.admin_get_user_stats()
+RETURNS TABLE (
+  user_id UUID,
+  customer_count BIGINT,
+  quotation_count BIGINT,
+  invoice_count BIGINT
+) AS $$
+BEGIN
+  IF NOT public.is_super_admin() THEN
+    RAISE EXCEPTION 'Forbidden: super_admin access required';
+  END IF;
 
-CREATE POLICY "Allow public read invoice_items" ON invoice_items FOR SELECT USING (true);
-CREATE POLICY "Allow public write invoice_items" ON invoice_items FOR ALL USING (true);
+  RETURN QUERY
+  SELECT
+    p.id AS user_id,
+    (SELECT COUNT(*) FROM public.customers c WHERE c.user_id = p.id) AS customer_count,
+    (SELECT COUNT(*) FROM public.quotations q WHERE q.user_id = p.id) AS quotation_count,
+    (SELECT COUNT(*) FROM public.invoices i WHERE i.user_id = p.id) AS invoice_count
+  FROM public.profiles p;
+END;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public;
 
-CREATE POLICY "Allow public read invoice_payments" ON invoice_payments FOR SELECT USING (true);
-CREATE POLICY "Allow public write invoice_payments" ON invoice_payments FOR ALL USING (true);
+-- Tenant-Isolated & Admin RLS Policies (Idempotent: drop before create)
+DROP POLICY IF EXISTS "Users view own profile" ON public.profiles;
+DROP POLICY IF EXISTS "Users or admin view profiles" ON public.profiles;
+CREATE POLICY "Users or admin view profiles" ON public.profiles FOR SELECT
+  USING (auth.uid() = id OR public.is_super_admin());
 
-CREATE POLICY "Allow public read rate_sheet_items" ON rate_sheet_items FOR SELECT USING (true);
-CREATE POLICY "Allow public write rate_sheet_items" ON rate_sheet_items FOR ALL USING (true);
+DROP POLICY IF EXISTS "Users insert own profile" ON public.profiles;
+CREATE POLICY "Users insert own profile" ON public.profiles FOR INSERT
+  WITH CHECK (auth.uid() = id);
 
-CREATE POLICY "Allow public read business_profile" ON business_profile FOR SELECT USING (true);
-CREATE POLICY "Allow public write business_profile" ON business_profile FOR ALL USING (true);
+DROP POLICY IF EXISTS "Users update own profile" ON public.profiles;
+DROP POLICY IF EXISTS "Users or admin update profiles" ON public.profiles;
+CREATE POLICY "Users or admin update profiles" ON public.profiles FOR UPDATE
+  USING (auth.uid() = id OR public.is_super_admin());
 
-CREATE POLICY "Allow public read custom_gst_registry" ON custom_gst_registry FOR SELECT USING (true);
-CREATE POLICY "Allow public write custom_gst_registry" ON custom_gst_registry FOR ALL USING (true);
+DROP POLICY IF EXISTS "Tenant isolation customers" ON public.customers;
+CREATE POLICY "Tenant isolation customers" ON public.customers FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation quotations" ON public.quotations;
+CREATE POLICY "Tenant isolation quotations" ON public.quotations FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation quotation_items" ON public.quotation_items;
+CREATE POLICY "Tenant isolation quotation_items" ON public.quotation_items FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.quotations q WHERE q.id = quotation_id AND q.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.quotations q WHERE q.id = quotation_id AND q.user_id = auth.uid()));
+
+DROP POLICY IF EXISTS "Tenant isolation invoices" ON public.invoices;
+CREATE POLICY "Tenant isolation invoices" ON public.invoices FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation invoice_items" ON public.invoice_items;
+CREATE POLICY "Tenant isolation invoice_items" ON public.invoice_items FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.invoices i WHERE i.id = invoice_id AND i.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.invoices i WHERE i.id = invoice_id AND i.user_id = auth.uid()));
+
+DROP POLICY IF EXISTS "Tenant isolation invoice_payments" ON public.invoice_payments;
+CREATE POLICY "Tenant isolation invoice_payments" ON public.invoice_payments FOR ALL
+  USING (EXISTS (SELECT 1 FROM public.invoices i WHERE i.id = invoice_id AND i.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.invoices i WHERE i.id = invoice_id AND i.user_id = auth.uid()));
+
+DROP POLICY IF EXISTS "Tenant isolation rate_sheet_items" ON public.rate_sheet_items;
+CREATE POLICY "Tenant isolation rate_sheet_items" ON public.rate_sheet_items FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation business_profile" ON public.business_profile;
+CREATE POLICY "Tenant isolation business_profile" ON public.business_profile FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation app_settings" ON public.app_settings;
+CREATE POLICY "Tenant isolation app_settings" ON public.app_settings FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation custom_gst_registry" ON public.custom_gst_registry;
+CREATE POLICY "Tenant isolation custom_gst_registry" ON public.custom_gst_registry FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_super_admin(), public.admin_get_user_stats() TO authenticated;

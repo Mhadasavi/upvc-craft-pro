@@ -1,0 +1,493 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { AdminUserAccount, AuthUser } from '../types';
+import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
+import { getScopedKey, setActiveStorageUser, STORAGE_KEYS } from '../utils/storage';
+
+interface SignUpParams {
+  email: string;
+  password: string;
+  fullName: string;
+  shopName: string;
+}
+
+interface AuthActionResult {
+  success: boolean;
+  error?: string;
+  info?: string;
+}
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  passwordHash: string;
+  name: string;
+  shopName: string;
+  role: 'super_admin' | 'user';
+  status: 'active' | 'pending' | 'suspended';
+  createdAt: string;
+}
+
+interface AuthContextValue {
+  user: AuthUser | null;
+  loading: boolean;
+  isCloudAuth: boolean;
+  profileSyncWarning: string | null;
+  signIn: (email: string, password: string) => Promise<AuthActionResult>;
+  signUp: (params: SignUpParams) => Promise<AuthActionResult>;
+  signOut: () => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<AuthActionResult>;
+  resendVerificationEmail: (email: string) => Promise<AuthActionResult>;
+  launchDemoSession: () => void;
+  refreshUserProfile: () => Promise<void>;
+}
+
+const LOCAL_USERS_KEY = 'upvc_local_auth_users_v1';
+const LOCAL_SESSION_KEY = 'upvc_local_auth_session_v1';
+
+const DEMO_USER: AuthUser = {
+  id: 'demo-local',
+  email: 'demo@apexupvc.in',
+  name: 'Rajesh Verma',
+  shopName: 'Apex uPVC & Aluminium Fabrications',
+  role: 'super_admin',
+  status: 'active',
+  isLocalMode: true,
+};
+
+async function hashPassword(raw: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const encoded = new TextEncoder().encode(raw);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {}
+  // Simple fallback if WebCrypto is unavailable in non-HTTPS contexts
+  return btoa(unescape(encodeURIComponent(raw)));
+}
+
+function loadLocalUsers(): LocalAccountRecord[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_USERS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalUsers(users: LocalAccountRecord[]): void {
+  try {
+    localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users));
+  } catch {}
+}
+
+export function listLocalUsersForAdmin(): AdminUserAccount[] {
+  const accounts = loadLocalUsers();
+  const countStored = (baseKey: string, uid: string): number => {
+    try {
+      const raw = localStorage.getItem(getScopedKey(baseKey, uid));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  };
+  return accounts.map((a) => ({
+    id: a.id,
+    email: a.email,
+    fullName: a.name,
+    shopName: a.shopName,
+    role: a.role,
+    status: a.status,
+    createdAt: a.createdAt,
+    customerCount: countStored(STORAGE_KEYS.CUSTOMERS, a.id),
+    quotationCount: countStored(STORAGE_KEYS.QUOTATIONS, a.id),
+    invoiceCount: countStored(STORAGE_KEYS.INVOICES, a.id),
+  }));
+}
+
+export function updateLocalUserForAdmin(
+  targetId: string,
+  updates: { role?: 'super_admin' | 'user'; status?: 'active' | 'pending' | 'suspended' }
+): boolean {
+  const accounts = loadLocalUsers();
+  const idx = accounts.findIndex((a) => a.id === targetId);
+  if (idx < 0) return false;
+  accounts[idx] = {
+    ...accounts[idx],
+    ...(updates.role ? { role: updates.role } : {}),
+    ...(updates.status ? { status: updates.status } : {}),
+  };
+  saveLocalUsers(accounts);
+  return true;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [rawSupaUser, setRawSupaUser] = useState<{ id: string; email?: string; user_metadata?: any } | null>(null);
+  const [authSessionChecked, setAuthSessionChecked] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [profileSyncWarning, setProfileSyncWarning] = useState<string | null>(null);
+
+  const applyAuthenticatedUser = useCallback((nextUser: AuthUser | null) => {
+    setActiveStorageUser(nextUser ? nextUser.id : null);
+    setUser(nextUser);
+  }, []);
+
+  // Resolve Supabase Auth session -> AuthUser (with profile role & status)
+  const buildCloudAuthUser = useCallback(async (supaUser: { id: string; email?: string; user_metadata?: any }): Promise<AuthUser | null> => {
+    if (!supabase) return null;
+    const meta = supaUser.user_metadata || {};
+    let role: 'super_admin' | 'user' = 'user';
+    let status: 'active' | 'pending' | 'suspended' = 'active';
+    let fullName = meta.full_name || 'Shop Owner';
+    let shopName = meta.shop_name || 'My uPVC Workshop';
+
+    try {
+      const { data: profileRow, error: profileErr } = await supabase
+        .from('profiles')
+        .select('role, status, full_name, shop_name')
+        .eq('id', supaUser.id)
+        .maybeSingle();
+
+      if (profileErr) {
+        console.warn('[Auth] Failed querying profiles table:', profileErr.message);
+        setProfileSyncWarning(`Profiles query error (${profileErr.code || 'RLS'}): ${profileErr.message}`);
+      } else if (profileRow) {
+        setProfileSyncWarning(null);
+        role = profileRow.role === 'super_admin' ? 'super_admin' : 'user';
+        status = (profileRow.status as AuthUser['status']) || 'active';
+        if (profileRow.full_name) fullName = profileRow.full_name;
+        if (profileRow.shop_name) shopName = profileRow.shop_name;
+      } else {
+        setProfileSyncWarning('Profile row not readable (check public.profiles SELECT RLS policy or GRANT).');
+        // Self-heal missing profile row if user signed up before schema trigger existed
+        await supabase.from('profiles').upsert(
+          {
+            id: supaUser.id,
+            email: supaUser.email || '',
+            full_name: fullName,
+            shop_name: shopName,
+            role: 'user',
+            status: 'active',
+          },
+          { onConflict: 'id', ignoreDuplicates: true }
+        );
+      }
+    } catch (err: any) {
+      console.warn('[Auth] Could not fetch profile metadata:', err);
+      setProfileSyncWarning(err?.message || 'Unexpected error reading profiles table.');
+    }
+
+    return {
+      id: supaUser.id,
+      email: supaUser.email || '',
+      name: fullName,
+      shopName,
+      role,
+      status,
+      isLocalMode: false,
+    };
+  }, []);
+
+  // Initialize Auth Session Listener (synchronous state updates only inside onAuthStateChange)
+  useEffect(() => {
+    let mounted = true;
+
+    if (isSupabaseConfigured && supabase) {
+      const client = supabase;
+      client.auth.getSession().then(({ data }) => {
+        if (!mounted) return;
+        setRawSupaUser(data.session?.user ?? null);
+        setAuthSessionChecked(true);
+      });
+
+      const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+        if (!mounted) return;
+        setRawSupaUser(session?.user ?? null);
+        setAuthSessionChecked(true);
+      });
+
+      return () => {
+        mounted = false;
+        sub.subscription.unsubscribe();
+      };
+    } else {
+      // Local Multi-Account Mode fallback when Supabase .env is not yet configured
+      try {
+        const savedSessionId = localStorage.getItem(LOCAL_SESSION_KEY);
+        if (savedSessionId === DEMO_USER.id) {
+          applyAuthenticatedUser(DEMO_USER);
+        } else if (savedSessionId) {
+          const accounts = loadLocalUsers();
+          const match = accounts.find((a) => a.id === savedSessionId);
+          if (match) {
+            applyAuthenticatedUser({
+              id: match.id,
+              email: match.email,
+              name: match.name,
+              shopName: match.shopName,
+              role: match.role,
+              status: match.status,
+              isLocalMode: true,
+            });
+          } else {
+            localStorage.removeItem(LOCAL_SESSION_KEY);
+            applyAuthenticatedUser(null);
+          }
+        }
+      } catch {
+        applyAuthenticatedUser(null);
+      }
+      setLoading(false);
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, [applyAuthenticatedUser]);
+
+  // Hydrate cloud profile (role & status) safely outside onAuthStateChange callback
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !authSessionChecked) return;
+    let mounted = true;
+    const client = supabase;
+
+    if (!rawSupaUser) {
+      applyAuthenticatedUser(null);
+      setLoading(false);
+      return;
+    }
+
+    (async () => {
+      const authUser = await buildCloudAuthUser(rawSupaUser);
+      if (!mounted) return;
+      applyAuthenticatedUser(authUser);
+      setLoading(false);
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, [rawSupaUser, authSessionChecked, applyAuthenticatedUser, buildCloudAuthUser]);
+
+  const signIn = async (email: string, password: string): Promise<AuthActionResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      return { success: false, error: 'Please enter both email and password.' };
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      if (data.user) {
+        const authUser = await buildCloudAuthUser(data.user);
+        setRawSupaUser(data.user);
+        setAuthSessionChecked(true);
+        applyAuthenticatedUser(authUser);
+      }
+      return { success: true };
+    }
+
+    // Local Multi-Account sign-in
+    const accounts = loadLocalUsers();
+    const match = accounts.find((a) => a.email.toLowerCase() === cleanEmail);
+    if (!match) {
+      return { success: false, error: 'No account found with this email. Please create an account first.' };
+    }
+    const pwdHash = await hashPassword(password);
+    if (match.passwordHash !== pwdHash) {
+      return { success: false, error: 'Incorrect password. Please try again.' };
+    }
+
+    localStorage.setItem(LOCAL_SESSION_KEY, match.id);
+    applyAuthenticatedUser({
+      id: match.id,
+      email: match.email,
+      name: match.name,
+      shopName: match.shopName,
+      role: match.role,
+      status: match.status,
+      isLocalMode: true,
+    });
+    return { success: true };
+  };
+
+  const signUp = async ({ email, password, fullName, shopName }: SignUpParams): Promise<AuthActionResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !fullName.trim() || !shopName.trim()) {
+      return { success: false, error: 'Please fill in your full name, shop name, and email.' };
+    }
+    if (password.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters long.' };
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            full_name: fullName.trim(),
+            shop_name: shopName.trim(),
+          },
+        },
+      });
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      if (data.session && data.user) {
+        const authUser = await buildCloudAuthUser(data.user);
+        setRawSupaUser(data.user);
+        setAuthSessionChecked(true);
+        applyAuthenticatedUser(authUser);
+        return { success: true };
+      }
+      return {
+        success: true,
+        info: 'Account created! Please check your email inbox to verify your address before signing in.',
+      };
+    }
+
+    // Local Multi-Account registration
+    const accounts = loadLocalUsers();
+    if (accounts.some((a) => a.email.toLowerCase() === cleanEmail) || cleanEmail === DEMO_USER.email) {
+      return { success: false, error: 'An account with this email already exists.' };
+    }
+
+    const pwdHash = await hashPassword(password);
+    const newId = `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const newAccount: LocalAccountRecord = {
+      id: newId,
+      email: cleanEmail,
+      passwordHash: pwdHash,
+      name: fullName.trim(),
+      shopName: shopName.trim(),
+      // First registered local account gets super_admin (after demo), or standard 'user'
+      role: accounts.length === 0 ? 'super_admin' : 'user',
+      status: 'active',
+      createdAt: new Date().toISOString(),
+    };
+
+    saveLocalUsers([...accounts, newAccount]);
+    localStorage.setItem(LOCAL_SESSION_KEY, newAccount.id);
+    applyAuthenticatedUser({
+      id: newAccount.id,
+      email: newAccount.email,
+      name: newAccount.name,
+      shopName: newAccount.shopName,
+      role: newAccount.role,
+      status: newAccount.status,
+      isLocalMode: true,
+    });
+    return { success: true };
+  };
+
+  const signOut = async (): Promise<void> => {
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut();
+      setRawSupaUser(null);
+    } else {
+      localStorage.removeItem(LOCAL_SESSION_KEY);
+    }
+    applyAuthenticatedUser(null);
+  };
+
+  const sendPasswordReset = async (email: string): Promise<AuthActionResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, error: 'Please enter your registered email address.' };
+    }
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin,
+      });
+      if (error) return { success: false, error: error.message };
+      return {
+        success: true,
+        info: 'Password reset link sent! Check your email inbox.',
+      };
+    }
+    return {
+      success: false,
+      error: 'Password reset via email requires Supabase Cloud Auth to be configured in .env.',
+    };
+  };
+
+  const resendVerificationEmail = async (email: string): Promise<AuthActionResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { success: false, error: 'Please enter your email address first.' };
+    }
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: {
+          emailRedirectTo: window.location.origin,
+        },
+      });
+      if (error) return { success: false, error: error.message };
+      return {
+        success: true,
+        info: `Fresh verification link sent to ${cleanEmail}! Check your inbox.`,
+      };
+    }
+    return {
+      success: false,
+      error: 'Email verification requires Supabase Cloud Auth to be configured.',
+    };
+  };
+
+  const launchDemoSession = () => {
+    if (isSupabaseConfigured) return;
+    localStorage.setItem(LOCAL_SESSION_KEY, DEMO_USER.id);
+    applyAuthenticatedUser(DEMO_USER);
+  };
+
+  const refreshUserProfile = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase || !rawSupaUser) return;
+    const authUser = await buildCloudAuthUser(rawSupaUser);
+    if (authUser) {
+      applyAuthenticatedUser(authUser);
+    }
+  }, [rawSupaUser, buildCloudAuthUser, applyAuthenticatedUser]);
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        isCloudAuth: isSupabaseConfigured,
+        profileSyncWarning,
+        signIn,
+        signUp,
+        signOut,
+        sendPasswordReset,
+        resendVerificationEmail,
+        launchDemoSession,
+        refreshUserProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return ctx;
+}

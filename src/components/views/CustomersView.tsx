@@ -116,7 +116,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

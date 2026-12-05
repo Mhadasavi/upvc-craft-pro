@@ -141,6 +141,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   // Notes / Special Terms state
   const [invoiceNotes, setInvoiceNotes] = useState<string>('');
 
+  // Validation Error State
+  const [formError, setFormError] = useState<string | null>(null);
+
   const handleAddExtraCharge = (label: string, amount: number) => {
     if (!label.trim() || amount <= 0) return;
     const newCharge: ExtraCharge = {
@@ -291,13 +294,42 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const itemsSubtotal = invoiceItems.reduce((acc, i) => acc + i.amount, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const subtotal = itemsSubtotal + extraChargesTotal;
-  const isInterState = customerState && customerState !== 'Maharashtra';
+  const shopState = (businessProfile.state || 'Maharashtra').trim().toLowerCase();
+  const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2);
+  const custStateCode = (gstinInput || '').trim().slice(0, 2);
+  const isInterState = Boolean(
+    (shopStateCode && custStateCode.length === 2 && custStateCode !== shopStateCode) ||
+    (!custStateCode && customerState && customerState.trim().toLowerCase() !== shopState)
+  );
   const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
   const grandTotal = subtotal + gstAmount;
   const balanceDue = Math.max(0, grandTotal - advanceAmount);
+  const isInvoiceValid = customerName.trim().length > 0 && customerMobile.trim().length > 0 && invoiceItems.length > 0;
 
   // Submit and create official invoice
   const handleGenerateInvoice = () => {
+    if (!customerName.trim()) {
+      setFormError('Please enter the customer / buyer name.');
+      alert('Please enter the customer / buyer name.');
+      return;
+    }
+    if (!customerMobile.trim()) {
+      setFormError('Please enter a valid mobile number for the customer.');
+      alert('Please enter a valid mobile number for the customer.');
+      return;
+    }
+    if (invoiceItems.length === 0) {
+      setFormError('Please add at least one line item before creating the invoice.');
+      alert('Please add at least one line item before creating the invoice.');
+      return;
+    }
+    if (advanceAmount > grandTotal) {
+      setFormError(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
+      alert(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
+      return;
+    }
+    setFormError(null);
+
     // Save to persistent custom registry if GST number provided
     if (gstinInput && gstinInput.trim().length >= 10) {
       const cleanGst = gstinInput.trim().toUpperCase();
@@ -407,7 +439,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -432,7 +464,12 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </button>
           <button
             onClick={handleGenerateInvoice}
-            className="h-10 px-5 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-md"
+            disabled={!isInvoiceValid}
+            className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors shadow-md ${
+              isInvoiceValid
+                ? 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+            }`}
             type="button"
           >
             <FileCheck className="w-4 h-4 stroke-[2.5]" />
@@ -440,6 +477,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Validation Error Banner */}
+      {formError && (
+        <div className="p-3.5 bg-red-50 rounded-xl border border-red-300 text-red-800 text-xs font-semibold flex items-center justify-between gap-2">
+          <span>⚠️ {formError}</span>
+          <button
+            type="button"
+            onClick={() => setFormError(null)}
+            className="text-red-600 hover:text-red-900 font-bold text-xs cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Customer & GSTIN Auto-fill Engine (5 cols) */}
@@ -458,6 +509,45 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               </div>
               <Sparkles className="w-4 h-4 text-emerald-600" />
             </div>
+
+            {/* Quick Pick Existing Customer Account */}
+            {customers && customers.length > 0 && (
+              <div className="flex flex-col gap-1 pb-1">
+                <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                  <span>Or Pick Existing Customer Record</span>
+                  <span className="text-[10px] text-blue-600 font-semibold">{customers.length} clients</span>
+                </label>
+                <select
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  onChange={(e) => {
+                    const custId = e.target.value;
+                    if (!custId) return;
+                    const c = customers.find((x) => x.id === custId);
+                    if (c) {
+                      setCustomerName(c.name);
+                      setCompanyName(c.companyName || '');
+                      setCustomerMobile(c.mobile);
+                      setCustomerAddress(c.address);
+                      setCustomerCity(c.city || 'Pune');
+                      if (c.shippingAddress) setShippingAddress(c.shippingAddress);
+                      if (c.shippingCity) setShippingCity(c.shippingCity);
+                      setSameAsBilling(c.sameAsBilling !== false);
+                      if (c.gstin) {
+                        handleGstChange(c.gstin);
+                      }
+                    }
+                  }}
+                  defaultValue=""
+                >
+                  <option value="">-- Select Existing Customer to Auto-Fill --</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.companyName ? `(${c.companyName})` : ''} • {c.mobile}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* GSTIN Input Field */}
             <div className="flex flex-col gap-1">
@@ -1069,7 +1159,12 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               <button
                 type="button"
                 onClick={handleGenerateInvoice}
-                className="h-11 px-6 rounded-xl bg-emerald-600 text-white font-bold text-sm flex items-center gap-2 hover:bg-emerald-700 transition-all shadow-md shadow-emerald-600/20 active:scale-95"
+                disabled={!isInvoiceValid}
+                className={`h-11 px-6 rounded-xl font-bold text-sm flex items-center gap-2 transition-all shadow-md ${
+                  isInvoiceValid
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20 active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                }`}
               >
                 <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
                 <span>Generate Official Tax Invoice</span>

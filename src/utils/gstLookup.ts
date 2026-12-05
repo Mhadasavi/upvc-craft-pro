@@ -359,6 +359,8 @@ export const KNOWN_GST_DATABASE: Record<string, GstCustomerDetails> = {
   },
 };
 
+import { getScopedKey } from './storage';
+
 const STORAGE_KEY = 'upvc_custom_gst_registry_v1';
 
 /**
@@ -367,7 +369,7 @@ const STORAGE_KEY = 'upvc_custom_gst_registry_v1';
 export function getSavedCustomGstRecords(): Record<string, GstCustomerDetails> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getScopedKey(STORAGE_KEY));
     return raw ? JSON.parse(raw) : {};
   } catch (err) {
     console.error('Failed reading custom GST records', err);
@@ -389,7 +391,7 @@ export function saveCustomGstDetails(details: GstCustomerDetails): void {
       isCustomSaved: true,
       status: 'Verified',
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+    localStorage.setItem(getScopedKey(STORAGE_KEY), JSON.stringify(current));
   } catch (err) {
     console.error('Failed saving custom GST record', err);
   }

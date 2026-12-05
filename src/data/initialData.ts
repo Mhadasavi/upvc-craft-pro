@@ -4,6 +4,7 @@ import {
   Customer,
   Invoice,
   ProductTypologyMeta,
+  ProfileBrandOption,
   Quotation,
   QuotationItem,
   RateSheetItem,
@@ -621,6 +622,14 @@ export const INITIAL_RATE_SHEET: RateSheetItem[] = [
   { id: 'r17', typologyId: 'custom-upvc-product', name: 'Custom UPVC Product', baseRatePerSqFt: 450, category: 'custom' },
 ];
 
+export const DEFAULT_PROFILE_BRANDS: ProfileBrandOption[] = [
+  { id: 'brand-kommerling', name: 'Kommerling White (High Gloss)', series: '60mm High Gloss', foilColor: 'white' },
+  { id: 'brand-deceuninck', name: 'Deceuninck White (Class A)', series: 'Class A DIN EN', foilColor: 'white' },
+  { id: 'brand-golden-oak', name: 'Royal Golden Oak Wooden Foil', series: '60mm Laminated Foil', foilColor: 'wooden' },
+  { id: 'brand-anthracite', name: 'Anthracite Matt Grey (RAL 7016)', series: '60mm Laminated Foil', foilColor: 'grey' },
+  { id: 'brand-simta', name: 'Simta Eco Series White', series: '58mm Eco Series', foilColor: 'white' },
+];
+
 export const INITIAL_APP_SETTINGS: AppSettings = {
   quotation: {
     numberFormat: 'calendar-year',
@@ -649,6 +658,7 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
     defaultProfileBrand: 'Kommerling White (High Gloss)',
     defaultGlassPackage: '5mm Clear Float (Toughened)',
     defaultColorFoil: 'white',
+    profileBrands: DEFAULT_PROFILE_BRANDS,
     reinforcementRatePerSqFt: 15,
     georgianBarsRatePerSqFt: 35,
     siteFittingRatePerSqFt: 40,

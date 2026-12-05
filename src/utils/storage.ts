@@ -1,6 +1,6 @@
 /**
  * Offline-First Local Database Storage Engine for uPVC Craft Pro
- * Handles persistent storage across browser sessions using localStorage
+ * Handles persistent storage across browser sessions using user-scoped localStorage keys
  */
 
 export const STORAGE_KEYS = {
@@ -12,6 +12,26 @@ export const STORAGE_KEYS = {
   RATE_SHEET: 'upvc_craft_rates',
   SIDEBAR: 'upvc_sidebar_collapsed',
 } as const;
+
+let activeStorageUserId: string | null = null;
+
+export function setActiveStorageUser(userId: string | null): void {
+  activeStorageUserId = userId;
+}
+
+export function getActiveStorageUser(): string | null {
+  return activeStorageUserId;
+}
+
+export function getScopedKey(baseKey: string, userId?: string | null): string {
+  const effectiveUser = userId !== undefined ? userId : activeStorageUserId;
+  if (!effectiveUser || effectiveUser === 'demo-local') {
+    // Keep 'demo-local' backward compatible with existing localStorage keys if desired,
+    // or scope all non-empty user IDs cleanly. Using suffix for non-demo accounts preserves demo continuity.
+    return baseKey;
+  }
+  return `${baseKey}__${effectiveUser}`;
+}
 
 export function loadFromStorage<T>(key: string, defaultValue: T): T {
   try {
@@ -42,13 +62,14 @@ export function removeFromStorage(key: string): void {
 }
 
 /**
- * Exports complete application database as a JSON string for backups
+ * Exports complete application database for active user as a JSON string for backups
  */
-export function exportDatabaseBackup(): string {
+export function exportDatabaseBackup(userId?: string | null): string {
   const backup: Record<string, any> = {};
   Object.values(STORAGE_KEYS).forEach((k) => {
     try {
-      const item = localStorage.getItem(k);
+      const scoped = getScopedKey(k, userId);
+      const item = localStorage.getItem(scoped);
       if (item) backup[k] = JSON.parse(item);
     } catch {}
   });
@@ -56,12 +77,12 @@ export function exportDatabaseBackup(): string {
 }
 
 /**
- * Resets the application database back to factory sample records
+ * Resets the active user's application database back to factory/clean state
  */
-export function clearAllStorageData(): void {
+export function clearAllStorageData(userId?: string | null): void {
   Object.values(STORAGE_KEYS).forEach((k) => {
     try {
-      localStorage.removeItem(k);
+      localStorage.removeItem(getScopedKey(k, userId));
     } catch {}
   });
 }
