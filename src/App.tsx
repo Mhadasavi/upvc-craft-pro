@@ -1,23 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AppSettings,
+  AuthUser,
   BusinessProfile,
   Customer,
   ExtraCharge,
   Invoice,
   PaymentRecord,
+  ProfileBrandOption,
   Quotation,
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
 } from './types';
 import {
+  DEFAULT_PROFILE_BRANDS,
   INITIAL_APP_SETTINGS,
   INITIAL_BUSINESS_PROFILE,
   INITIAL_CUSTOMERS,
   INITIAL_INVOICES,
-  INITIAL_ITEMS,
-  INITIAL_QUOTATION,
   INITIAL_QUOTATIONS_LIST,
   INITIAL_RATE_SHEET,
 } from './data/initialData';
@@ -28,10 +29,31 @@ import {
   calculateValidUntilDate,
 } from './utils/calculations';
 import {
+  getScopedKey,
   loadFromStorage,
   saveToStorage,
+  setActiveStorageUser,
   STORAGE_KEYS,
 } from './utils/storage';
+import { isSupabaseConfigured } from './utils/supabaseClient';
+import {
+  dbDeleteCustomer,
+  dbDeleteInvoice,
+  dbDeleteQuotation,
+  dbFetchAppSettings,
+  dbFetchBusinessProfile,
+  dbFetchCustomers,
+  dbFetchInvoices,
+  dbFetchQuotations,
+  dbFetchRateSheet,
+  dbSaveAppSettings,
+  dbSaveBusinessProfile,
+  dbSaveCustomer,
+  dbSaveInvoice,
+  dbSaveQuotation,
+  dbSaveRateSheet,
+  dbUpdateQuotationStatus,
+} from './services/supabaseService';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { NewQuotationBuilder } from './components/views/NewQuotationBuilder';
@@ -43,10 +65,56 @@ import { InvoicesView } from './components/views/InvoicesView';
 import { SettingsView } from './components/views/SettingsView';
 import { CreateInvoiceView } from './components/views/CreateInvoiceView';
 import { PrintQuoteModal } from './components/modals/PrintQuoteModal';
+import { AuthScreen } from './components/auth/AuthScreen';
+import { AccountStatusScreen } from './components/auth/AccountStatusScreen';
+import { AdminPanelView } from './components/views/AdminPanelView';
 import { ThemeMode, getInitialTheme, applyTheme } from './utils/theme';
 import { LanguageProvider } from './context/LanguageContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
-function AppContent() {
+function createInitialProfileForUser(user: AuthUser): BusinessProfile {
+  if (user.id === 'demo-local') {
+    return INITIAL_BUSINESS_PROFILE;
+  }
+  return {
+    shopName: user.shopName || 'My uPVC Workshop',
+    tagline: 'UPVC Windows, Doors & Architectural Glazing',
+    ownerName: user.name || 'Shop Owner',
+    role: user.role === 'super_admin' ? 'Administrator & Owner' : 'Proprietor',
+    mobile: '',
+    email: user.email || '',
+    address: '',
+    city: '',
+    state: '',
+    pinCode: '',
+    gstin: '',
+    bankName: '',
+    accountNo: '',
+    ifscCode: '',
+    upiId: '',
+    rateTier: 'Standard Commercial',
+    termsAndConditions: INITIAL_BUSINESS_PROFILE.termsAndConditions,
+  };
+}
+
+interface AuthenticatedWorkspaceProps {
+  user: AuthUser;
+  onSignOut: () => Promise<void>;
+  profileSyncWarning?: string | null;
+  onRefreshProfile?: () => Promise<void>;
+}
+
+const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
+  user,
+  onSignOut,
+  profileSyncWarning,
+  onRefreshProfile,
+}) => {
+  // Synchronously bind active user scope before loading any initial state from storage
+  setActiveStorageUser(user.id);
+  const isDemoUser = user.id === 'demo-local';
+  const useCloud = isSupabaseConfigured && !user.isLocalMode;
+
   // Theme State (persisted to localStorage)
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
 
@@ -56,7 +124,7 @@ function AppContent() {
 
   const handleToggleTheme = () => {
     setTheme((prev) => {
-      const next = prev === 'dark' ? 'light' : 'dark';
+      const next: ThemeMode = prev === 'light' ? 'dark' : 'light';
       applyTheme(next);
       return next;
     });
@@ -64,12 +132,13 @@ function AppContent() {
 
   // Navigation State (defaults to 'dashboard' as main landing view)
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'quotation' | 'invoice' | 'product' | 'customer' | 'shop'>('quotation');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Sidebar Collapse state (persisted to localStorage)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('upvc_sidebar_collapsed') === 'true';
+      return localStorage.getItem(STORAGE_KEYS.SIDEBAR) === 'true';
     } catch {
       return false;
     }
@@ -79,7 +148,7 @@ function AppContent() {
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('upvc_sidebar_collapsed', String(next));
+        localStorage.setItem(STORAGE_KEYS.SIDEBAR, String(next));
       } catch {}
       return next;
     });
@@ -97,65 +166,179 @@ function AppContent() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Primary Database State (Offline-First Persistent Storage)
+  // Primary Tenant-Scoped Database State
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(() =>
-    loadFromStorage(STORAGE_KEYS.PROFILE, INITIAL_BUSINESS_PROFILE)
+    loadFromStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), createInitialProfileForUser(user))
   );
   const [appSettings, setAppSettings] = useState<AppSettings>(() =>
-    loadFromStorage(STORAGE_KEYS.SETTINGS, INITIAL_APP_SETTINGS)
+    loadFromStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), INITIAL_APP_SETTINGS)
   );
   const [customers, setCustomers] = useState<Customer[]>(() =>
-    loadFromStorage(STORAGE_KEYS.CUSTOMERS, INITIAL_CUSTOMERS)
+    loadFromStorage(
+      getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id),
+      isDemoUser ? INITIAL_CUSTOMERS : []
+    )
   );
-  const [currentCustomer, setCurrentCustomer] = useState<Customer>(() => {
-    const list = loadFromStorage(STORAGE_KEYS.CUSTOMERS, INITIAL_CUSTOMERS);
-    return list[0] || INITIAL_CUSTOMERS[0];
-  });
+  const [currentCustomer, setCurrentCustomer] = useState<Customer>(() => ({
+    id: '',
+    name: '',
+    mobile: '',
+    address: '',
+    city: '',
+  }));
   const [quotationItems, setQuotationItems] = useState<QuotationItem[]>([]);
   const [activeExtraCharges, setActiveExtraCharges] = useState<ExtraCharge[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>(() =>
-    loadFromStorage(STORAGE_KEYS.QUOTATIONS, INITIAL_QUOTATIONS_LIST)
+    loadFromStorage(
+      getScopedKey(STORAGE_KEYS.QUOTATIONS, user.id),
+      isDemoUser ? INITIAL_QUOTATIONS_LIST : []
+    )
   );
   const [invoices, setInvoices] = useState<Invoice[]>(() =>
-    loadFromStorage(STORAGE_KEYS.INVOICES, INITIAL_INVOICES)
+    loadFromStorage(
+      getScopedKey(STORAGE_KEYS.INVOICES, user.id),
+      isDemoUser ? INITIAL_INVOICES : []
+    )
   );
   const [focusedInvoiceId, setFocusedInvoiceId] = useState<string | null>(null);
   const [rateSheet, setRateSheet] = useState<RateSheetItem[]>(() => {
-    const saved = loadFromStorage<RateSheetItem[]>(STORAGE_KEYS.RATE_SHEET, INITIAL_RATE_SHEET);
+    const saved = loadFromStorage<RateSheetItem[]>(
+      getScopedKey(STORAGE_KEYS.RATE_SHEET, user.id),
+      INITIAL_RATE_SHEET
+    );
     const existingIds = new Set(saved.map((r) => r.typologyId));
     const missing = INITIAL_RATE_SHEET.filter((item) => !existingIds.has(item.typologyId));
     return missing.length > 0 ? [...saved, ...missing] : saved;
   });
 
-  // Auto-sync collections to persistent database storage
-  useEffect(() => {
-    saveToStorage(STORAGE_KEYS.QUOTATIONS, quotations);
-  }, [quotations]);
+  // Hydrate tenant data from Supabase Cloud when configured
+  const hasHydratedCloudRef = useRef(false);
+  const hasUserEditedProfileRef = useRef(false);
+  const hasUserEditedQuotesRef = useRef(false);
+  const [isCloudProfileHydrating, setIsCloudProfileHydrating] = useState<boolean>(useCloud);
+  const [cloudDataWarning, setCloudDataWarning] = useState<string | null>(null);
+  const [cloudHydrateTrigger, setCloudHydrateTrigger] = useState(0);
+
+  const retryCloudSync = () => {
+    hasHydratedCloudRef.current = false;
+    setCloudDataWarning(null);
+    setCloudHydrateTrigger((n) => n + 1);
+  };
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.INVOICES, invoices);
-  }, [invoices]);
+    if (!useCloud || hasHydratedCloudRef.current) {
+      if (!useCloud) setIsCloudProfileHydrating(false);
+      return;
+    }
+    let active = true;
+    let completed = false;
+    setIsCloudProfileHydrating(true);
+
+    // Fetch business profile immediately without waiting for heavy quote/invoice joins
+    dbFetchBusinessProfile(user.id)
+      .then((cloudProfile) => {
+        if (!active) return;
+        if (!hasUserEditedProfileRef.current) {
+          if (cloudProfile) {
+            setBusinessProfile(cloudProfile);
+          } else {
+            dbSaveBusinessProfile(user.id, createInitialProfileForUser(user));
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setIsCloudProfileHydrating(false);
+      });
+
+    (async () => {
+      const [cloudSettings, cloudRates, cloudCustomers, cloudQuotes, cloudInvoices] =
+        await Promise.all([
+          dbFetchAppSettings(user.id),
+          dbFetchRateSheet(user.id),
+          dbFetchCustomers(user.id),
+          dbFetchQuotations(user.id),
+          dbFetchInvoices(user.id),
+        ]);
+
+      if (!active) return;
+      completed = true;
+      hasHydratedCloudRef.current = true;
+
+      if (cloudQuotes === null) {
+        setCloudDataWarning(
+          'Could not load quotations from Supabase (check public.quotations / public.quotation_items RLS policies or GRANTs).'
+        );
+      } else {
+        setCloudDataWarning(null);
+      }
+
+      if (cloudSettings) {
+        setAppSettings(cloudSettings);
+      } else {
+        dbSaveAppSettings(user.id, INITIAL_APP_SETTINGS);
+      }
+
+      if (cloudRates && cloudRates.length > 0) {
+        const existingIds = new Set(cloudRates.map((r) => r.typologyId));
+        const missing = INITIAL_RATE_SHEET.filter((item) => !existingIds.has(item.typologyId));
+        setRateSheet(missing.length > 0 ? [...cloudRates, ...missing] : cloudRates);
+      } else {
+        dbSaveRateSheet(user.id, INITIAL_RATE_SHEET);
+      }
+
+      if (cloudCustomers !== null) setCustomers(cloudCustomers);
+      if (cloudQuotes !== null && !hasUserEditedQuotesRef.current) {
+        setQuotations(cloudQuotes);
+        setActiveQuoteNumber(
+          getNextQuotationNumber(cloudQuotes, (cloudSettings || INITIAL_APP_SETTINGS).quotation)
+        );
+      }
+      if (cloudInvoices !== null) setInvoices(cloudInvoices);
+    })();
+
+    return () => {
+      active = false;
+      if (!completed) {
+        hasHydratedCloudRef.current = false;
+      }
+    };
+  }, [useCloud, user.id, cloudHydrateTrigger]);
+
+  // Auto-sync collections to user-scoped localStorage cache
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.QUOTATIONS, user.id), quotations);
+  }, [quotations, user.id]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.CUSTOMERS, customers);
-  }, [customers]);
+    saveToStorage(getScopedKey(STORAGE_KEYS.INVOICES, user.id), invoices);
+  }, [invoices, user.id]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.PROFILE, businessProfile);
-  }, [businessProfile]);
+    saveToStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), customers);
+  }, [customers, user.id]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.RATE_SHEET, rateSheet);
-  }, [rateSheet]);
+    saveToStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), businessProfile);
+  }, [businessProfile, user.id]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.SETTINGS, appSettings);
-  }, [appSettings]);
+    saveToStorage(getScopedKey(STORAGE_KEYS.RATE_SHEET, user.id), rateSheet);
+  }, [rateSheet, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), appSettings);
+  }, [appSettings, user.id]);
 
   // Active Quote Reference Number and Dates
   const [activeQuoteNumber, setActiveQuoteNumber] = useState<string>(() => {
-    const storedQuotes = loadFromStorage(STORAGE_KEYS.QUOTATIONS, INITIAL_QUOTATIONS_LIST);
-    const storedSettings = loadFromStorage(STORAGE_KEYS.SETTINGS, INITIAL_APP_SETTINGS);
+    const storedQuotes = loadFromStorage(
+      getScopedKey(STORAGE_KEYS.QUOTATIONS, user.id),
+      isDemoUser ? INITIAL_QUOTATIONS_LIST : []
+    );
+    const storedSettings = loadFromStorage(
+      getScopedKey(STORAGE_KEYS.SETTINGS, user.id),
+      INITIAL_APP_SETTINGS
+    );
     return getNextQuotationNumber(storedQuotes, storedSettings.quotation);
   });
 
@@ -175,7 +358,8 @@ function AppContent() {
 
   const handleUpdateAppSettings = (newSettings: AppSettings) => {
     setAppSettings(newSettings);
-    saveToStorage(STORAGE_KEYS.SETTINGS, newSettings);
+    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), newSettings);
+    if (useCloud) dbSaveAppSettings(user.id, newSettings);
 
     // If active quote is not yet saved in database, update it to the new format immediately
     const alreadySaved = quotations.some((q) => q.quoteNumber === activeQuoteNumber);
@@ -184,6 +368,23 @@ function AppContent() {
       setActiveQuoteNumber(nextNumber);
     }
     showToast('Application Settings saved & database updated!');
+  };
+
+  const handleUpdateProfileBrands = (brands: ProfileBrandOption[]) => {
+    const updated: AppSettings = {
+      ...appSettings,
+      product: {
+        ...appSettings.product,
+        profileBrands: brands,
+        defaultProfileBrand: brands.some((b) => b.name === appSettings.product.defaultProfileBrand)
+          ? appSettings.product.defaultProfileBrand
+          : brands[0]?.name || appSettings.product.defaultProfileBrand,
+      },
+    };
+    setAppSettings(updated);
+    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), updated);
+    if (useCloud) dbSaveAppSettings(user.id, updated);
+    showToast('uPVC Profile Brands updated!');
   };
 
   // Print modal for any quotation in directory
@@ -199,6 +400,14 @@ function AppContent() {
 
   // WhatsApp Share handler
   const handleSendWhatsAppForCurrent = () => {
+    if (!currentCustomer || !currentCustomer.name || !currentCustomer.name.trim()) {
+      showToast('Please select a customer in Step 1 before sharing via WhatsApp.');
+      return;
+    }
+    if (!quotationItems || quotationItems.length === 0) {
+      showToast('Cannot share an empty quotation. Please add items in Step 2 first.');
+      return;
+    }
     const subtotal = quotationItems.reduce((acc, i) => acc + i.itemTotal, 0);
     const grandTotal = Math.round(subtotal * 1.18 * 100) / 100;
     const msg = generateWhatsAppMessage(
@@ -246,6 +455,11 @@ function AppContent() {
     const customerToUse = validQuote ? validQuote.customer : currentCustomer;
     const extraChargesToUse = validQuote ? (validQuote.extraCharges || []) : activeExtraCharges;
 
+    if (!customerToUse || !customerToUse.name || !customerToUse.name.trim()) {
+      showToast('Cannot create GST invoice without a valid customer. Please select a customer in Step 1.');
+      return;
+    }
+
     if (!itemsToUse || itemsToUse.length === 0) {
       showToast('Please add at least one window or door to the quotation before creating a GST invoice!');
       return;
@@ -280,11 +494,13 @@ function AppContent() {
     };
 
     setInvoices([newInvoice, ...invoices]);
+    if (useCloud) dbSaveInvoice(user.id, newInvoice);
 
     // Ensure quote is recorded in quotations list and marked as invoiced
     setQuotations((prev) => {
-      const exists = prev.some((q) => q.quoteNumber === quoteNumToUse);
+      const exists = prev.find((q) => q.quoteNumber === quoteNumToUse);
       if (exists) {
+        if (useCloud) dbUpdateQuotationStatus(user.id, exists.id, 'invoiced');
         return prev.map((q) => (q.quoteNumber === quoteNumToUse ? { ...q, status: 'invoiced' } : q));
       } else {
         const savedQuote: Quotation = {
@@ -297,6 +513,7 @@ function AppContent() {
           extraCharges: extraChargesToUse.length > 0 ? [...extraChargesToUse] : undefined,
           status: 'invoiced',
         };
+        if (useCloud) dbSaveQuotation(user.id, savedQuote);
         return [savedQuote, ...prev];
       }
     });
@@ -309,6 +526,7 @@ function AppContent() {
   // Direct create invoice handler from CreateInvoiceView
   const handleCreateInvoice = (newInv: Invoice) => {
     setInvoices([newInv, ...invoices]);
+    if (useCloud) dbSaveInvoice(user.id, newInv);
     setActiveTab('invoices');
     showToast(`Tax Invoice ${newInv.invoiceNumber} generated successfully!`);
   };
@@ -321,13 +539,15 @@ function AppContent() {
           const newReceived = inv.advanceReceived + payment.amount;
           const newBalance = Math.max(0, inv.totalAmount - newReceived);
           const newStatus = newBalance <= 0 ? 'paid' : 'partially_paid';
-          return {
+          const updated: Invoice = {
             ...inv,
             advanceReceived: newReceived,
             balanceDue: newBalance,
             status: newStatus,
             payments: [...inv.payments, payment],
           };
+          if (useCloud) dbSaveInvoice(user.id, updated);
+          return updated;
         }
         return inv;
       })
@@ -344,13 +564,15 @@ function AppContent() {
           const newReceived = updatedPayments.reduce((acc, p) => acc + p.amount, 0);
           const newBalance = Math.max(0, inv.totalAmount - newReceived);
           const newStatus = newBalance <= 0 ? 'paid' : newReceived > 0 ? 'partially_paid' : 'pending';
-          return {
+          const updated: Invoice = {
             ...inv,
             advanceReceived: newReceived,
             balanceDue: newBalance,
             status: newStatus,
             payments: updatedPayments,
           };
+          if (useCloud) dbSaveInvoice(user.id, updated);
+          return updated;
         }
         return inv;
       })
@@ -361,12 +583,14 @@ function AppContent() {
   // Update existing invoice
   const handleUpdateInvoice = (updated: Invoice) => {
     setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? updated : inv)));
+    if (useCloud) dbSaveInvoice(user.id, updated);
     showToast(`Invoice ${updated.invoiceNumber} updated successfully!`);
   };
 
   // Delete invoice
   const handleDeleteInvoice = (invoiceId: string) => {
     setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+    if (useCloud) dbDeleteInvoice(user.id, invoiceId);
     showToast('Invoice deleted from ledger.');
   };
 
@@ -385,6 +609,7 @@ function AppContent() {
       notes: source.notes ? `${source.notes} (Cloned)` : 'Cloned Invoice',
     };
     setInvoices([cloned, ...invoices]);
+    if (useCloud) dbSaveInvoice(user.id, cloned);
     showToast(`Duplicated as new invoice ${newNumber}!`);
   };
 
@@ -408,6 +633,7 @@ function AppContent() {
     setActiveQuoteNumber(nextNumber);
     setActiveQuoteDate(todayStr);
     setActiveQuoteValidUntil(calculateValidUntilDate(todayStr, appSettings.quotation.defaultValidityDays || 30));
+    setCurrentCustomer({ id: '', name: '', mobile: '', address: '', city: '' }); // Reset customer for fresh quote
     setQuotationItems([]); // Empty items list by default
     setActiveExtraCharges([]);
     setBuilderStep(1); // Explicitly open Step 1: Ask for customer details!
@@ -417,11 +643,13 @@ function AppContent() {
 
   const handleDeleteQuote = (id: string) => {
     setQuotations((prev) => prev.filter((q) => q.id !== id));
+    if (useCloud) dbDeleteQuotation(user.id, id);
     showToast('Quotation deleted from registry');
   };
 
   const handleAddNewCustomer = (cust: Customer) => {
     setCustomers((prev) => [cust, ...prev]);
+    if (useCloud) dbSaveCustomer(user.id, cust);
     showToast(`Customer ${cust.name} added to records!`);
   };
 
@@ -430,6 +658,7 @@ function AppContent() {
     if (currentCustomer.id === updatedCustomer.id) {
       setCurrentCustomer(updatedCustomer);
     }
+    if (useCloud) dbSaveCustomer(user.id, updatedCustomer);
     // Sync customer updates across quotations and invoices
     setQuotations((prev) =>
       prev.map((q) => (q.customer.id === updatedCustomer.id ? { ...q, customer: updatedCustomer } : q))
@@ -442,16 +671,30 @@ function AppContent() {
 
   const handleDeleteCustomer = (customerId: string) => {
     setCustomers((prev) => prev.filter((c) => c.id !== customerId));
+    if (currentCustomer.id === customerId) {
+      setCurrentCustomer({ id: '', name: '', mobile: '', address: '', city: '' });
+    }
+    if (useCloud) dbDeleteCustomer(user.id, customerId);
     showToast('Customer record deleted.');
   };
 
   // Save active quotation to registry
-  const handleSaveQuotation = (
+  const handleSaveQuotation = async (
     status: QuotationStatus = 'draft',
     customDate?: string,
     customValidUntil?: string,
     extraCharges?: ExtraCharge[]
   ) => {
+    hasUserEditedQuotesRef.current = true;
+    if (!currentCustomer || !currentCustomer.name || !currentCustomer.name.trim()) {
+      showToast('Please select a customer in Step 1 before saving the quotation.');
+      return;
+    }
+    if (!quotationItems || quotationItems.length === 0) {
+      showToast('Please add at least one window or door configuration before saving.');
+      return;
+    }
+
     const quoteDateToSave = customDate || activeQuoteDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const validUntilToSave =
       customValidUntil ||
@@ -474,7 +717,16 @@ function AppContent() {
       };
       updatedQuotes = quotations.map((q, idx) => (idx === existingIndex ? updated : q));
       setQuotations(updatedQuotes);
-      showToast(`Quotation ${activeQuoteNumber} updated successfully!`);
+      if (useCloud) {
+        const ok = await dbSaveQuotation(user.id, updated);
+        if (!ok) {
+          showToast('Saved locally, but Supabase failed to sync quotation update.');
+        } else {
+          showToast(`Quotation ${activeQuoteNumber} updated successfully!`);
+        }
+      } else {
+        showToast(`Quotation ${activeQuoteNumber} updated successfully!`);
+      }
     } else {
       // Create new quotation in registry
       const newQuote: Quotation = {
@@ -493,7 +745,16 @@ function AppContent() {
       };
       updatedQuotes = [newQuote, ...quotations];
       setQuotations(updatedQuotes);
-      showToast(`Quotation ${activeQuoteNumber} saved to database!`);
+      if (useCloud) {
+        const ok = await dbSaveQuotation(user.id, newQuote);
+        if (!ok) {
+          showToast('Saved locally, but Supabase failed to save quotation — check console or schema.');
+        } else {
+          showToast(`Quotation ${activeQuoteNumber} saved to database!`);
+        }
+      } else {
+        showToast(`Quotation ${activeQuoteNumber} saved to database!`);
+      }
     }
 
     // Advance to the NEXT sequential quotation number for subsequent quotes
@@ -508,6 +769,7 @@ function AppContent() {
 
   const handleUpdateQuoteStatus = (quoteId: string, status: QuotationStatus) => {
     setQuotations((prev) => prev.map((q) => (q.id === quoteId ? { ...q, status } : q)));
+    if (useCloud) dbUpdateQuotationStatus(user.id, quoteId, status);
     showToast(`Quotation status updated to ${status.toUpperCase()}`);
   };
 
@@ -525,6 +787,7 @@ function AppContent() {
       createdAt: new Date().toISOString(),
     };
     setQuotations([duplicated, ...quotations]);
+    if (useCloud) dbSaveQuotation(user.id, duplicated);
     showToast(`Duplicated as new quotation ${nextNumber}!`);
   };
 
@@ -561,6 +824,27 @@ function AppContent() {
     showToast(`Selected Customer ${customer.name}`);
   };
 
+  const handleProfileUpdate = async (updatedProfile: BusinessProfile, toastOnSuccess?: string) => {
+    hasUserEditedProfileRef.current = true;
+    const sanitized: BusinessProfile = {
+      ...updatedProfile,
+      gstin: (updatedProfile.gstin || '').trim().toUpperCase().slice(0, 15),
+      mobile: (updatedProfile.mobile || '').trim(),
+      address: (updatedProfile.address || '').trim(),
+    };
+    setBusinessProfile(sanitized);
+    if (useCloud) {
+      const res = await dbSaveBusinessProfile(user.id, sanitized);
+      if (!res.success) {
+        showToast(`Cloud save failed: ${res.error || 'Check connection or database permissions.'}`);
+        return;
+      }
+    }
+    if (toastOnSuccess) {
+      showToast(toastOnSuccess);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#f8f9ff] text-[#0b1c30] antialiased">
       {/* Toast Notification */}
@@ -581,6 +865,7 @@ function AppContent() {
         onToggleCollapse={handleToggleSidebar}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        isAdmin={user.role === 'super_admin'}
       />
 
       {/* Main Workspace Frame (offset dynamic for collapsed vs expanded sidebar) */}
@@ -598,7 +883,7 @@ function AppContent() {
           ownerName={businessProfile.ownerName}
           ownerRole={businessProfile.role}
           avatarUrl={businessProfile.avatarUrl || businessProfile.logoUrl}
-          onUpdateAvatar={(url) => setBusinessProfile((prev) => ({ ...prev, avatarUrl: url }))}
+          onUpdateAvatar={(url) => handleProfileUpdate({ ...businessProfile, avatarUrl: url })}
           onSelectTab={handleSelectTab}
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
@@ -610,10 +895,43 @@ function AppContent() {
           onOpenCustomer={handleOpenCustomerFromSearch}
           theme={theme}
           onToggleTheme={handleToggleTheme}
+          userEmail={user.email}
+          userRole={user.role}
+          onSignOut={onSignOut}
         />
 
         {/* View Routing */}
         <main className="pt-16 flex-1 flex flex-col">
+          {profileSyncWarning && (
+            <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Supabase Profile Sync Warning:</strong> {profileSyncWarning}
+              </span>
+              {onRefreshProfile && (
+                <button
+                  type="button"
+                  onClick={onRefreshProfile}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] cursor-pointer"
+                >
+                  Retry Sync
+                </button>
+              )}
+            </div>
+          )}
+          {cloudDataWarning && (
+            <div className="mx-6 mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-700 text-red-900 dark:text-red-200 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>Supabase Data Fetch Warning:</strong> {cloudDataWarning}
+              </span>
+              <button
+                type="button"
+                onClick={retryCloudSync}
+                className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer"
+              >
+                Retry Cloud Fetch
+              </button>
+            </div>
+          )}
           {activeTab === 'new-quotation' && (
             <NewQuotationBuilder
               quoteNumber={activeQuoteNumber}
@@ -624,10 +942,24 @@ function AppContent() {
               items={quotationItems}
               profile={businessProfile}
               rateSheet={rateSheet}
+              profileBrands={appSettings.product.profileBrands}
+              defaultProfileBrand={appSettings.product.defaultProfileBrand}
+              defaultColorFoil={appSettings.product.defaultColorFoil}
+              onAddProfileBrand={(brand) => {
+                const currentBrands =
+                  appSettings.product.profileBrands && appSettings.product.profileBrands.length > 0
+                    ? appSettings.product.profileBrands
+                    : DEFAULT_PROFILE_BRANDS;
+                if (!currentBrands.some((b) => b.name.toLowerCase() === brand.name.toLowerCase())) {
+                  handleUpdateProfileBrands([...currentBrands, brand]);
+                }
+              }}
               initialStep={builderStep}
               initialExtraCharges={activeExtraCharges}
               onUpdateCustomer={setCurrentCustomer}
               onAddNewCustomer={handleAddNewCustomer}
+              onUpdateCustomerRecord={handleUpdateCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
               onUpdateItems={setQuotationItems}
               onUpdateExtraCharges={setActiveExtraCharges}
               onUpdateQuoteDate={setActiveQuoteDate}
@@ -655,11 +987,19 @@ function AppContent() {
               customers={customers}
               invoices={invoices}
               searchQuery={searchQuery}
+              businessProfile={businessProfile}
+              isProfileHydrating={isCloudProfileHydrating}
+              onOpenShopSettings={() => {
+                setSettingsInitialTab('shop');
+                setActiveTab('settings');
+              }}
               onNavigateNewQuote={handleStartFreshQuote}
               onViewQuote={handleEditQuoteInBuilder}
               onSendWhatsApp={handleSendWhatsAppForQuote}
               onNavigateTab={handleSelectTab}
               onAddNewCustomer={handleAddNewCustomer}
+              onUpdateCustomer={handleUpdateCustomer}
+              onDeleteCustomer={handleDeleteCustomer}
               onAddPayment={handleAddPayment}
               onUpdateQuoteStatus={handleUpdateQuoteStatus}
               onConvertToInvoice={(q) => {
@@ -709,8 +1049,11 @@ function AppContent() {
               rateSheet={rateSheet}
               onUpdateRateSheet={(newRates) => {
                 setRateSheet(newRates);
+                if (useCloud) dbSaveRateSheet(user.id, newRates);
                 showToast('Master Fabrication Rates updated!');
               }}
+              profileBrands={appSettings.product.profileBrands}
+              onUpdateProfileBrands={handleUpdateProfileBrands}
             />
           )}
 
@@ -737,17 +1080,21 @@ function AppContent() {
               quotations={quotations}
               invoices={invoices}
               customers={customers}
+              initialTab={settingsInitialTab}
               theme={theme}
               onSelectTheme={(t) => {
                 setTheme(t);
                 applyTheme(t);
               }}
               onUpdateProfile={(p) => {
-                setBusinessProfile(p);
-                showToast('Shop Profile and Settings updated!');
+                handleProfileUpdate(p, 'Shop Profile and Settings updated!');
               }}
               onUpdateAppSettings={handleUpdateAppSettings}
             />
+          )}
+
+          {activeTab === 'admin' && user.role === 'super_admin' && (
+            <AdminPanelView currentUser={user} onNotify={showToast} />
           )}
         </main>
       </div>
@@ -769,12 +1116,51 @@ function AppContent() {
       )}
     </div>
   );
+};
+
+function AuthGate() {
+  const { user, loading, signOut, profileSyncWarning, refreshUserProfile } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0b1120] text-slate-200 flex flex-col items-center justify-center gap-3">
+        <div className="w-9 h-9 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+        <p className="text-xs font-mono text-slate-400">Loading workspace...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  if (user.status === 'pending' || user.status === 'suspended') {
+    return (
+      <AccountStatusScreen
+        user={user}
+        onRefreshStatus={refreshUserProfile}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  return (
+    <AuthenticatedWorkspace
+      key={user.id}
+      user={user}
+      onSignOut={signOut}
+      profileSyncWarning={profileSyncWarning}
+      onRefreshProfile={refreshUserProfile}
+    />
+  );
 }
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AppContent />
-    </LanguageProvider>
+    <AuthProvider>
+      <LanguageProvider>
+        <AuthGate />
+      </LanguageProvider>
+    </AuthProvider>
   );
 }

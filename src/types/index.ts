@@ -33,6 +33,8 @@ export type OpeningDirection =
 
 export type ProfileFoilColor = 'white' | 'wooden' | 'grey';
 
+export type PricingMode = 'auto' | 'custom_sqft' | 'fixed_unit';
+
 export interface ProductTypologyMeta {
   id: ProductTypologyId;
   name: string;
@@ -56,6 +58,10 @@ export interface ItemAccessories {
   steelReinforcement: boolean;
   georgianBars: boolean;
   exhaustFanCutout: boolean;
+  touchLock?: boolean;
+  frictionStay?: boolean;
+  multipointLock?: boolean;
+  doorHandleKey?: boolean;
 }
 
 export interface QuotationItem {
@@ -77,6 +83,8 @@ export interface QuotationItem {
   profileBrand: string;
   colorFoil: ProfileFoilColor;
   accessories: ItemAccessories;
+  pricingMode?: PricingMode;
+  fixedUnitPrice?: number;
   ratePerSqFt: number;
   hardwareCostPerUnit: number;
   fittingCostPerSqFt: number;
@@ -123,10 +131,10 @@ export interface Quotation {
   customer: Customer;
   items: QuotationItem[];
   status: QuotationStatus;
-  notes: string;
-  deliveryTimeline: string;
-  paymentTerms: string;
-  createdAt: string;
+  notes?: string;
+  deliveryTimeline?: string;
+  paymentTerms?: string;
+  createdAt?: string;
   extraCharges?: ExtraCharge[];
 }
 
@@ -208,6 +216,7 @@ export type QuotationNumberFormat =
 
 export type QuotationPrintTemplate = 'architectural' | 'compact' | 'premium' | 'workshop';
 export type InvoicePrintTemplate = 'standard' | 'compact' | 'premium';
+export type DimensionDisplayMode = 'all' | 'in-mm' | 'in' | 'mm' | 'ft';
 
 export interface PrintOptions {
   template?: QuotationPrintTemplate | InvoicePrintTemplate;
@@ -215,6 +224,8 @@ export interface PrintOptions {
   showBankDetails?: boolean;
   showTerms?: boolean;
   showPaymentHistory?: boolean;
+  dimensionUnit?: DimensionDisplayMode;
+  notes?: string;
 }
 
 export interface QuotationSettings {
@@ -241,11 +252,19 @@ export interface InvoiceSettings {
   defaultTemplate?: InvoicePrintTemplate;
 }
 
+export interface ProfileBrandOption {
+  id: string;
+  name: string;
+  series?: string;
+  foilColor: ProfileFoilColor;
+}
+
 export interface ProductSettings {
   defaultUnit: MeasurementUnit;
   defaultProfileBrand: string;
   defaultGlassPackage: string;
   defaultColorFoil: ProfileFoilColor;
+  profileBrands?: ProfileBrandOption[];
   reinforcementRatePerSqFt: number;
   georgianBarsRatePerSqFt: number;
   siteFittingRatePerSqFt: number;
@@ -258,6 +277,29 @@ export interface CustomerSettings {
   defaultState: string;
   autoVerifyGst: boolean;
   whatsappTemplate: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  shopName: string;
+  role: 'super_admin' | 'user';
+  status: 'active' | 'pending' | 'suspended';
+  isLocalMode?: boolean;
+}
+
+export interface AdminUserAccount {
+  id: string;
+  email: string;
+  fullName: string;
+  shopName: string;
+  role: 'super_admin' | 'user';
+  status: 'active' | 'pending' | 'suspended';
+  createdAt: string;
+  customerCount?: number;
+  quotationCount?: number;
+  invoiceCount?: number;
 }
 
 export interface AppSettings {

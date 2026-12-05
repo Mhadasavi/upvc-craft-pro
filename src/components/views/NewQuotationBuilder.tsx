@@ -6,9 +6,12 @@ import {
   ItemAccessories,
   MeasurementUnit,
   OpeningDirection,
+  PricingMode,
   ProductTypologyId,
   ProductTypologyMeta,
+  ProfileBrandOption,
   ProfileFoilColor,
+  Quotation,
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
@@ -18,6 +21,7 @@ import {
   calculateAreaSqFt,
   calculateItemCost,
   fromInches,
+  getHardwareCostPerUnit,
   toInches,
   dateStringToIso,
   isoToDisplayDate,
@@ -30,6 +34,7 @@ import { LivePricingCard } from '../quotation/LivePricingCard';
 import { QuotationTable } from '../quotation/QuotationTable';
 import { SummaryBar } from '../quotation/SummaryBar';
 import { CustomerModal } from '../modals/CustomerModal';
+import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { CutListModal } from '../modals/CutListModal';
 import { PrintQuoteModal } from '../modals/PrintQuoteModal';
 import {
@@ -59,6 +64,9 @@ import {
   PlusCircle,
   Package,
   ArrowUpCircle,
+  Lock,
+  Eye,
+  Edit2,
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import { formatINR } from '../../utils/calculations';
@@ -72,10 +80,16 @@ interface NewQuotationBuilderProps {
   items: QuotationItem[];
   profile: BusinessProfile;
   rateSheet: RateSheetItem[];
+  profileBrands?: ProfileBrandOption[];
+  defaultProfileBrand?: string;
+  defaultColorFoil?: ProfileFoilColor;
+  onAddProfileBrand?: (brand: ProfileBrandOption) => void;
   initialStep?: 1 | 2 | 3;
   initialExtraCharges?: ExtraCharge[];
   onUpdateCustomer: (customer: Customer) => void;
   onAddNewCustomer: (customer: Customer) => void;
+  onUpdateCustomerRecord?: (customer: Customer) => void;
+  onDeleteCustomer?: (customerId: string) => void;
   onUpdateItems: (items: QuotationItem[]) => void;
   onUpdateExtraCharges?: (charges: ExtraCharge[]) => void;
   onUpdateQuoteDate?: (date: string) => void;
@@ -94,10 +108,16 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   items,
   profile,
   rateSheet,
+  profileBrands,
+  defaultProfileBrand,
+  defaultColorFoil,
+  onAddProfileBrand,
   initialStep = 1,
   initialExtraCharges = [],
   onUpdateCustomer,
   onAddNewCustomer,
+  onUpdateCustomerRecord,
+  onDeleteCustomer,
   onUpdateItems,
   onUpdateExtraCharges,
   onUpdateQuoteDate,
@@ -108,6 +128,46 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 }) => {
   // Workflow Step Management (Step 1: Customer Details, Step 2: Product & CAD Studio, Step 3: Review & Finalize)
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(initialStep);
+
+  // Customer Management Modals (View, Edit, Delete CRUD)
+  const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
+  const [modalEditMode, setModalEditMode] = useState<boolean>(false);
+  const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
+
+  const handleCustomerUpdated = (updated: Customer) => {
+    if (onUpdateCustomerRecord) {
+      onUpdateCustomerRecord(updated);
+    }
+    if (customer && customer.id === updated.id) {
+      onUpdateCustomer(updated);
+    }
+    setModalCustomer(null);
+  };
+
+  const handleCustomerDeleted = (id: string) => {
+    if (onDeleteCustomer) {
+      onDeleteCustomer(id);
+    }
+    if (customer && customer.id === id) {
+      onUpdateCustomer({ id: '', name: '', mobile: '', address: '', city: '' });
+    }
+    setModalCustomer(null);
+    setCustomerToDelete(null);
+  };
+
+  // Step access validation flags
+  const isCustomerSelected = Boolean(
+    customer &&
+    customer.id &&
+    customer.id.trim() !== '' &&
+    customer.name &&
+    customer.name.trim() !== '' &&
+    customer.mobile &&
+    customer.mobile.trim() !== ''
+  );
+  const hasItems = Boolean(items && items.length > 0);
+  const canAccessStep2 = isCustomerSelected;
+  const canAccessStep3 = isCustomerSelected && hasItems;
 
   useEffect(() => {
     if (initialStep) {
@@ -267,14 +327,16 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const handleToggleWaiveAllFitting = (waive: boolean) => {
     const newRate = waive ? 0 : 40;
     const updatedItems = items.map((item) => {
-      if (!item.accessories.siteFitting) return item;
+      if (!item.accessories.siteFitting || item.pricingMode === 'fixed_unit') return item;
       const cost = calculateItemCost(
         item.areaPerUnitSqFt,
         item.quantity,
         item.ratePerSqFt,
         item.hardwareCostPerUnit,
         item.accessories,
-        newRate
+        newRate,
+        item.pricingMode || 'auto',
+        item.fixedUnitPrice
       );
       return {
         ...item,
@@ -339,8 +401,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [quantity, setQuantity] = useState<number>(2);
 
   const [glassPackage, setGlassPackage] = useState<string>('5mm Clear Float (Toughened)');
-  const [profileBrand, setProfileBrand] = useState<string>('Kommerling White (High Gloss)');
-  const [colorFoil, setColorFoil] = useState<ProfileFoilColor>('white');
+  const [profileBrand, setProfileBrand] = useState<string>(defaultProfileBrand || 'Kommerling White (High Gloss)');
+  const [colorFoil, setColorFoil] = useState<ProfileFoilColor>(defaultColorFoil || 'white');
 
   const [accessories, setAccessories] = useState<ItemAccessories>({
     heavyDutyRollers: true,
@@ -355,10 +417,14 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [trackCount, setTrackCount] = useState<number>(2);
   const [panelCount, setPanelCount] = useState<number>(2);
   const [openingDirection, setOpeningDirection] = useState<OpeningDirection>('slide-left');
+  const [pricingMode, setPricingMode] = useState<PricingMode>('auto');
+  const [customRatePerSqFt, setCustomRatePerSqFt] = useState<number>(420);
+  const [fixedUnitPrice, setFixedUnitPrice] = useState<number>(10000);
 
   // Find base rate from active rate sheet
   const activeRateItem = rateSheet.find((r) => r.typologyId === typologyId);
-  const baseRatePerSqFt = activeRateItem ? activeRateItem.baseRatePerSqFt : 420;
+  const sheetRatePerSqFt = activeRateItem ? activeRateItem.baseRatePerSqFt : 420;
+  const baseRatePerSqFt = pricingMode === 'custom_sqft' ? customRatePerSqFt : sheetRatePerSqFt;
 
   // Real-time dimensional calculations
   const widthInInches = toInches(rawWidth, unit);
@@ -367,14 +433,27 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const totalAreaSqFt = Math.round(areaPerUnitSqFt * quantity * 100) / 100;
 
   // Real-time pricing calculations
+  const hardwareCostPerUnit = getHardwareCostPerUnit(accessories);
   const costBreakdown = calculateItemCost(
     areaPerUnitSqFt,
     quantity,
     baseRatePerSqFt,
-    accessories.crescentLock ? 600 : 300,
+    hardwareCostPerUnit,
     accessories,
-    accessories.siteFitting ? fittingRatePerSqFt : 0
+    accessories.siteFitting ? fittingRatePerSqFt : 0,
+    pricingMode,
+    fixedUnitPrice
   );
+
+  const handleChangePricingMode = (nextMode: PricingMode) => {
+    if (nextMode === 'custom_sqft' && pricingMode === 'auto') {
+      setCustomRatePerSqFt(sheetRatePerSqFt);
+    } else if (nextMode === 'fixed_unit' && pricingMode !== 'fixed_unit') {
+      const currentPerUnit = Math.round((costBreakdown.subtotal / (quantity || 1)) * 100) / 100;
+      setFixedUnitPrice(currentPerUnit > 0 ? currentPerUnit : Math.round(areaPerUnitSqFt * baseRatePerSqFt));
+    }
+    setPricingMode(nextMode);
+  };
 
   // Keyboard shortcut Ctrl+Enter to quickly add item
   useEffect(() => {
@@ -410,6 +489,11 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     setProductName(typ.name);
     setTrackCount(typ.defaultTracks);
     setPanelCount(typ.defaultPanels);
+    const typRate = rateSheet.find((r) => r.typologyId === typ.id)?.baseRatePerSqFt ?? typ.baseRatePerSqFt;
+    setCustomRatePerSqFt(typRate);
+    if (!editingItemId) {
+      setPricingMode('auto');
+    }
 
     // Default opening direction based on typology
     if (typ.isOpenable) {
@@ -477,8 +561,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       profileBrand,
       colorFoil,
       accessories: { ...accessories },
+      pricingMode,
+      fixedUnitPrice: pricingMode === 'fixed_unit' ? fixedUnitPrice : undefined,
       ratePerSqFt: baseRatePerSqFt,
-      hardwareCostPerUnit: accessories.crescentLock ? 600 : 300,
+      hardwareCostPerUnit,
       fittingCostPerSqFt: accessories.siteFitting ? fittingRatePerSqFt : 0,
       meshCostPerSqFt: accessories.mosquitoMesh ? 35 : 0,
       subtotal: costBreakdown.subtotal,
@@ -506,6 +592,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         if (existing.trackCount !== trackCount) return false;
         if (existing.panelCount !== panelCount) return false;
         if (existing.openingDirection !== openingDirection) return false;
+        if ((existing.pricingMode || 'auto') !== pricingMode) return false;
+        if (pricingMode === 'custom_sqft' && existing.ratePerSqFt !== baseRatePerSqFt) return false;
+        if (pricingMode === 'fixed_unit' && existing.fixedUnitPrice !== fixedUnitPrice) return false;
 
         // Compare location tags: equal or both are default generic tags
         const tagA = (existing.locationTag || '').trim().toLowerCase();
@@ -544,7 +633,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           combinedQty,
           existing.ratePerSqFt,
           existing.hardwareCostPerUnit,
-          existing.accessories
+          existing.accessories,
+          existing.fittingCostPerSqFt,
+          existing.pricingMode || 'auto',
+          existing.fixedUnitPrice
         );
 
         const updatedExisting: QuotationItem = {
@@ -564,8 +656,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       }
     }
 
-    // Reset location tag for next item
+    // Reset location tag & pricing mode for next item
     setLocationTag(`Room Window #${items.length + 2}`);
+    setPricingMode('auto');
   };
 
   const handleEditItem = (item: QuotationItem) => {
@@ -585,9 +678,52 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     setTrackCount(item.trackCount || 2);
     setPanelCount(item.panelCount || 2);
     setOpeningDirection(item.openingDirection || 'slide-left');
+    setPricingMode(item.pricingMode || 'auto');
+    setCustomRatePerSqFt(item.ratePerSqFt);
+    setFixedUnitPrice(
+      item.fixedUnitPrice !== undefined
+        ? item.fixedUnitPrice
+        : Math.round((item.itemTotal / (item.quantity || 1)) * 100) / 100
+    );
 
     // Smooth scroll to builder top
     window.scrollTo({ top: 180, behavior: 'smooth' });
+  };
+
+  const handleUpdateItemPrice = (itemId: string, nextMode: PricingMode, nextValue: number) => {
+    const cleanVal = Math.max(0, nextValue);
+    onUpdateItems(
+      items.map((item) => {
+        if (item.id !== itemId) return item;
+        const sheetRate = rateSheet.find((r) => r.typologyId === item.typologyId)?.baseRatePerSqFt ?? item.ratePerSqFt;
+        const effectiveRate =
+          nextMode === 'auto'
+            ? sheetRate
+            : nextMode === 'custom_sqft'
+            ? cleanVal
+            : item.ratePerSqFt;
+        const fixedVal = nextMode === 'fixed_unit' ? cleanVal : undefined;
+        const cost = calculateItemCost(
+          item.areaPerUnitSqFt,
+          item.quantity,
+          effectiveRate,
+          item.hardwareCostPerUnit,
+          item.accessories,
+          item.accessories.siteFitting ? item.fittingCostPerSqFt : 0,
+          nextMode,
+          fixedVal
+        );
+        return {
+          ...item,
+          pricingMode: nextMode,
+          ratePerSqFt: effectiveRate,
+          fixedUnitPrice: fixedVal,
+          subtotal: cost.subtotal,
+          gstAmount: cost.gstAmount,
+          itemTotal: cost.subtotal,
+        };
+      })
+    );
   };
 
   const handleDuplicateItem = (item: QuotationItem) => {
@@ -617,7 +753,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               {quoteNumber}
             </span>
             <span className="text-slate-300 font-medium hidden sm:inline">
-              Client: <strong className="text-white">{customer.name}</strong>
+              Client: <strong className={isCustomerSelected ? "text-white" : "text-amber-400 italic"}>{isCustomerSelected ? customer.name : "Not Selected (Step 1 Required)"}</strong>
             </span>
           </div>
 
@@ -721,8 +857,22 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         <div className="flex items-center gap-2">
           {onSaveQuotation && (
             <button
-              onClick={() => onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges)}
-              className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+              onClick={() => {
+                if (!isCustomerSelected) {
+                  alert('Please select or register a customer in Step 1 before saving the quotation.');
+                  return;
+                }
+                if (!hasItems) {
+                  alert('Please add at least one window or door configuration in Step 2 before saving the quotation.');
+                  return;
+                }
+                onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges);
+              }}
+              className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
+                isCustomerSelected && hasItems
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                  : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
+              }`}
               type="button"
             >
               <Save className="w-3.5 h-3.5" />
@@ -730,8 +880,22 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </button>
           )}
           <button
-            onClick={() => setIsPrintQuoteOpen(true)}
-            className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            onClick={() => {
+              if (!isCustomerSelected) {
+                alert('Please select a customer in Step 1 first before generating print preview.');
+                return;
+              }
+              if (!hasItems) {
+                alert('Please add at least one window or door configuration before generating print preview.');
+                return;
+              }
+              setIsPrintQuoteOpen(true);
+            }}
+            className={`h-8 px-3 rounded-lg font-semibold flex items-center gap-1.5 transition-colors ${
+              isCustomerSelected && hasItems
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer'
+                : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
+            }`}
             type="button"
           >
             <span>Print Preview</span>
@@ -741,7 +905,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
       {/* Workflow Stepper Strip */}
       <div className="px-6 pt-5 pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
-        <div className="max-w-[1520px] mx-auto flex flex-col gap-4">
+        <div className="max-w-[1520px] w-full mx-auto flex flex-col gap-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {/* Step 1: Customer Details */}
             <button
@@ -750,75 +914,114 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all cursor-pointer ${
                 currentStep === 1
                   ? 'bg-blue-50/70 border-2 border-blue-600 shadow-md ring-2 ring-blue-100'
-                  : 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50'
+                  : isCustomerSelected
+                  ? 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50'
+                  : 'bg-amber-50/60 border border-amber-300 hover:bg-amber-100/60'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
-                    currentStep === 1
+                    isCustomerSelected
+                      ? 'bg-emerald-600 text-white'
+                      : currentStep === 1
                       ? 'bg-blue-600 text-white'
-                      : 'bg-emerald-600 text-white'
+                      : 'bg-amber-600 text-white'
                   }`}
                 >
-                  {currentStep > 1 ? <CheckCircle2 className="w-5 h-5 stroke-[2.5]" /> : '1'}
+                  {isCustomerSelected ? <CheckCircle2 className="w-5 h-5 stroke-[2.5]" /> : '1'}
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span
                     className={`text-[11px] font-bold uppercase tracking-wide ${
-                      currentStep === 1 ? 'text-blue-700' : 'text-emerald-800'
+                      isCustomerSelected
+                        ? 'text-emerald-800'
+                        : currentStep === 1
+                        ? 'text-blue-700'
+                        : 'text-amber-800'
                     }`}
                   >
-                    Step 1 {currentStep === 1 ? '(Active: Customer)' : '(Completed)'}
+                    Step 1 {currentStep === 1 ? '(Active: Customer)' : isCustomerSelected ? '(Completed)' : '(Action Required)'}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    {customer.companyName ? `${customer.companyName}, ${customer.name}` : customer.name}
+                    {isCustomerSelected
+                      ? (customer.companyName ? `${customer.companyName}, ${customer.name}` : customer.name)
+                      : 'Select Client (Required)'}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 truncate">
-                    {customer.mobile} • {customer.city}
+                    {isCustomerSelected
+                      ? `${customer.mobile} • ${customer.city || 'Site Delivery'}`
+                      : 'Choose existing client or register new'}
                   </span>
                 </div>
               </div>
 
-              {currentStep > 1 ? (
-                <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                  Change
-                </span>
+              {isCustomerSelected ? (
+                currentStep === 1 ? (
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                    Selected ✓
+                  </span>
+                ) : (
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                    Change
+                  </span>
+                )
               ) : (
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
+                <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300 shrink-0 flex items-center gap-1">
+                  Required *
+                </span>
               )}
             </button>
 
             {/* Step 2: Product & Parametric Configuration */}
             <button
               type="button"
-              onClick={() => setCurrentStep(2)}
-              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all cursor-pointer ${
-                currentStep === 2
-                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100'
+              disabled={!canAccessStep2}
+              onClick={() => {
+                if (!canAccessStep2) {
+                  alert('Please select or register a customer in Step 1 first before proceeding to Step 2.');
+                  return;
+                }
+                setCurrentStep(2);
+              }}
+              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
+                !canAccessStep2
+                  ? 'bg-slate-50 border border-slate-200 text-slate-400 opacity-60 cursor-not-allowed select-none'
+                  : currentStep === 2
+                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100 cursor-pointer'
                   : currentStep > 2
-                  ? 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50'
-                  : 'bg-slate-50/80 border border-slate-200 hover:bg-slate-100'
+                  ? 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50 cursor-pointer'
+                  : 'bg-slate-50/80 border border-slate-200 hover:bg-slate-100 cursor-pointer'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
-                    currentStep === 2
+                    !canAccessStep2
+                      ? 'bg-slate-200 text-slate-400'
+                      : currentStep === 2
                       ? 'bg-blue-600 text-white'
-                      : currentStep > 2
+                      : hasItems
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  {currentStep > 2 ? <CheckCircle2 className="w-5 h-5 stroke-[2.5]" /> : '2'}
+                  {!canAccessStep2 ? (
+                    <Lock className="w-4 h-4 text-slate-400" />
+                  ) : hasItems && currentStep > 2 ? (
+                    <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                  ) : (
+                    '2'
+                  )}
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span
                     className={`text-[11px] uppercase font-bold tracking-wide ${
-                      currentStep === 2
+                      !canAccessStep2
+                        ? 'text-slate-400'
+                        : currentStep === 2
                         ? 'text-blue-700'
-                        : currentStep > 2
+                        : hasItems
                         ? 'text-emerald-800'
                         : 'text-slate-500'
                     }`}
@@ -829,38 +1032,69 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     Product &amp; Parametric Configuration
                   </span>
                   <span className="text-xs text-slate-500 truncate">
-                    {items.length} {items.length === 1 ? 'Item' : 'Items'} Configured • Vector CAD
+                    {!canAccessStep2
+                      ? 'Requires Step 1: Client selection'
+                      : `${items.length} ${items.length === 1 ? 'Item' : 'Items'} Configured • Vector CAD`}
                   </span>
                 </div>
               </div>
 
-              {currentStep === 2 && (
+              {!canAccessStep2 ? (
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
+                  <Lock className="w-3 h-3" /> Locked
+                </span>
+              ) : currentStep === 2 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
-              )}
+              ) : hasItems ? (
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                  {items.length} {items.length === 1 ? 'Item' : 'Items'} ✓
+                </span>
+              ) : null}
             </button>
 
             {/* Step 3: Review, GST & Milestones */}
             <button
               type="button"
-              onClick={() => setCurrentStep(3)}
-              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all cursor-pointer ${
-                currentStep === 3
-                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100'
-                  : 'bg-slate-50/70 border border-slate-200 hover:bg-slate-100'
+              disabled={!canAccessStep3}
+              onClick={() => {
+                if (!isCustomerSelected) {
+                  alert('Please select or register a customer in Step 1 first.');
+                  return;
+                }
+                if (!hasItems) {
+                  alert('Please add at least one window or door configuration in Step 2 before proceeding to Step 3.');
+                  return;
+                }
+                setCurrentStep(3);
+              }}
+              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
+                !canAccessStep3
+                  ? 'bg-slate-50 border border-slate-200 text-slate-400 opacity-60 cursor-not-allowed select-none'
+                  : currentStep === 3
+                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100 cursor-pointer'
+                  : 'bg-slate-50/70 border border-slate-200 hover:bg-slate-100 cursor-pointer'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
-                    currentStep === 3 ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'
+                    !canAccessStep3
+                      ? 'bg-slate-200 text-slate-400'
+                      : currentStep === 3
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  3
+                  {!canAccessStep3 ? <Lock className="w-4 h-4 text-slate-400" /> : '3'}
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span
                     className={`text-[11px] uppercase font-bold tracking-wide ${
-                      currentStep === 3 ? 'text-blue-700' : 'text-slate-500'
+                      !canAccessStep3
+                        ? 'text-slate-400'
+                        : currentStep === 3
+                        ? 'text-blue-700'
+                        : 'text-slate-500'
                     }`}
                   >
                     Step 3 {currentStep === 3 ? '(Active Review)' : ''}
@@ -869,12 +1103,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     Review, GST &amp; Milestones
                   </span>
                   <span className="text-xs text-slate-500 truncate">
-                    18% GST • Delivery • PDF &amp; Invoice
+                    {!isCustomerSelected
+                      ? 'Requires Step 1: Client selection'
+                      : !hasItems
+                      ? 'Requires at least 1 item added in Step 2'
+                      : '18% GST • Delivery • PDF & Invoice'}
                   </span>
                 </div>
               </div>
 
-              {currentStep === 3 ? (
+              {!canAccessStep3 ? (
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
+                  <Lock className="w-3 h-3" /> Locked
+                </span>
+              ) : currentStep === 3 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
               ) : (
                 <Send className="w-5 h-5 text-slate-400 shrink-0" />
@@ -949,11 +1191,18 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     {filteredCustomers.map((c) => {
                       const isSelected = c.id === customer.id;
                       return (
-                        <button
+                        <div
                           key={c.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => onUpdateCustomer(c)}
-                          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onUpdateCustomer(c);
+                            }
+                          }}
+                          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between gap-2.5 relative group ${
                             isSelected
                               ? 'border-blue-600 bg-blue-50/70 shadow-sm ring-2 ring-blue-200'
                               : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
@@ -974,7 +1223,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                                 Selected ✓
                               </span>
                             ) : (
-                              <span className="text-[10px] text-slate-400 font-semibold shrink-0">
+                              <span className="text-[10px] text-slate-400 font-semibold shrink-0 group-hover:text-blue-600">
                                 Click to select
                               </span>
                             )}
@@ -995,7 +1244,59 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                               </div>
                             )}
                           </div>
-                        </button>
+
+                          {/* Customer Actions Toolbar */}
+                          <div
+                            className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <span className="text-[10px] text-slate-400 font-semibold">Client Record:</span>
+                            <div className="flex items-center gap-1">
+                              {/* View Details */}
+                              <button
+                                type="button"
+                                title="View Customer Profile & History"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setModalCustomer(c);
+                                  setModalEditMode(false);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+
+                              {/* Edit Customer */}
+                              <button
+                                type="button"
+                                title="Edit Customer Details"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setModalCustomer(c);
+                                  setModalEditMode(true);
+                                }}
+                                className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+
+                              {/* Delete Customer */}
+                              {onDeleteCustomer && (
+                                <button
+                                  type="button"
+                                  title="Delete Customer from Database"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCustomerToDelete(c);
+                                  }}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
@@ -1118,55 +1419,104 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
             {/* Right 4 Cols: Selected Customer Spotlight Card & Proceed Button */}
             <div className="lg:col-span-4 flex flex-col gap-4">
-              <div className="bg-white rounded-2xl border-2 border-blue-600 shadow-md p-5 flex flex-col gap-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <span className="text-[11px] uppercase font-bold text-blue-700 tracking-wider flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4" />
-                    Selected Client for Quote
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                    Confirmed
-                  </span>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <h3 className="text-xl font-extrabold text-slate-900 leading-tight">{customer.name}</h3>
-                  {customer.companyName && (
-                    <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                      <Building className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{customer.companyName}</span>
+              {isCustomerSelected ? (
+                <div className="bg-white rounded-2xl border-2 border-blue-600 shadow-md p-5 flex flex-col gap-4">
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                    <span className="text-[11px] uppercase font-bold text-blue-700 tracking-wider flex items-center gap-1.5">
+                      <UserCheck className="w-4 h-4" />
+                      Selected Client for Quote
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalCustomer(customer);
+                          setModalEditMode(true);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1 border border-blue-200 transition-colors cursor-pointer"
+                        title="Edit selected client contact, address, or GSTIN"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Edit Details</span>
+                      </button>
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        Confirmed ✓
+                      </span>
                     </div>
-                  )}
-                  <div className="text-xs font-mono font-medium text-slate-800 flex items-center gap-1.5 mt-1">
-                    <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{customer.mobile}</span>
                   </div>
-                  <div className="text-xs text-slate-600 flex items-start gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                    <span>{customer.address || customer.city}</span>
-                  </div>
-                  {customer.gstin && (
-                    <div className="mt-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 font-mono text-xs font-bold w-fit">
-                      GSTIN: {customer.gstin}
-                    </div>
-                  )}
-                </div>
 
-                {/* Primary Step 1 Action Button */}
-                <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCurrentStep(2)}
-                    className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 active:scale-[0.99] transition-all cursor-pointer"
-                  >
-                    <span>Proceed to Step 2: Configure Products</span>
-                    <ArrowRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                  <p className="text-[11px] text-slate-400 text-center">
-                    Select typology, enter dimensions, and view real-time vector elevations in Step 2.
-                  </p>
+                  <div className="flex flex-col gap-2">
+                    <h3 className="text-xl font-extrabold text-slate-900 leading-tight">{customer.name}</h3>
+                    {customer.companyName && (
+                      <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                        <Building className="w-3.5 h-3.5 text-slate-400" />
+                        <span>{customer.companyName}</span>
+                      </div>
+                    )}
+                    <div className="text-xs font-mono font-medium text-slate-800 flex items-center gap-1.5 mt-1">
+                      <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{customer.mobile}</span>
+                    </div>
+                    <div className="text-xs text-slate-600 flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span>{customer.address || customer.city || 'Site Address'}</span>
+                    </div>
+                    {customer.gstin && (
+                      <div className="mt-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-900 font-mono text-xs font-bold w-fit">
+                        GSTIN: {customer.gstin}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Primary Step 1 Action Button */}
+                  <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(2)}
+                      className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 active:scale-[0.99] transition-all cursor-pointer"
+                    >
+                      <span>Proceed to Step 2: Configure Products</span>
+                      <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateCustomer({ id: '', name: '', mobile: '', address: '', city: '' })}
+                      className="w-full h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Switch or Change Client</span>
+                    </button>
+                    <p className="text-[11px] text-slate-400 text-center">
+                      Select typology, enter dimensions, and view real-time vector elevations in Step 2.
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="bg-white rounded-2xl border-2 border-dashed border-amber-300 bg-amber-50/20 p-6 flex flex-col items-center text-center justify-center gap-3 shadow-xs">
+                  <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+                    <Users className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">No Client Selected Yet</h3>
+                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                      Please select an existing client from the list or register a new customer to unlock Step 2 (Product Studio).
+                    </p>
+                  </div>
+                  <div className="w-full pt-3 border-t border-amber-200/60 flex flex-col gap-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full h-11 rounded-xl bg-slate-200 text-slate-400 font-bold text-xs flex items-center justify-center gap-2 cursor-not-allowed"
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Proceed to Step 2 (Select Client First)</span>
+                    </button>
+                    <span className="text-[11px] text-amber-700 font-medium">
+                      ⚠️ Step 2 &amp; Step 3 are locked until a client is chosen.
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1197,6 +1547,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 glassPackage={glassPackage}
                 profileBrand={profileBrand}
                 colorFoil={colorFoil}
+                profileBrands={profileBrands}
+                onAddProfileBrand={onAddProfileBrand}
                 accessories={accessories}
                 trackCount={trackCount}
                 panelCount={panelCount}
@@ -1244,6 +1596,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 totalAreaSqFt={totalAreaSqFt}
                 quantity={quantity}
                 ratePerSqFt={baseRatePerSqFt}
+                defaultRatePerSqFt={sheetRatePerSqFt}
+                pricingMode={pricingMode}
+                customRatePerSqFt={customRatePerSqFt}
+                fixedUnitPrice={fixedUnitPrice}
+                onChangePricingMode={handleChangePricingMode}
+                onChangeCustomRate={setCustomRatePerSqFt}
+                onChangeFixedUnitPrice={setFixedUnitPrice}
                 materialBase={costBreakdown.materialBase}
                 hardwareTotal={costBreakdown.hardwareTotal}
                 fittingTotal={costBreakdown.fittingTotal}
@@ -1262,6 +1621,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             onEditItem={handleEditItem}
             onDuplicateItem={handleDuplicateItem}
             onDeleteItem={handleDeleteItem}
+            onUpdateItemPrice={handleUpdateItemPrice}
             onOpenCutList={() => setIsCutListOpen(true)}
             onOpenPrintPreview={() => setIsPrintQuoteOpen(true)}
           />
@@ -1279,10 +1639,22 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
             <button
               type="button"
-              onClick={() => setCurrentStep(3)}
-              className="h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              disabled={!hasItems}
+              onClick={() => {
+                if (!hasItems) {
+                  alert('Please add at least one window or door configuration in the studio above to proceed to Step 3.');
+                  return;
+                }
+                setCurrentStep(3);
+              }}
+              className={`h-10 px-5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm ${
+                hasItems
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+              }`}
             >
-              <span>Proceed to Step 3: Review &amp; Finalize</span>
+              {!hasItems && <Lock className="w-3.5 h-3.5" />}
+              <span>{hasItems ? 'Proceed to Step 3: Review & Finalize' : 'Add Items to Unlock Step 3'}</span>
               <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </div>
@@ -1483,6 +1855,30 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </button>
           </div>
 
+          {/* Validation Notice if items empty */}
+          {!hasItems && (
+            <div className="bg-amber-50 rounded-2xl border border-amber-300 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-amber-950">No Window or Door Items in this Quotation</h4>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    Quotation review, tax estimation, and document creation require at least 1 item configured in Step 2.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCurrentStep(2)}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0 cursor-pointer shadow-sm"
+              >
+                ← Return to Step 2: Product Studio
+              </button>
+            </div>
+          )}
+
           {/* Two-Column Review Stage */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 8 Cols: Itemized Summary & Terms */}
@@ -1526,14 +1922,21 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                       <div className="flex items-center gap-3">
                         <span className="font-mono font-bold text-slate-400 w-5">#{idx + 1}</span>
                         <div>
-                          <div className="font-bold text-slate-800">{item.productName}</div>
+                          <div className="font-bold text-slate-800">{item.name}</div>
                           <div className="text-[11px] text-slate-500">
-                            {item.locationTag} • {item.widthInches}&quot;W × {item.heightInches}&quot;H ({item.areaPerUnitSqFt} sq.ft × {item.quantity} Qty)
+                            {item.locationTag} • {item.widthInInches}&quot;W × {item.heightInInches}&quot;H ({item.areaPerUnitSqFt} sq.ft × {item.quantity} Qty)
                           </div>
                         </div>
                       </div>
-                      <div className="font-mono font-bold text-slate-900 text-right">
-                        {formatINR(item.itemTotal)}
+                      <div className="text-right">
+                        <div className="font-mono font-bold text-slate-900">
+                          {formatINR(item.itemTotal)}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {item.pricingMode === 'fixed_unit'
+                            ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit (Fixed)`
+                            : `₹${item.ratePerSqFt}/sq.ft${item.pricingMode === 'custom_sqft' ? ' (Custom)' : ''}`}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1629,7 +2032,53 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         selectedCustomerId={customer.id}
         onSelectCustomer={onUpdateCustomer}
         onAddNewCustomer={onAddNewCustomer}
+        onUpdateCustomer={handleCustomerUpdated}
+        onDeleteCustomer={handleCustomerDeleted}
       />
+
+      {/* Customer Profile / Edit Modal (CRUD) */}
+      {modalCustomer && (
+        <CustomerDetailModal
+          customer={modalCustomer}
+          isOpen={Boolean(modalCustomer)}
+          onClose={() => setModalCustomer(null)}
+          initialEditMode={modalEditMode}
+          onUpdateCustomer={handleCustomerUpdated}
+          onDeleteCustomer={handleCustomerDeleted}
+        />
+      )}
+
+      {/* Customer Deletion Confirmation Modal */}
+      {customerToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 flex flex-col gap-4">
+            <div className="flex items-center gap-2 text-red-600 font-bold text-sm">
+              <Trash2 className="w-5 h-5 text-red-600 shrink-0" />
+              <span>Delete Customer Record</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to permanently delete customer <strong>{customerToDelete.name}</strong> ({customerToDelete.companyName || customerToDelete.city})?
+              This customer will be removed from your master database.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setCustomerToDelete(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCustomerDeleted(customerToDelete.id)}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm cursor-pointer"
+              >
+                Delete Customer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CutListModal
         isOpen={isCutListOpen}

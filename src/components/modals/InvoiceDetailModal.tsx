@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   BusinessProfile,
+  DimensionDisplayMode,
   ExtraCharge,
   Invoice,
   InvoicePrintTemplate,
@@ -11,11 +12,13 @@ import {
 import {
   formatINR,
   generateInvoiceWhatsAppMessage,
+  getItemDimensionDisplays,
   dateStringToIso,
   isoToDisplayDate,
 } from '../../utils/calculations';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import {
+  buildDocumentFilename,
   printDocument,
   downloadPrintableHtml,
   generateInvoicePrintHtml,
@@ -41,6 +44,7 @@ import {
   FileSpreadsheet,
   Crown,
   Truck,
+  FileText,
 } from 'lucide-react';
 
 interface InvoiceDetailModalProps {
@@ -97,6 +101,12 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  // Payment recording states
+  const [payAmount, setPayAmount] = useState<number>(invoice.balanceDue);
+  const [payMode, setPayMode] = useState<PaymentRecord['mode']>('UPI');
+  const [payRef, setPayRef] = useState('');
+  const [payNotes, setPayNotes] = useState('');
 
   // Edit form states
   const [editDate, setEditDate] = useState(invoice.date);
@@ -157,6 +167,9 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     );
     setEditItems([...invoice.items]);
     setEditExtraCharges(invoice.extraCharges ? [...invoice.extraCharges] : []);
+    setPayAmount(invoice.balanceDue);
+    setPayRef('');
+    setPayNotes('');
     setIsEditing(initialEditMode);
   }, [invoice, initialEditMode]);
 
@@ -191,14 +204,17 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const currentReceived = invoice.advanceReceived;
   const currentBalanceDue = Math.max(0, currentGrandTotal - currentReceived);
 
-  // Determine Inter-State or Intra-State GST
-  const buyerState = custCity.toLowerCase().includes('noida') || (custGstin && custGstin.startsWith('09'))
+  const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2) || '27';
+  const custGstinCode = (custGstin || '').trim().slice(0, 2);
+  const buyerState = custCity.toLowerCase().includes('noida') || custGstinCode === '09'
     ? 'Uttar Pradesh (09)'
-    : custCity.toLowerCase().includes('delhi') || (custGstin && custGstin.startsWith('07'))
+    : custCity.toLowerCase().includes('delhi') || custGstinCode === '07'
     ? 'Delhi (07)'
-    : 'Maharashtra (27)';
+    : custGstinCode
+    ? `State Code (${custGstinCode})`
+    : `${custCity || businessProfile.state || 'Local State'}`;
 
-  const isIntraState = !custGstin || custGstin.startsWith('27');
+  const isIntraState = !custGstinCode || custGstinCode === shopStateCode;
 
   // Handle line item modifications in edit mode
   const handleUpdateItemField = (idx: number, field: keyof QuotationItem, val: any) => {
@@ -267,6 +283,19 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
   // Save changes
   const handleSaveInvoiceEdits = () => {
+    if (!custName.trim()) {
+      alert('Please enter a valid customer name.');
+      return;
+    }
+    if (!custMobile.trim()) {
+      alert('Please enter a valid mobile number.');
+      return;
+    }
+    if (editItems.length === 0) {
+      alert('An invoice must contain at least one line item.');
+      return;
+    }
+
     const updated: Invoice = {
       ...invoice,
       date: editDate,
@@ -299,7 +328,14 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   // Submit new payment
   const handleRecordPaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (payAmount <= 0) return;
+    if (payAmount <= 0) {
+      alert('Please enter a payment amount greater than zero.');
+      return;
+    }
+    if (payAmount > currentBalanceDue) {
+      alert(`Payment amount (₹${payAmount.toLocaleString('en-IN')}) cannot exceed the remaining balance due (₹${currentBalanceDue.toLocaleString('en-IN')}).`);
+      return;
+    }
 
     const newPayment: PaymentRecord = {
       id: `pay-${Date.now()}`,
@@ -336,6 +372,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<InvoicePrintTemplate>('standard');
   const [showBankDetails, setShowBankDetails] = useState<boolean>(true);
   const [showPaymentHistory, setShowPaymentHistory] = useState<boolean>(true);
+  const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
 
@@ -343,6 +380,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     template: selectedTemplate,
     showBankDetails,
     showPaymentHistory,
+    dimensionUnit,
   });
 
   // Effective invoice incorporating live unsaved edits if in edit mode
@@ -377,7 +415,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const handlePrint = () => {
     const targetInvoice = getEffectiveInvoice();
     const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
-    const res = printDocument(html, `${targetInvoice.invoiceNumber}-${selectedTemplate}.html`);
+    const docFilename = buildDocumentFilename(
+      targetInvoice.customer.companyName || targetInvoice.customer.name,
+      targetInvoice.invoiceNumber
+    );
+    const res = printDocument(html, docFilename);
     if (res.fallbackDownloaded) {
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 2500);
@@ -387,7 +429,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const handleDownloadHtml = () => {
     const targetInvoice = getEffectiveInvoice();
     const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
-    downloadPrintableHtml(`${targetInvoice.invoiceNumber}-${selectedTemplate}.html`, html);
+    const docFilename = buildDocumentFilename(
+      targetInvoice.customer.companyName || targetInvoice.customer.name,
+      targetInvoice.invoiceNumber
+    );
+    downloadPrintableHtml(docFilename, html);
     setDownloadSuccess(true);
     setTimeout(() => setDownloadSuccess(false), 2500);
   };
@@ -557,7 +603,21 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
             </div>
 
             {/* Print Options Toggles */}
-            <div className="flex items-center gap-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <label className="flex items-center gap-1.5 font-medium text-slate-700">
+                <span>Dimensions:</span>
+                <select
+                  value={dimensionUnit}
+                  onChange={(e) => setDimensionUnit(e.target.value as DimensionDisplayMode)}
+                  className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                >
+                  <option value="in-mm">Inches + mm</option>
+                  <option value="all">All (in + mm + ft)</option>
+                  <option value="in">Inches Only (in)</option>
+                  <option value="mm">Millimeters Only (mm)</option>
+                  <option value="ft">Feet Only (ft)</option>
+                </select>
+              </label>
               <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
                 <input
                   type="checkbox"
@@ -930,7 +990,17 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3 font-mono font-medium text-slate-700 whitespace-nowrap">
-                          {item.widthInInches}" × {item.heightInInches}"
+                          {(() => {
+                            const dims = getItemDimensionDisplays(item, dimensionUnit);
+                            return (
+                              <>
+                                <div>{dims.primary}</div>
+                                {dims.secondary && (
+                                  <div className="text-[10px] text-slate-500">{dims.secondary}</div>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold">
                           {!isEditing ? (

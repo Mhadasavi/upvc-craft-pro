@@ -27,22 +27,22 @@ interface CustomerDetailModalProps {
   customer: Customer;
   isOpen: boolean;
   onClose: () => void;
-  quotations: Quotation[];
-  invoices: Invoice[];
+  quotations?: Quotation[];
+  invoices?: Invoice[];
   initialEditMode?: boolean;
   onUpdateCustomer: (updated: Customer) => void;
   onDeleteCustomer: (customerId: string) => void;
-  onStartQuoteForCustomer: (customer: Customer) => void;
-  onOpenQuote: (quote: Quotation) => void;
-  onOpenInvoice: (invoice: Invoice) => void;
+  onStartQuoteForCustomer?: (customer: Customer) => void;
+  onOpenQuote?: (quote: Quotation) => void;
+  onOpenInvoice?: (invoice: Invoice) => void;
 }
 
 export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   customer,
   isOpen,
   onClose,
-  quotations,
-  invoices,
+  quotations = [],
+  invoices = [],
   initialEditMode = false,
   onUpdateCustomer,
   onDeleteCustomer,
@@ -117,7 +117,14 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !mobile.trim()) return;
+    if (!name.trim()) {
+      alert('Customer name cannot be empty.');
+      return;
+    }
+    if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
+      alert('Please enter a valid 10-digit mobile number.');
+      return;
+    }
 
     onUpdateCustomer({
       ...customer,
@@ -573,7 +580,9 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                       </div>
                       <button
                         onClick={() => {
-                          onStartQuoteForCustomer(customer);
+                          if (onStartQuoteForCustomer) {
+                            onStartQuoteForCustomer(customer);
+                          }
                           onClose();
                         }}
                         className="h-9 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-xs w-full sm:w-auto self-start"
@@ -624,16 +633,18 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                                   </span>
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
-                                  <button
-                                    onClick={() => {
-                                      onOpenQuote(q);
-                                      onClose();
-                                    }}
-                                    className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] transition-colors"
-                                    type="button"
-                                  >
-                                    Open →
-                                  </button>
+                                  {onOpenQuote && (
+                                    <button
+                                      onClick={() => {
+                                        onOpenQuote(q);
+                                        onClose();
+                                      }}
+                                      className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] transition-colors"
+                                      type="button"
+                                    >
+                                      Open →
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -685,16 +696,18 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                                 </span>
                               </td>
                               <td className="py-2.5 px-3 text-center">
-                                <button
-                                  onClick={() => {
-                                    onOpenInvoice(inv);
-                                    onClose();
-                                  }}
-                                  className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] transition-colors"
-                                  type="button"
-                                >
-                                  Open →
-                                </button>
+                                {onOpenInvoice && (
+                                  <button
+                                    onClick={() => {
+                                      onOpenInvoice(inv);
+                                      onClose();
+                                    }}
+                                    className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] transition-colors"
+                                    type="button"
+                                  >
+                                    Open →
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -754,17 +767,19 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                onStartQuoteForCustomer(customer);
-                onClose();
-              }}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5"
-              type="button"
-            >
-              <Plus className="w-4 h-4" />
-              <span>New Quotation for Customer</span>
-            </button>
+            {onStartQuoteForCustomer && (
+              <button
+                onClick={() => {
+                  onStartQuoteForCustomer(customer);
+                  onClose();
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors shadow-xs flex items-center gap-1.5"
+                type="button"
+              >
+                <Plus className="w-4 h-4" />
+                <span>New Quotation for Customer</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-colors"

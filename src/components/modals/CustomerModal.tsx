@@ -22,6 +22,8 @@ import {
   Save,
   Info,
   Truck,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 
 interface CustomerModalProps {
@@ -31,6 +33,8 @@ interface CustomerModalProps {
   selectedCustomerId: string;
   onSelectCustomer: (customer: Customer) => void;
   onAddNewCustomer: (customer: Customer) => void;
+  onUpdateCustomer?: (customer: Customer) => void;
+  onDeleteCustomer?: (customerId: string) => void;
 }
 
 export const CustomerModal: React.FC<CustomerModalProps> = ({
@@ -40,8 +44,11 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   selectedCustomerId,
   onSelectCustomer,
   onAddNewCustomer,
+  onUpdateCustomer,
+  onDeleteCustomer,
 }) => {
   const [tab, setTab] = useState<'select' | 'new' | 'directory'>('select');
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [mobile, setMobile] = useState('');
@@ -137,10 +144,44 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !mobile.trim()) return;
+    if (!name.trim()) {
+      alert('Please enter customer name.');
+      return;
+    }
+    if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
+      alert('Please enter a valid 10-digit mobile number.');
+      return;
+    }
 
     const trimmedCompany = companyName.trim() || undefined;
     const trimmedGst = gstin.trim().toUpperCase() || undefined;
+
+    if (editingCustomerId) {
+      const existing = customers.find((c) => c.id === editingCustomerId);
+      const updatedCust: Customer = {
+        ...(existing || {}),
+        id: editingCustomerId,
+        name: name.trim(),
+        companyName: trimmedCompany,
+        mobile: mobile.trim(),
+        address: address.trim() || 'Site Address Pending',
+        city: city.trim() || 'Noida',
+        gstin: trimmedGst,
+        shippingAddress: sameAsBilling ? address.trim() : (shippingAddress.trim() || address.trim()),
+        shippingCity: sameAsBilling ? city.trim() : (shippingCity.trim() || city.trim()),
+        sameAsBilling,
+      };
+
+      if (onUpdateCustomer) {
+        onUpdateCustomer(updatedCust);
+      }
+      if (selectedCustomerId === editingCustomerId) {
+        onSelectCustomer(updatedCust);
+      }
+      setEditingCustomerId(null);
+      setTab('select');
+      return;
+    }
 
     const newCust: Customer = {
       id: `cust-${Date.now()}`,
@@ -181,6 +222,30 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     onClose();
   };
 
+  const handleStartEdit = (c: Customer, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingCustomerId(c.id);
+    setName(c.name);
+    setCompanyName(c.companyName || '');
+    setMobile(c.mobile);
+    setAddress(c.address);
+    setCity(c.city || 'Noida');
+    setShippingAddress(c.shippingAddress || c.address);
+    setShippingCity(c.shippingCity || c.city || 'Noida');
+    setSameAsBilling(c.sameAsBilling !== undefined ? c.sameAsBilling : true);
+    setGstin(c.gstin || '');
+    setTab('new');
+  };
+
+  const handleDelete = (c: Customer, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (window.confirm(`Are you sure you want to permanently delete customer "${c.name}"?`)) {
+      if (onDeleteCustomer) {
+        onDeleteCustomer(c.id);
+      }
+    }
+  };
+
   const directoryResults = searchGstDatabase(directorySearch);
 
   return (
@@ -193,7 +258,9 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
               <Building className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Select or Add Customer</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                {editingCustomerId ? 'Edit Customer Information' : 'Select or Add Customer'}
+              </h3>
               <p className="text-xs text-slate-500 font-medium">Link quotation to client account &amp; auto-fill via GSTIN</p>
             </div>
           </div>
@@ -210,7 +277,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         {/* Tab Switcher */}
         <div className="p-2.5 border-b border-slate-100 flex gap-2 bg-slate-100/70">
           <button
-            onClick={() => setTab('select')}
+            onClick={() => {
+              setTab('select');
+              setEditingCustomerId(null);
+            }}
             className={`flex-1 py-1.5 px-2 text-xs font-bold rounded-lg transition-all ${
               tab === 'select'
                 ? 'bg-white text-blue-700 shadow-xs border border-slate-200'
@@ -229,10 +299,13 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
             }`}
             type="button"
           >
-            + New Customer (Enter GST)
+            {editingCustomerId ? 'Edit Customer' : '+ New Customer (Enter GST)'}
           </button>
           <button
-            onClick={() => setTab('directory')}
+            onClick={() => {
+              setTab('directory');
+              setEditingCustomerId(null);
+            }}
             className={`flex-1 py-1.5 px-2 text-xs font-bold rounded-lg transition-all ${
               tab === 'directory'
                 ? 'bg-emerald-700 text-white shadow-xs'
@@ -260,7 +333,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                       onSelectCustomer(c);
                       onClose();
                     }}
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between gap-3 ${
                       isSelected
                         ? 'bg-blue-50/80 border-blue-600 shadow-2xs'
                         : 'bg-slate-50 hover:bg-slate-100 border-slate-200'
@@ -283,11 +356,31 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                       </span>
                     </div>
 
-                    {isSelected && (
-                      <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      {isSelected && (
+                        <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                          <Check className="w-3.5 h-3.5 stroke-[3]" />
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        title="Edit Customer"
+                        onClick={(e) => handleStartEdit(c, e)}
+                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                      </button>
+                      {onDeleteCustomer && (
+                        <button
+                          type="button"
+                          title="Delete Customer"
+                          onClick={(e) => handleDelete(c, e)}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -595,13 +688,25 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                 )}
               </div>
 
-              <div className="pt-2">
+              <div className="pt-2 flex items-center gap-2">
+                {editingCustomerId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingCustomerId(null);
+                      setTab('select');
+                    }}
+                    className="h-10 px-4 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="submit"
-                  className="w-full h-10 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-blue-700 transition-colors shadow-md"
+                  className="flex-1 h-10 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-blue-700 transition-colors shadow-md cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
-                  <span>Save &amp; Select Customer for Quote</span>
+                  <span>{editingCustomerId ? 'Update Customer Record' : 'Save & Select Customer for Quote'}</span>
                 </button>
               </div>
             </form>

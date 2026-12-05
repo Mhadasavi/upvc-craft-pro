@@ -3,6 +3,7 @@ import { BusinessProfile, Invoice, PaymentRecord } from '../../types';
 import { formatINR } from '../../utils/calculations';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
 import {
+  buildDocumentFilename,
   printDocument,
   downloadPrintableHtml,
   generateInvoicePrintHtml,
@@ -139,7 +140,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleQuickPrint = (inv: Invoice, e: React.MouseEvent) => {
     e.stopPropagation();
     const html = generateInvoicePrintHtml(inv, businessProfile);
-    printDocument(html, `${inv.invoiceNumber}.html`);
+    printDocument(
+      html,
+      buildDocumentFilename(inv.customer.companyName || inv.customer.name, inv.invoiceNumber)
+    );
   };
 
   const handleRowClick = (inv: Invoice) => {
@@ -148,7 +152,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
       {/* Header with Title and Create Button */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -351,7 +355,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             setSelectedInvoice(inv);
                             setOpenInEditMode(true);
                           }}
-                          className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                           type="button"
                           title="Edit Invoice"
                         >
@@ -359,15 +363,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         </button>
 
                         {/* Record Payment quick action */}
-                        {inv.balanceDue > 0 && (
+                        {inv.balanceDue > 0 ? (
                           <button
                             onClick={(e) => handleOpenRecordPayment(inv, e)}
-                            className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] transition-colors"
+                            className="w-12 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-[11px] transition-colors text-center"
                             type="button"
                             title="Record Payment"
                           >
                             + Pay
                           </button>
+                        ) : (
+                          <span className="w-12 inline-block" aria-hidden="true" />
                         )}
 
                         {/* Duplicate */}
@@ -376,7 +382,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             e.stopPropagation();
                             onDuplicateInvoice(inv);
                           }}
-                          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                           title="Duplicate Invoice"
                           type="button"
                         >
@@ -386,7 +392,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         {/* Quick Print */}
                         <button
                           onClick={(e) => handleQuickPrint(inv, e)}
-                          className="p-1.5 text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                           title="Print / Save Tax Invoice"
                           type="button"
                         >
@@ -399,7 +405,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                             e.stopPropagation();
                             setInvoiceToDelete(inv);
                           }}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                           title="Delete Invoice"
                           type="button"
                         >

@@ -1,19 +1,32 @@
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
-import { Customer, Invoice, PaymentRecord, Quotation, RateSheetItem, BusinessProfile } from '../types';
+import {
+  AdminUserAccount,
+  AppSettings,
+  BusinessProfile,
+  Customer,
+  Invoice,
+  PaymentRecord,
+  Quotation,
+  QuotationStatus,
+  RateSheetItem,
+} from '../types';
 
 /**
- * Supabase Data Service
- * Provides unified async methods for Quotations, Invoices, Customers, and Payments.
- * When Supabase is configured in .env, it synchronizes with PostgreSQL tables.
- * Otherwise, it logs an informational note and safely resolves.
+ * Multi-Tenant Supabase Data Service
+ * All reads and writes are scoped by `userId` (`auth.uid()`) so every registered shop
+ * has strict tenant isolation in PostgreSQL + RLS.
  */
 
 // ================= CUSTOMERS =================
 
-export async function dbFetchCustomers(): Promise<Customer[] | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
+export async function dbFetchCustomers(userId: string): Promise<Customer[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase.from('customers').select('*').order('name');
+    const { data, error } = await supabase
+      .from('customers')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
     if (error) throw error;
     return (data || []).map((row) => ({
       id: row.id,
@@ -24,6 +37,10 @@ export async function dbFetchCustomers(): Promise<Customer[] | null> {
       address: row.address,
       city: row.city,
       gstin: row.gstin || undefined,
+      shippingAddress: row.shipping_address || undefined,
+      shippingCity: row.shipping_city || undefined,
+      shippingState: row.shipping_state || undefined,
+      sameAsBilling: row.same_as_billing ?? true,
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch customers:', err);
@@ -31,11 +48,12 @@ export async function dbFetchCustomers(): Promise<Customer[] | null> {
   }
 }
 
-export async function dbSaveCustomer(cust: Customer): Promise<boolean> {
-  if (!isSupabaseConfigured || !supabase) return false;
+export async function dbSaveCustomer(userId: string, cust: Customer): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId || !cust.id) return false;
   try {
     const { error } = await supabase.from('customers').upsert({
       id: cust.id,
+      user_id: userId,
       name: cust.name,
       company_name: cust.companyName || null,
       mobile: cust.mobile,
@@ -43,6 +61,10 @@ export async function dbSaveCustomer(cust: Customer): Promise<boolean> {
       address: cust.address,
       city: cust.city,
       gstin: cust.gstin || null,
+      shipping_address: cust.shippingAddress || null,
+      shipping_city: cust.shippingCity || null,
+      shipping_state: cust.shippingState || null,
+      same_as_billing: cust.sameAsBilling ?? true,
     });
     if (error) throw error;
     return true;
@@ -52,69 +74,165 @@ export async function dbSaveCustomer(cust: Customer): Promise<boolean> {
   }
 }
 
+export async function dbDeleteCustomer(userId: string, customerId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('customers')
+      .delete()
+      .eq('id', customerId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete customer:', err);
+    return false;
+  }
+}
+
+// ================= SHARED ROW MAPPERS =================
+
+function mapCustomerSnapshotOrJoined(joined: any, snap: any, fallbackCustomerId?: string): Customer {
+  if (joined) {
+    return {
+      id: joined.id,
+      name: joined.name,
+      companyName: joined.company_name || undefined,
+      mobile: joined.mobile || '',
+      email: joined.email || undefined,
+      address: joined.address || '',
+      city: joined.city || '',
+      gstin: joined.gstin || undefined,
+      shippingAddress: joined.shipping_address || undefined,
+      shippingCity: joined.shipping_city || undefined,
+      shippingState: joined.shipping_state || undefined,
+      sameAsBilling: joined.same_as_billing ?? true,
+    };
+  }
+  const s = snap || {};
+  return {
+    id: s.id || fallbackCustomerId || '',
+    name: s.name || 'Customer',
+    companyName: s.companyName || undefined,
+    mobile: s.mobile || '',
+    email: s.email || undefined,
+    address: s.address || '',
+    city: s.city || '',
+    gstin: s.gstin || undefined,
+    shippingAddress: s.shippingAddress || undefined,
+    shippingCity: s.shippingCity || undefined,
+    shippingState: s.shippingState || undefined,
+    sameAsBilling: s.sameAsBilling ?? true,
+  };
+}
+
+function mapLineItemRow(i: any) {
+  const rawAcc = { ...(i.accessories || {}) };
+  delete rawAcc.__pricingMode;
+  delete rawAcc.__fixedUnitPrice;
+  return {
+    id: i.id,
+    itemNumber: i.item_number,
+    name: i.name,
+    locationTag: i.location_tag || '',
+    typologyId: i.typology_id,
+    category: i.category,
+    unit: i.unit,
+    rawWidth: Number(i.raw_width),
+    rawHeight: Number(i.raw_height),
+    widthInInches: Number(i.width_inches),
+    heightInInches: Number(i.height_inches),
+    quantity: i.quantity,
+    areaPerUnitSqFt: Number(i.area_per_unit_sqft),
+    totalAreaSqFt: Number(i.total_area_sqft),
+    glassPackage: i.glass_package,
+    profileBrand: i.profile_brand,
+    colorFoil: i.color_foil,
+    accessories: rawAcc,
+    pricingMode: i.accessories?.__pricingMode || 'auto',
+    fixedUnitPrice: i.accessories?.__fixedUnitPrice !== undefined ? Number(i.accessories.__fixedUnitPrice) : undefined,
+    ratePerSqFt: Number(i.rate_per_sqft),
+    hardwareCostPerUnit: Number(i.hardware_cost_per_unit),
+    fittingCostPerSqFt: Number(i.fitting_cost_per_sqft),
+    meshCostPerSqFt: Number(i.mesh_cost_per_sqft),
+    subtotal: Number(i.subtotal),
+    gstAmount: Number(i.gst_amount),
+    itemTotal: Number(i.item_total),
+    trackCount: i.track_count,
+    panelCount: i.panel_count,
+    openingDirection: i.opening_direction,
+    profileSeries: i.profile_series,
+    reinforcementThickness: i.reinforcement_thickness,
+  };
+}
+
 // ================= QUOTATIONS =================
 
-export async function dbFetchQuotations(): Promise<Quotation[] | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
+export async function dbFetchQuotations(userId: string): Promise<Quotation[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
+    let rows: any[] | null = null;
     const { data, error } = await supabase
       .from('quotations')
       .select('*, customer:customers(*), items:quotation_items(*)')
+      .eq('user_id', userId)
       .order('created_at', { ascending: false });
-    if (error) throw error;
 
-    return (data || []).map((row) => ({
+    if (!error) {
+      rows = data || [];
+    } else {
+      // Fallback if PostgREST embedded relation cache hasn't refreshed after schema setup
+      console.warn('[Supabase] Embedded quotation join failed, using separate queries:', error.message);
+      const { data: baseQuotes, error: baseErr } = await supabase
+        .from('quotations')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+      if (baseErr) throw baseErr;
+
+      const quoteList = baseQuotes || [];
+      const quoteIds = quoteList.map((q) => q.id);
+      let itemsByQuoteId = new Map<string, any[]>();
+      let customersById = new Map<string, any>();
+
+      if (quoteIds.length > 0) {
+        const [{ data: rawItems }, { data: rawCusts }] = await Promise.all([
+          supabase.from('quotation_items').select('*').in('quotation_id', quoteIds),
+          supabase.from('customers').select('*').eq('user_id', userId),
+        ]);
+        (rawItems || []).forEach((it: any) => {
+          const arr = itemsByQuoteId.get(it.quotation_id) || [];
+          arr.push(it);
+          itemsByQuoteId.set(it.quotation_id, arr);
+        });
+        (rawCusts || []).forEach((c: any) => {
+          customersById.set(c.id, c);
+        });
+      }
+
+      rows = quoteList.map((q) => ({
+        ...q,
+        customer: q.customer_id ? customersById.get(q.customer_id) || null : null,
+        items: itemsByQuoteId.get(q.id) || [],
+      }));
+    }
+
+    return (rows || []).map((row) => ({
       id: row.id,
       quoteNumber: row.quote_number,
       date: row.date,
       validUntil: row.valid_until,
       status: row.status,
       notes: row.notes || '',
-      deliveryTimeline: row.delivery_timeline || '7-10 Days',
-      paymentTerms: row.payment_terms || '50% Adv, 40% Disp, 10% Handover',
+      deliveryTimeline: row.delivery_timeline || '7-10 Working Days',
+      paymentTerms: row.payment_terms || '50% Advance, 40% Dispatch, 10% Handover',
       createdAt: row.created_at,
-      customer: {
-        id: row.customer?.id || row.customer_id,
-        name: row.customer?.name || 'Customer',
-        companyName: row.customer?.company_name || undefined,
-        mobile: row.customer?.mobile || '',
-        email: row.customer?.email || undefined,
-        address: row.customer?.address || '',
-        city: row.customer?.city || '',
-        gstin: row.customer?.gstin || undefined,
-      },
-      items: (row.items || []).map((i: any) => ({
-        id: i.id,
-        itemNumber: i.item_number,
-        name: i.name,
-        locationTag: i.location_tag,
-        typologyId: i.typology_id,
-        category: i.category,
-        unit: i.unit,
-        rawWidth: Number(i.raw_width),
-        rawHeight: Number(i.raw_height),
-        widthInInches: Number(i.width_inches),
-        heightInInches: Number(i.height_inches),
-        quantity: i.quantity,
-        areaPerUnitSqFt: Number(i.area_per_unit_sqft),
-        totalAreaSqFt: Number(i.total_area_sqft),
-        glassPackage: i.glass_package,
-        profileBrand: i.profile_brand,
-        colorFoil: i.color_foil,
-        accessories: i.accessories || {},
-        ratePerSqFt: Number(i.rate_per_sqft),
-        hardwareCostPerUnit: Number(i.hardware_cost_per_unit),
-        fittingCostPerSqFt: Number(i.fitting_cost_per_sqft),
-        meshCostPerSqFt: Number(i.mesh_cost_per_sqft),
-        subtotal: Number(i.subtotal),
-        gstAmount: Number(i.gst_amount),
-        itemTotal: Number(i.item_total),
-        trackCount: i.track_count,
-        panelCount: i.panel_count,
-        openingDirection: i.opening_direction,
-        profileSeries: i.profile_series,
-        reinforcementThickness: i.reinforcement_thickness,
-      })),
+      extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
+      customer: mapCustomerSnapshotOrJoined(row.customer, row.customer_snapshot, row.customer_id),
+      items: (row.items || [])
+        .slice()
+        .sort((a: any, b: any) => (a.item_number || 0) - (b.item_number || 0))
+        .map(mapLineItemRow),
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch quotations:', err);
@@ -122,28 +240,33 @@ export async function dbFetchQuotations(): Promise<Quotation[] | null> {
   }
 }
 
-export async function dbSaveQuotation(quote: Quotation): Promise<boolean> {
-  if (!isSupabaseConfigured || !supabase) return false;
+export async function dbSaveQuotation(userId: string, quote: Quotation): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    // 1. Upsert customer
-    await dbSaveCustomer(quote.customer);
+    if (quote.customer?.id) {
+      await dbSaveCustomer(userId, quote.customer);
+    }
 
-    // 2. Upsert quotation
     const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
-    const subtotal = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
+    const itemsSubtotal = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
+    const extraTotal = (quote.extraCharges || []).reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+    const subtotal = itemsSubtotal + extraTotal;
     const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
     const grandTotal = subtotal + gstAmount;
 
     const { error: quoteErr } = await supabase.from('quotations').upsert({
       id: quote.id,
+      user_id: userId,
       quote_number: quote.quoteNumber,
-      customer_id: quote.customer.id,
+      customer_id: quote.customer?.id || null,
+      customer_snapshot: quote.customer,
       date: quote.date,
       valid_until: quote.validUntil,
       status: quote.status,
-      notes: quote.notes,
-      delivery_timeline: quote.deliveryTimeline,
-      payment_terms: quote.paymentTerms,
+      notes: quote.notes || '',
+      delivery_timeline: quote.deliveryTimeline || '7-10 Working Days',
+      payment_terms: quote.paymentTerms || '50% Advance, 40% Dispatch, 10% Handover',
+      extra_charges: quote.extraCharges || [],
       subtotal,
       gst_amount: gstAmount,
       grand_total: grandTotal,
@@ -151,14 +274,16 @@ export async function dbSaveQuotation(quote: Quotation): Promise<boolean> {
     });
     if (quoteErr) throw quoteErr;
 
-    // 3. Upsert quotation items
+    // Replace quotation_items cleanly so removed line items do not linger
+    await supabase.from('quotation_items').delete().eq('quotation_id', quote.id);
+
     if (quote.items.length > 0) {
-      const itemsPayload = quote.items.map((i) => ({
+      const itemsPayload = quote.items.map((i, idx) => ({
         id: i.id,
         quotation_id: quote.id,
-        item_number: i.itemNumber,
+        item_number: i.itemNumber || idx + 1,
         name: i.name,
-        location_tag: i.locationTag,
+        location_tag: i.locationTag || '',
         typology_id: i.typologyId,
         category: i.category,
         unit: i.unit,
@@ -172,7 +297,11 @@ export async function dbSaveQuotation(quote: Quotation): Promise<boolean> {
         glass_package: i.glassPackage,
         profile_brand: i.profileBrand,
         color_foil: i.colorFoil,
-        accessories: i.accessories,
+        accessories: {
+          ...i.accessories,
+          ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
+          ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
+        },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
         fitting_cost_per_sqft: i.fittingCostPerSqFt,
@@ -196,18 +325,101 @@ export async function dbSaveQuotation(quote: Quotation): Promise<boolean> {
   }
 }
 
+export async function dbUpdateQuotationStatus(
+  userId: string,
+  quoteId: string,
+  status: QuotationStatus
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('quotations')
+      .update({ status })
+      .eq('id', quoteId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to update quotation status:', err);
+    return false;
+  }
+}
+
+export async function dbDeleteQuotation(userId: string, quoteId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('quotations')
+      .delete()
+      .eq('id', quoteId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete quotation:', err);
+    return false;
+  }
+}
+
 // ================= INVOICES & PAYMENTS =================
 
-export async function dbFetchInvoices(): Promise<Invoice[] | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
+export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
+    let rows: any[] | null = null;
     const { data, error } = await supabase
       .from('invoices')
       .select('*, customer:customers(*), items:invoice_items(*), payments:invoice_payments(*)')
+      .eq('user_id', userId)
       .order('created_at', { ascending: false });
-    if (error) throw error;
 
-    return (data || []).map((row) => ({
+    if (!error) {
+      rows = data || [];
+    } else {
+      console.warn('[Supabase] Embedded invoice join failed, using separate queries:', error.message);
+      const { data: baseInvoices, error: baseErr } = await supabase
+        .from('invoices')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+      if (baseErr) throw baseErr;
+
+      const invList = baseInvoices || [];
+      const invIds = invList.map((inv) => inv.id);
+      let itemsByInvId = new Map<string, any[]>();
+      let paymentsByInvId = new Map<string, any[]>();
+      let customersById = new Map<string, any>();
+
+      if (invIds.length > 0) {
+        const [{ data: rawItems }, { data: rawPayments }, { data: rawCusts }] = await Promise.all([
+          supabase.from('invoice_items').select('*').in('invoice_id', invIds),
+          supabase.from('invoice_payments').select('*').in('invoice_id', invIds),
+          supabase.from('customers').select('*').eq('user_id', userId),
+        ]);
+        (rawItems || []).forEach((it: any) => {
+          const arr = itemsByInvId.get(it.invoice_id) || [];
+          arr.push(it);
+          itemsByInvId.set(it.invoice_id, arr);
+        });
+        (rawPayments || []).forEach((pm: any) => {
+          const arr = paymentsByInvId.get(pm.invoice_id) || [];
+          arr.push(pm);
+          paymentsByInvId.set(pm.invoice_id, arr);
+        });
+        (rawCusts || []).forEach((c: any) => {
+          customersById.set(c.id, c);
+        });
+      }
+
+      rows = invList.map((inv) => ({
+        ...inv,
+        customer: inv.customer_id ? customersById.get(inv.customer_id) || null : null,
+        items: itemsByInvId.get(inv.id) || [],
+        payments: paymentsByInvId.get(inv.id) || [],
+      }));
+    }
+
+    return (rows || []).map((row) => ({
       id: row.id,
       invoiceNumber: row.invoice_number,
       quotationId: row.quotation_id || '',
@@ -219,48 +431,12 @@ export async function dbFetchInvoices(): Promise<Invoice[] | null> {
       balanceDue: Number(row.balance_due),
       status: row.status,
       notes: row.notes || undefined,
-      customer: {
-        id: row.customer?.id || row.customer_id,
-        name: row.customer?.name || 'Customer',
-        companyName: row.customer?.company_name || undefined,
-        mobile: row.customer?.mobile || '',
-        email: row.customer?.email || undefined,
-        address: row.customer?.address || '',
-        city: row.customer?.city || '',
-        gstin: row.customer?.gstin || undefined,
-      },
-      items: (row.items || []).map((i: any) => ({
-        id: i.id,
-        itemNumber: i.item_number,
-        name: i.name,
-        locationTag: i.location_tag,
-        typologyId: i.typology_id,
-        category: i.category,
-        unit: i.unit,
-        rawWidth: Number(i.raw_width),
-        rawHeight: Number(i.raw_height),
-        widthInInches: Number(i.width_inches),
-        heightInInches: Number(i.height_inches),
-        quantity: i.quantity,
-        areaPerUnitSqFt: Number(i.area_per_unit_sqft),
-        totalAreaSqFt: Number(i.total_area_sqft),
-        glassPackage: i.glass_package,
-        profileBrand: i.profile_brand,
-        colorFoil: i.color_foil,
-        accessories: i.accessories || {},
-        ratePerSqFt: Number(i.rate_per_sqft),
-        hardwareCostPerUnit: Number(i.hardware_cost_per_unit),
-        fittingCostPerSqFt: Number(i.fitting_cost_per_sqft),
-        meshCostPerSqFt: Number(i.mesh_cost_per_sqft),
-        subtotal: Number(i.subtotal),
-        gstAmount: Number(i.gst_amount),
-        itemTotal: Number(i.item_total),
-        trackCount: i.track_count,
-        panelCount: i.panel_count,
-        openingDirection: i.opening_direction,
-        profileSeries: i.profile_series,
-        reinforcementThickness: i.reinforcement_thickness,
-      })),
+      extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
+      customer: mapCustomerSnapshotOrJoined(row.customer, row.customer_snapshot, row.customer_id),
+      items: (row.items || [])
+        .slice()
+        .sort((a: any, b: any) => (a.item_number || 0) - (b.item_number || 0))
+        .map(mapLineItemRow),
       payments: (row.payments || []).map((p: any) => ({
         id: p.id,
         date: p.payment_date,
@@ -276,19 +452,21 @@ export async function dbFetchInvoices(): Promise<Invoice[] | null> {
   }
 }
 
-export async function dbSaveInvoice(inv: Invoice): Promise<boolean> {
-  if (!isSupabaseConfigured || !supabase) return false;
+export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    // 1. Upsert customer
-    await dbSaveCustomer(inv.customer);
+    if (inv.customer?.id) {
+      await dbSaveCustomer(userId, inv.customer);
+    }
 
-    // 2. Upsert invoice record
     const { error: invErr } = await supabase.from('invoices').upsert({
       id: inv.id,
+      user_id: userId,
       invoice_number: inv.invoiceNumber,
       quotation_id: inv.quotationId || null,
       quote_number: inv.quoteNumber || null,
-      customer_id: inv.customer.id,
+      customer_id: inv.customer?.id || null,
+      customer_snapshot: inv.customer,
       date: inv.date,
       due_date: inv.dueDate,
       total_amount: inv.totalAmount,
@@ -296,17 +474,18 @@ export async function dbSaveInvoice(inv: Invoice): Promise<boolean> {
       balance_due: inv.balanceDue,
       status: inv.status,
       notes: inv.notes || null,
+      extra_charges: inv.extraCharges || [],
     });
     if (invErr) throw invErr;
 
-    // 3. Upsert invoice items
+    await supabase.from('invoice_items').delete().eq('invoice_id', inv.id);
     if (inv.items.length > 0) {
-      const itemsPayload = inv.items.map((i) => ({
+      const itemsPayload = inv.items.map((i, idx) => ({
         id: i.id,
         invoice_id: inv.id,
-        item_number: i.itemNumber,
+        item_number: i.itemNumber || idx + 1,
         name: i.name,
-        location_tag: i.locationTag,
+        location_tag: i.locationTag || '',
         typology_id: i.typologyId,
         category: i.category,
         unit: i.unit,
@@ -320,7 +499,11 @@ export async function dbSaveInvoice(inv: Invoice): Promise<boolean> {
         glass_package: i.glassPackage,
         profile_brand: i.profileBrand,
         color_foil: i.colorFoil,
-        accessories: i.accessories,
+        accessories: {
+          ...i.accessories,
+          ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
+          ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
+        },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
         fitting_cost_per_sqft: i.fittingCostPerSqFt,
@@ -337,9 +520,9 @@ export async function dbSaveInvoice(inv: Invoice): Promise<boolean> {
       await supabase.from('invoice_items').upsert(itemsPayload);
     }
 
-    // 4. Upsert payments
+    await supabase.from('invoice_payments').delete().eq('invoice_id', inv.id);
     if (inv.payments.length > 0) {
-      const payPayload = inv.payments.map((p) => ({
+      const payPayload = inv.payments.map((p: PaymentRecord) => ({
         id: p.id,
         invoice_id: inv.id,
         amount: p.amount,
@@ -354,5 +537,259 @@ export async function dbSaveInvoice(inv: Invoice): Promise<boolean> {
   } catch (err) {
     console.warn('[Supabase] Failed to save invoice:', err);
     return false;
+  }
+}
+
+export async function dbDeleteInvoice(userId: string, invoiceId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('invoices')
+      .delete()
+      .eq('id', invoiceId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete invoice:', err);
+    return false;
+  }
+}
+
+// ================= BUSINESS PROFILE =================
+
+export async function dbFetchBusinessProfile(userId: string): Promise<BusinessProfile | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('business_profile')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return null;
+    return {
+      shopName: data.shop_name,
+      tagline: data.tagline || '',
+      ownerName: data.owner_name,
+      role: data.role || 'Proprietor',
+      mobile: data.mobile || '',
+      email: data.email || '',
+      address: data.address || '',
+      city: data.city || '',
+      state: data.state || '',
+      pinCode: data.pin_code || '',
+      gstin: data.gstin || '',
+      bankName: data.bank_name || '',
+      accountNo: data.account_no || '',
+      ifscCode: data.ifsc_code || '',
+      upiId: data.upi_id || '',
+      rateTier: data.rate_tier || 'Standard Commercial',
+      termsAndConditions: Array.isArray(data.terms_and_conditions) ? data.terms_and_conditions : [],
+      logoUrl: data.logo_url || undefined,
+      companyLogoUrl: data.company_logo_url || undefined,
+      avatarUrl: data.avatar_url || undefined,
+    };
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch business profile:', err);
+    return null;
+  }
+}
+
+export async function dbSaveBusinessProfile(
+  userId: string,
+  profile: BusinessProfile
+): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !userId) {
+    return { success: false, error: 'Supabase cloud auth is not configured.' };
+  }
+  try {
+    const cleanGstin = (profile.gstin || '').trim().toUpperCase().slice(0, 15);
+    const { error } = await supabase.from('business_profile').upsert(
+      {
+        user_id: userId,
+        shop_name: (profile.shopName || 'My uPVC Workshop').trim(),
+        tagline: (profile.tagline || '').trim(),
+        owner_name: (profile.ownerName || 'Shop Owner').trim(),
+        role: (profile.role || 'Proprietor').trim(),
+        mobile: (profile.mobile || '').trim(),
+        email: (profile.email || '').trim(),
+        address: (profile.address || '').trim(),
+        city: (profile.city || '').trim(),
+        state: (profile.state || '').trim(),
+        pin_code: (profile.pinCode || '').trim(),
+        gstin: cleanGstin,
+        bank_name: (profile.bankName || '').trim(),
+        account_no: (profile.accountNo || '').trim(),
+        ifsc_code: (profile.ifscCode || '').trim().toUpperCase(),
+        upi_id: (profile.upiId || '').trim(),
+        rate_tier: profile.rateTier || 'Standard Commercial',
+        terms_and_conditions: Array.isArray(profile.termsAndConditions) ? profile.termsAndConditions : [],
+        logo_url: profile.logoUrl || null,
+        company_logo_url: profile.companyLogoUrl || null,
+        avatar_url: profile.avatarUrl || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+    if (error) throw error;
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[Supabase] Failed to save business profile:', err);
+    return { success: false, error: err?.message || 'Failed to save business profile to Supabase.' };
+  }
+}
+
+// ================= RATE SHEET =================
+
+export async function dbFetchRateSheet(userId: string): Promise<RateSheetItem[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('rate_sheet_items')
+      .select('*')
+      .eq('user_id', userId);
+    if (error) throw error;
+    return (data || []).map((row) => ({
+      id: row.id,
+      typologyId: row.typology_id,
+      name: row.name,
+      baseRatePerSqFt: Number(row.base_rate_per_sqft),
+      category: row.category,
+    }));
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch rate sheet:', err);
+    return null;
+  }
+}
+
+export async function dbSaveRateSheet(userId: string, rates: RateSheetItem[]): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const payload = rates.map((r) => ({
+      id: `${userId}__${r.typologyId}`,
+      user_id: userId,
+      typology_id: r.typologyId,
+      name: r.name,
+      base_rate_per_sqft: r.baseRatePerSqFt,
+      category: r.category,
+    }));
+    const { error } = await supabase.from('rate_sheet_items').upsert(payload);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save rate sheet:', err);
+    return false;
+  }
+}
+
+// ================= APP SETTINGS =================
+
+export async function dbFetchAppSettings(userId: string): Promise<AppSettings | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('settings')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data?.settings ? (data.settings as AppSettings) : null;
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch app settings:', err);
+    return null;
+  }
+}
+
+export async function dbSaveAppSettings(userId: string, settings: AppSettings): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('app_settings').upsert({
+      user_id: userId,
+      settings,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save app settings:', err);
+    return false;
+  }
+}
+
+// ================= ADMIN CONSOLE =================
+
+export async function dbFetchAdminUsers(): Promise<{ users: AdminUserAccount[]; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { users: [], error: 'Supabase not configured' };
+  }
+  try {
+    const { data: profilesData, error: profErr } = await supabase
+      .from('profiles')
+      .select('id, email, full_name, shop_name, role, status, created_at')
+      .order('created_at', { ascending: false });
+
+    if (profErr) {
+      return { users: [], error: profErr.message };
+    }
+
+    // Fetch aggregate usage counts via SECURITY DEFINER RPC (safe if RPC isn't installed yet)
+    const statsMap = new Map<string, { customers: number; quotes: number; invoices: number }>();
+    try {
+      const { data: statsData, error: statsErr } = await supabase.rpc('admin_get_user_stats');
+      if (!statsErr && Array.isArray(statsData)) {
+        statsData.forEach((s: any) => {
+          statsMap.set(s.user_id, {
+            customers: Number(s.customer_count) || 0,
+            quotes: Number(s.quotation_count) || 0,
+            invoices: Number(s.invoice_count) || 0,
+          });
+        });
+      }
+    } catch {}
+
+    const users: AdminUserAccount[] = (profilesData || []).map((row: any) => {
+      const stats = statsMap.get(row.id);
+      return {
+        id: row.id,
+        email: row.email,
+        fullName: row.full_name,
+        shopName: row.shop_name,
+        role: row.role === 'super_admin' ? 'super_admin' : 'user',
+        status: (row.status as AdminUserAccount['status']) || 'active',
+        createdAt: row.created_at,
+        customerCount: stats?.customers,
+        quotationCount: stats?.quotes,
+        invoiceCount: stats?.invoices,
+      };
+    });
+
+    return { users };
+  } catch (err: any) {
+    return { users: [], error: err?.message || 'Failed loading users' };
+  }
+}
+
+export async function dbUpdateAdminUserAccess(
+  targetUserId: string,
+  updates: { status?: 'active' | 'pending' | 'suspended'; role?: 'super_admin' | 'user' }
+): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { success: false, error: 'Supabase not configured' };
+  }
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        ...(updates.status !== undefined ? { status: updates.status } : {}),
+        ...(updates.role !== undefined ? { role: updates.role } : {}),
+      })
+      .eq('id', targetUserId);
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed updating user access' };
   }
 }

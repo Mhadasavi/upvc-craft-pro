@@ -70,7 +70,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -123,19 +123,20 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
 
       {/* Quotations Table */}
       <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
-        <table className="w-full text-left text-xs border-collapse">
-          <thead>
-            <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
-              <th className="py-3 px-4">Quote Number</th>
-              <th className="py-3 px-4">Customer / Site</th>
-              <th className="py-3 px-4">Created Date</th>
-              <th className="py-3 px-4 text-center">Items</th>
-              <th className="py-3 px-4 text-right">Total Area</th>
-              <th className="py-3 px-4 text-right">Grand Total (₹)</th>
-              <th className="py-3 px-4 text-center">Status</th>
-              <th className="py-3 px-4 text-center">Actions</th>
-            </tr>
-          </thead>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1160px] table-fixed text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
+                <th className="py-3 px-4 w-[145px]">Quote Number</th>
+                <th className="py-3 px-4">Customer / Site</th>
+                <th className="py-3 px-4 w-[165px]">Created Date</th>
+                <th className="py-3 px-4 text-center w-[135px]">Items</th>
+                <th className="py-3 px-4 text-right w-[105px]">Total Area</th>
+                <th className="py-3 px-4 text-right w-[135px]">Grand Total (₹)</th>
+                <th className="py-3 px-4 text-center w-[125px]">Status</th>
+                <th className="py-3 px-4 text-center w-[220px]">Actions</th>
+              </tr>
+            </thead>
           <tbody className="divide-y divide-slate-100">
             {filtered.length === 0 ? (
               <tr>
@@ -152,11 +153,11 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
 
                 return (
                   <tr key={quote.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3.5 px-4 font-mono font-bold text-blue-700">{quote.quoteNumber}</td>
+                    <td className="py-3.5 px-4 font-mono font-bold text-blue-700 truncate">{quote.quoteNumber}</td>
                     <td className="py-3.5 px-4">
-                      <div className="flex flex-col">
-                        <span className="font-bold text-slate-900">{quote.customer.companyName || quote.customer.name}</span>
-                        <span className="text-[11px] text-slate-500 font-mono">{quote.customer.mobile} • {quote.customer.city}</span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-bold text-slate-900 truncate">{quote.customer.companyName || quote.customer.name}</span>
+                        <span className="text-[11px] text-slate-500 font-mono truncate">{quote.customer.mobile} • {quote.customer.city}</span>
                       </div>
                     </td>
                     <td className="py-3.5 px-4">
@@ -199,7 +200,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         {/* Open in Builder */}
                         <button
                           onClick={() => onEditQuote(quote)}
-                          className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                          className="w-7 h-7 flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
                           title="Open in Builder"
                           type="button"
                         >
@@ -210,7 +211,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         {onDuplicateQuote && (
                           <button
                             onClick={() => onDuplicateQuote(quote)}
-                            className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded transition-colors cursor-pointer"
+                            className="w-7 h-7 flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded transition-colors cursor-pointer"
                             title="Duplicate Quotation"
                             type="button"
                           >
@@ -221,7 +222,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         {/* Print / Save PDF */}
                         <button
                           onClick={() => onPrintQuote(quote)}
-                          className="p-1.5 text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                          className="w-7 h-7 flex items-center justify-center text-slate-600 hover:text-blue-700 hover:bg-blue-50 rounded transition-colors cursor-pointer"
                           title="Print / Save PDF"
                           type="button"
                         >
@@ -231,7 +232,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         {/* Share WhatsApp */}
                         <button
                           onClick={() => onSendWhatsApp(quote)}
-                          className="p-1.5 text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                          className="w-7 h-7 flex items-center justify-center text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
                           title="Share via WhatsApp"
                           type="button"
                         >
@@ -239,21 +240,23 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         </button>
 
                         {/* Convert to Invoice */}
-                        {quote.status !== 'invoiced' && (
+                        {quote.status !== 'invoiced' ? (
                           <button
                             onClick={() => onConvertToInvoice(quote)}
-                            className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded transition-colors cursor-pointer"
+                            className="w-7 h-7 flex items-center justify-center text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded transition-colors cursor-pointer"
                             title="Create GST Invoice"
                             type="button"
                           >
                             <Receipt className="w-4 h-4" />
                           </button>
+                        ) : (
+                          <span className="w-7 h-7 inline-block" aria-hidden="true" />
                         )}
 
                         {/* Delete Quote */}
                         <button
                           onClick={() => setQuoteToDelete(quote)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
+                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
                           title="Delete"
                           type="button"
                         >
@@ -267,6 +270,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Delete Quotation Confirmation Modal */}

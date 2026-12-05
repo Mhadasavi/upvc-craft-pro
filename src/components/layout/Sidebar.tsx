@@ -13,6 +13,7 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldCheck,
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
@@ -25,7 +26,8 @@ export type NavTab =
   | 'invoices'
   | 'customers'
   | 'products-rates'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -36,6 +38,7 @@ interface SidebarProps {
   onToggleCollapse?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  isAdmin?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -47,6 +50,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   theme = 'light',
   onToggleTheme,
+  isAdmin = false,
 }) => {
   const { t } = useLanguage();
 
@@ -59,6 +63,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
     { id: 'products-rates' as NavTab, label: t('nav.productsRates'), icon: Tags },
     { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
+    ...(isAdmin
+      ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: ShieldCheck }]
+      : []),
   ];
 
   return (
@@ -147,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 {!isCollapsed && <span className="truncate">{item.label}</span>}
 
-                {/* Badge for Create Invoice */}
+                {/* Badge for Create Invoice & Admin */}
                 {item.id === 'create-invoice' && (
                   <>
                     {!isCollapsed ? (
@@ -156,6 +163,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </span>
                     ) : (
                       <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    )}
+                  </>
+                )}
+                {item.id === 'admin' && (
+                  <>
+                    {!isCollapsed ? (
+                      <span className="ml-auto font-mono text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0">
+                        SA
+                      </span>
+                    ) : (
+                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-amber-400" />
                     )}
                   </>
                 )}

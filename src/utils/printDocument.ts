@@ -1,6 +1,7 @@
 import {
   BusinessProfile,
   Customer,
+  DimensionDisplayMode,
   ExtraCharge,
   Invoice,
   InvoicePrintTemplate,
@@ -10,8 +11,38 @@ import {
   QuotationPrintTemplate,
   WorkshopCutItem,
 } from '../types';
-import { formatINR } from './calculations';
+import { formatINR, getItemDimensionDisplays } from './calculations';
 import { generateElevationSvgString } from './elevationSvg';
+import { parseGstinStructure } from './gstLookup';
+
+function formatShopFullAddress(profile: BusinessProfile): string {
+  const cityState = [profile.city, profile.state]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const cityStatePin = cityState
+    ? profile.pinCode?.trim()
+      ? `${cityState} - ${profile.pinCode.trim()}`
+      : cityState
+    : (profile.pinCode || '').trim();
+  return [profile.address?.trim(), cityStatePin].filter(Boolean).join(', ');
+}
+
+function formatCustomerCityState(customer: Customer): string {
+  const city = (customer.shippingCity || customer.city || '').trim();
+  const state = (
+    customer.shippingState ||
+    (customer.gstin ? parseGstinStructure(customer.gstin)?.stateName : '') ||
+    ''
+  ).trim();
+  return [city, state].filter(Boolean).join(', ');
+}
+
+function formatCustomerSiteSingleLine(customer: Customer): string {
+  const addr = (customer.shippingAddress || customer.address || '').trim();
+  const cityState = formatCustomerCityState(customer);
+  return [addr, cityState].filter(Boolean).join(', ');
+}
 
 /**
  * Universal print handler that works in:
@@ -33,6 +64,30 @@ export function executePrint(printableElementId?: string): boolean {
     console.warn('Direct window.print() failed or was blocked by iframe environment', err);
     return false;
   }
+}
+
+/**
+ * Build a clean OS-safe document title / filename in `DocNumber_Customer Name` format.
+ */
+export function buildDocumentBaseTitle(customerName: string | undefined, docNumber: string): string {
+  const cleanCustomer = (customerName || '')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const cleanDoc = (docNumber || 'document')
+    .replace(/[\\/:*?"<>|]/g, '-')
+    .trim();
+  return cleanCustomer ? `${cleanDoc}_${cleanCustomer}` : cleanDoc;
+}
+
+export function buildDocumentFilename(
+  customerName: string | undefined,
+  docNumber: string,
+  ext: string = 'html'
+): string {
+  const base = buildDocumentBaseTitle(customerName, docNumber);
+  const cleanExt = ext.replace(/^\./, '');
+  return `${base}.${cleanExt}`;
 }
 
 /**
@@ -90,6 +145,8 @@ export function printDocument(
   filename: string = 'document.html'
 ): { success: boolean; fallbackDownloaded: boolean; message: string } {
   const safeFilename = filename.endsWith('.html') ? filename : `${filename}.html`;
+  const docTitle = safeFilename.replace(/\.html$/i, '').trim() || document.title;
+  const previousTitle = document.title;
 
   try {
     let printContainer = document.getElementById('applet-print-container');
@@ -99,8 +156,9 @@ export function printDocument(
       document.body.appendChild(printContainer);
     }
 
-    // Populate printable content into the container
+    // Populate printable content into the container and set document title for "Save as PDF" filename
     printContainer.innerHTML = htmlContent;
+    document.title = docTitle;
     document.body.classList.add('is-printing-active');
 
     let cleanedUp = false;
@@ -108,6 +166,7 @@ export function printDocument(
       if (cleanedUp) return;
       cleanedUp = true;
       document.body.classList.remove('is-printing-active');
+      document.title = previousTitle;
       if (printContainer) {
         printContainer.innerHTML = '';
       }
@@ -120,7 +179,7 @@ export function printDocument(
     window.print();
 
     // Secondary cleanup after dialog returns in desktop browsers
-    setTimeout(cleanup, 800);
+    setTimeout(cleanup, 1500);
 
     return {
       success: true,
@@ -131,6 +190,7 @@ export function printDocument(
     console.warn('window.print() was blocked by browser sandbox/policy:', err);
     // Cleanup active print state if set
     document.body.classList.remove('is-printing-active');
+    document.title = previousTitle;
     const printContainer = document.getElementById('applet-print-container');
     if (printContainer) {
       printContainer.innerHTML = '';
@@ -163,7 +223,9 @@ export function generateInvoicePrintHtml(
   template: InvoicePrintTemplate = 'standard',
   options?: PrintOptions
 ): string {
-  const isIntraState = !invoice.customer.gstin || invoice.customer.gstin.startsWith('27');
+  const shopStateCode = (profile.gstin || '').trim().slice(0, 2);
+  const custGstinCode = (invoice.customer.gstin || '').trim().slice(0, 2);
+  const isIntraState = !custGstinCode || !shopStateCode || custGstinCode === shopStateCode;
   const itemsSubtotal = invoice.items.reduce((acc, i) => acc + i.itemTotal, 0);
   const extraCharges = invoice.extraCharges || [];
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
@@ -173,25 +235,30 @@ export function generateInvoicePrintHtml(
 
   const showBank = options?.showBankDetails !== false;
   const showPayments = options?.showPaymentHistory !== false && invoice.payments.length > 0;
+  const dimMode: DimensionDisplayMode = options?.dimensionUnit || 'in-mm';
 
   // --- ITEM ROWS FOR STANDARD & COMPACT ---
   const itemRows = invoice.items
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const dims = getItemDimensionDisplays(item, dimMode);
+      return `
       <tr>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace;">${idx + 1}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0;">
           <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
-          <div style="font-size: 11px; color: #64748b;">Tag: <strong style="color: #1e40af;">${item.locationTag || 'General'}</strong> • ${item.profileBrand} • ${item.glassPackage}</div>
+          <div style="font-size: 11px; color: #64748b;">${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}</div>
         </td>
-        <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">${item.widthInInches}" × ${item.heightInInches}" <span style="font-size: 10px; color: #64748b;">(${Math.round(item.widthInInches * 25.4)}×${Math.round(item.heightInInches * 25.4)}mm)</span></td>
+        <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
+          <div>${dims.primary}</div>
+          ${dims.secondary ? `<div style="font-size: 10px; color: #64748b;">${dims.secondary}</div>` : ''}
+        </td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">₹${item.ratePerSqFt}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
   const paymentRows = invoice.payments
@@ -215,7 +282,7 @@ export function generateInvoicePrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Invoice - ${invoice.invoiceNumber}</title>
+      <title>${buildDocumentBaseTitle(invoice.customer.companyName || invoice.customer.name, invoice.invoiceNumber)}</title>
       <style>
         @page { size: A4; margin: 10mm 12mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 11.5px; line-height: 1.35; background: #ffffff; }
@@ -242,7 +309,7 @@ export function generateInvoicePrintHtml(
         <div>
           ${profile.companyLogoUrl ? `<img src="${profile.companyLogoUrl}" alt="${profile.shopName}" style="max-height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 4px; display: block;" />` : ''}
           <div style="font-size: 18px; font-weight: 800; color: #0f172a;">${profile.shopName}</div>
-          <div style="font-size: 11px; color: #475569;">${profile.address}, ${profile.city} - ${profile.pinCode} | GSTIN: <strong style="color: #0f172a;">${profile.gstin}</strong></div>
+          <div style="font-size: 11px; color: #475569;">${formatShopFullAddress(profile)} | GSTIN: <strong style="color: #0f172a;">${profile.gstin}</strong></div>
           <div style="font-size: 11px; color: #475569;">Phone: ${profile.mobile} | Email: ${profile.email}</div>
         </div>
         <div style="text-align: right;">
@@ -392,7 +459,7 @@ export function generateInvoicePrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Tax Invoice - ${invoice.invoiceNumber}</title>
+      <title>${buildDocumentBaseTitle(invoice.customer.companyName || invoice.customer.name, invoice.invoiceNumber)}</title>
       <style>
         @page { size: A4; margin: 10mm 14mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 12px; line-height: 1.4; background: #ffffff; }
@@ -427,7 +494,7 @@ export function generateInvoicePrintHtml(
             </div>
           </div>
           <div style="color: #cbd5e1; font-size: 11px; margin-top: 6px;">
-            ${profile.address}, ${profile.city}, ${profile.state} - ${profile.pinCode} | GSTIN: <strong style="color: #ffffff;">${profile.gstin}</strong>
+            ${formatShopFullAddress(profile)} | GSTIN: <strong style="color: #ffffff;">${profile.gstin}</strong>
           </div>
           <div style="color: #cbd5e1; font-size: 11px; font-family: monospace;">
             Phone: ${profile.mobile} • Email: ${profile.email}
@@ -596,7 +663,7 @@ export function generateInvoicePrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Tax Invoice - ${invoice.invoiceNumber}</title>
+      <title>${buildDocumentBaseTitle(invoice.customer.companyName || invoice.customer.name, invoice.invoiceNumber)}</title>
       <style>
         @page { size: A4; margin: 12mm 15mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 12px; line-height: 1.4; background: #ffffff; }
@@ -618,7 +685,7 @@ export function generateInvoicePrintHtml(
           ${profile.companyLogoUrl ? `<img src="${profile.companyLogoUrl}" alt="${profile.shopName}" style="max-height: 48px; max-width: 160px; object-fit: contain; margin-bottom: 6px; display: block;" />` : ''}
           <h1 style="margin: 0; font-size: 20px; color: #0f172a;">${profile.shopName}</h1>
           <div style="font-weight: 600; color: #1d4ed8; font-size: 12px;">${profile.tagline}</div>
-          <div style="color: #475569; font-size: 11px; margin-top: 4px;">${profile.address}, ${profile.city}, ${profile.state} - ${profile.pinCode}</div>
+          <div style="color: #475569; font-size: 11px; margin-top: 4px;">${formatShopFullAddress(profile)}</div>
           <div style="color: #475569; font-size: 11px; font-family: monospace;">Phone: ${profile.mobile} | Email: ${profile.email}</div>
           <div style="margin-top: 4px;"><span class="badge" style="background: #e2e8f0; color: #0f172a;">GSTIN: ${profile.gstin}</span></div>
         </div>
@@ -811,19 +878,22 @@ export function generateQuotationPrintHtml(
   profile: BusinessProfile,
   extraCharges: ExtraCharge[] = [],
   template: QuotationPrintTemplate = 'architectural',
-  options?: PrintOptions
+  options?: PrintOptions,
+  notes?: string
 ): string {
+  const quoteNotes = (notes || options?.notes || '').trim();
   const totalUnits = items.reduce((acc, i) => acc + i.quantity, 0);
   const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
 
   const anyFitting = items.some((i) => i.accessories.siteFitting);
   const siteFittingTotal = items.reduce(
     (sum, i) =>
-      sum + (i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0),
+      sum + (i.pricingMode !== 'fixed_unit' && i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0),
     0
   );
   const materialBaseTotal = items.reduce((sum, i) => {
-    const fittingCost = i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0;
+    const fittingCost =
+      i.pricingMode !== 'fixed_unit' && i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0;
     return sum + (i.itemTotal - fittingCost);
   }, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
@@ -834,20 +904,22 @@ export function generateQuotationPrintHtml(
   const showCad = options?.showCadDiagrams !== false;
   const showBank = options?.showBankDetails !== false;
   const showTerms = options?.showTerms !== false;
+  const dimMode: DimensionDisplayMode = options?.dimensionUnit || 'in-mm';
 
   const fittingScopeText = anyFitting
     ? siteFittingTotal === 0
-      ? 'Site Installation & Weather Sealing (Included Free in Scope)'
-      : `On-Site Fitting & Silicone Sealing Included (₹${siteFittingTotal.toLocaleString('en-IN')})`
-    : 'Supply Only (No on-site fitting)';
+      ? 'Installation Charges (Included Free)'
+      : `Installation Charges Included (₹${siteFittingTotal.toLocaleString('en-IN')})`
+    : '';
 
   // =========================================================================
   // 1. WORKSHOP FABRICATION & SITE INSTALLATION SLIP (NO PRICES / FINANCES!)
   // =========================================================================
   if (template === 'workshop') {
     const workshopRows = items
-      .map(
-        (item, idx) => `
+      .map((item, idx) => {
+        const dims = getItemDimensionDisplays(item, dimMode);
+        return `
         <tr>
           <td style="padding: 8px 6px; border-bottom: 1.5px solid #cbd5e1; text-align: center; font-family: monospace; font-weight: 800; font-size: 13px; color: #1e3a8a;">
             #${idx + 1}
@@ -860,11 +932,13 @@ export function generateQuotationPrintHtml(
               ${generateElevationSvgString(item)}
             </div>
             <div style="font-family: monospace; font-size: 11px; font-weight: 800; color: #0f172a; margin-top: 3px;">
-              ${item.widthInInches}" W × ${item.heightInInches}" H
+              ${dims.primary}
             </div>
-            <div style="font-family: monospace; font-size: 10px; color: #0284c7; font-weight: bold;">
-              (${Math.round(item.widthInInches * 25.4)} mm × ${Math.round(item.heightInInches * 25.4)} mm)
-            </div>
+            ${
+              dims.secondary
+                ? `<div style="font-family: monospace; font-size: 10px; color: #0284c7; font-weight: bold;">(${dims.secondary})</div>`
+                : ''
+            }
           </td>
           <td style="padding: 8px 10px; border-bottom: 1.5px solid #cbd5e1;">
             <div style="font-weight: 800; color: #0f172a; font-size: 13px;">${item.name}</div>
@@ -878,9 +952,9 @@ export function generateQuotationPrintHtml(
               <strong>Glass:</strong> ${item.glassPackage}
             </div>
             <div style="font-size: 10.5px; color: #475569; margin-top: 2px;">
-              ${item.accessories.mosquitoMesh ? '✓ SS304 Mesh Included' : '✕ No Mesh'} • 
-              ${item.accessories.siteFitting ? '✓ Site Fitting Required' : '✕ Supply Only'} • 
-              Weld Allowance: 6mm
+              ${item.accessories.mosquitoMesh ? '✓ SS304 Mesh Included' : '✕ No Mesh'}${
+                item.accessories.siteFitting ? ' • ✓ Installation Required' : ''
+              } • Weld Allowance: 6mm
             </div>
           </td>
           <td style="padding: 8px 8px; border-bottom: 1.5px solid #cbd5e1; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #0f172a;">
@@ -898,8 +972,8 @@ export function generateQuotationPrintHtml(
             </div>
           </td>
         </tr>
-      `
-      )
+      `;
+      })
       .join('');
 
     return `
@@ -907,7 +981,7 @@ export function generateQuotationPrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Workshop Slip - ${quoteNumber}</title>
+      <title>${buildDocumentBaseTitle(customer.companyName || customer.name, quoteNumber)} - Workshop Slip</title>
       <style>
         @page { size: A4 landscape; margin: 10mm 12mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 11.5px; line-height: 1.35; background: #ffffff; }
@@ -953,9 +1027,9 @@ export function generateQuotationPrintHtml(
         </div>
         <div style="flex: 1.5; border-left: 1px solid #e2e8f0; padding-left: 12px;">
           <span style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Installation Site Address:</span>
-          <div style="font-size: 12px; font-weight: 600; color: #0f172a;">${customer.address}, ${customer.city}</div>
+          <div style="font-size: 12px; font-weight: 600; color: #0f172a;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 10.5px; color: #0369a1; font-weight: bold; margin-top: 2px;">
-            Scope: ${fittingScopeText} • Total Units: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total Units: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -1030,18 +1104,26 @@ export function generateQuotationPrintHtml(
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0;">
             <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
             <div style="font-size: 10.5px; color: #475569;">
-              Tag: <strong style="color: #1e40af;">${item.locationTag || 'General'}</strong> • ${item.profileBrand} • ${item.glassPackage}
+              ${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}
               ${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
-              ${item.accessories.siteFitting ? ' • Fitting Included' : ' • Supply Only'}
+              ${item.accessories.siteFitting ? ' • Installation Included' : ''}
             </div>
           </td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
-            ${item.widthInInches}" × ${item.heightInInches}"
-            <div style="font-size: 9.5px; color: #64748b;">${Math.round(item.widthInInches * 25.4)}×${Math.round(item.heightInInches * 25.4)}mm</div>
+            ${(() => {
+              const dims = getItemDimensionDisplays(item, dimMode);
+              return `<div>${dims.primary}</div>${
+                dims.secondary ? `<div style="font-size: 9.5px; color: #64748b;">${dims.secondary}</div>` : ''
+              }`;
+            })()}
           </td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
-          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">₹${item.ratePerSqFt}</td>
+          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${
+            item.pricingMode === 'fixed_unit'
+              ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+              : `₹${item.ratePerSqFt}`
+          }</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
         </tr>
       `
@@ -1053,7 +1135,7 @@ export function generateQuotationPrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Quotation - ${quoteNumber}</title>
+      <title>${buildDocumentBaseTitle(customer.companyName || customer.name, quoteNumber)}</title>
       <style>
         @page { size: A4; margin: 10mm 12mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 11.5px; line-height: 1.35; background: #ffffff; }
@@ -1080,7 +1162,7 @@ export function generateQuotationPrintHtml(
         <div>
           ${profile.companyLogoUrl ? `<img src="${profile.companyLogoUrl}" alt="${profile.shopName}" style="max-height: 38px; max-width: 140px; object-fit: contain; margin-bottom: 4px; display: block;" />` : ''}
           <div style="font-size: 18px; font-weight: 800; color: #0f172a;">${profile.shopName}</div>
-          <div style="font-size: 11px; color: #475569;">${profile.address}, ${profile.city} - ${profile.pinCode} | GSTIN: <strong style="color: #0f172a;">${profile.gstin}</strong></div>
+          <div style="font-size: 11px; color: #475569;">${formatShopFullAddress(profile)} | GSTIN: <strong style="color: #0f172a;">${profile.gstin}</strong></div>
           <div style="font-size: 11px; color: #475569;">Phone: ${profile.mobile} | Email: ${profile.email}</div>
         </div>
         <div style="text-align: right;">
@@ -1088,7 +1170,6 @@ export function generateQuotationPrintHtml(
           <div style="font-size: 17px; font-weight: 800; font-family: monospace; margin-top: 4px;">${quoteNumber}</div>
           <div style="font-family: monospace; font-size: 10.5px; color: #475569; margin-top: 2px;">
             <div>Date: <strong>${date}</strong> | Valid: <strong>${validUntil}</strong></div>
-            <div>Tier: <strong>${profile.rateTier}</strong></div>
           </div>
         </div>
       </div>
@@ -1101,10 +1182,10 @@ export function generateQuotationPrintHtml(
           <div style="font-family: monospace; font-weight: bold; color: #1e40af; font-size: 11px;">GSTIN: ${customer.gstin || 'None'}</div>
         </div>
         <div style="flex: 1; border-left: 1px solid #e2e8f0; padding-left: 12px;">
-          <div style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Site Address &amp; Scope:</div>
-          <div style="font-size: 11.5px;">${customer.address}, ${customer.city}</div>
+          <div style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Site Address:</div>
+          <div style="font-size: 11.5px;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 10.5px; color: #047857; font-weight: bold; margin-top: 2px;">
-            ${fittingScopeText} • Total: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -1143,10 +1224,10 @@ export function generateQuotationPrintHtml(
               : ''
           }
           ${
-            (quotation.notes || '').trim()
+            quoteNotes
               ? `
           <div style="font-size: 10px; color: #1e293b; margin-top: 6px; border-top: 1px solid #cbd5e1; padding-top: 4px; white-space: pre-wrap;">
-            <strong>Special Terms &amp; Remarks:</strong> ${(quotation.notes || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+            <strong>Special Terms &amp; Remarks:</strong> ${quoteNotes.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
           </div>
           `
               : ''
@@ -1160,9 +1241,9 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="font-weight: 600;">₹${materialBaseTotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td>Site Fitting &amp; Silicone:</td>
+              <td>Installation Charges:</td>
               <td class="text-right font-mono" style="font-weight: 600; color: ${siteFittingTotal === 0 ? '#047857' : '#0f172a'};">
-                ${siteFittingTotal === 0 ? '₹0 (Free / Included)' : `₹${siteFittingTotal.toLocaleString('en-IN')}`}
+                ${anyFitting && siteFittingTotal === 0 ? '₹0 (Included Free)' : `₹${siteFittingTotal.toLocaleString('en-IN')}`}
               </td>
             </tr>
             ${extraCharges
@@ -1200,28 +1281,34 @@ export function generateQuotationPrintHtml(
   // =========================================================================
   if (template === 'premium') {
     const luxuryRows = items
-      .map(
-        (item, idx) => `
+      .map((item, idx) => {
+        const dims = getItemDimensionDisplays(item, dimMode);
+        return `
         <div style="background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 12px; display: flex; gap: 16px; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
           <div style="text-align: center; width: 160px; shrink: 0;">
             <div style="width: 155px; height: 115px; margin: 0 auto; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
               ${generateElevationSvgString(item)}
             </div>
             <div style="font-family: monospace; font-size: 11px; font-weight: 800; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 6px; margin: 4px auto 0 auto; display: inline-block;">
-              ${item.widthInInches}" W × ${item.heightInInches}" H
+              ${dims.primary}
             </div>
+            ${dims.secondary ? `<div style="font-family: monospace; font-size: 10px; color: #64748b; margin-top: 2px;">${dims.secondary}</div>` : ''}
           </div>
 
           <div style="flex: 1;">
             <div style="display: flex; justify-content: space-between; align-items: flex-start;">
               <div>
                 <span style="background: #f1f5f9; color: #475569; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;">Item #${idx + 1}</span>
-                <span style="background: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">Tag: ${item.locationTag || 'General Area'}</span>
+                ${item.locationTag ? `<span style="background: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">${item.locationTag}</span>` : ''}
                 <h3 style="margin: 4px 0 0 0; font-size: 15px; font-weight: 800; color: #0f172a;">${item.name}</h3>
               </div>
               <div style="text-align: right;">
                 <div style="font-size: 16px; font-weight: 800; font-family: monospace; color: #0f172a;">₹${item.itemTotal.toLocaleString('en-IN')}</div>
-                <div style="font-size: 10.5px; color: #64748b; font-family: monospace;">₹${item.ratePerSqFt}/sq.ft • Qty: ${item.quantity}</div>
+                <div style="font-size: 10.5px; color: #64748b; font-family: monospace;">${
+                  item.pricingMode === 'fixed_unit'
+                    ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit (Fixed)`
+                    : `₹${item.ratePerSqFt}/sq.ft`
+                } • Qty: ${item.quantity}</div>
               </div>
             </div>
 
@@ -1237,12 +1324,12 @@ export function generateQuotationPrintHtml(
             </div>
 
             <div style="margin-top: 6px; font-size: 10.5px; color: #64748b;">
-              Total Area: <strong style="color: #0f172a;">${item.totalAreaSqFt.toFixed(1)} Sq.Ft</strong> • Dimensions in mm: <span style="font-family: monospace;">${Math.round(item.widthInInches * 25.4)} mm × ${Math.round(item.heightInInches * 25.4)} mm</span>
+              Total Area: <strong style="color: #0f172a;">${item.totalAreaSqFt.toFixed(1)} Sq.Ft</strong> • Dimensions: <span style="font-family: monospace;">${dims.parts.join(' / ')}</span>
             </div>
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     return `
@@ -1250,7 +1337,7 @@ export function generateQuotationPrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Luxury Proposal - ${quoteNumber}</title>
+      <title>${buildDocumentBaseTitle(customer.companyName || customer.name, quoteNumber)}</title>
       <style>
         @page { size: A4; margin: 10mm 14mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 16px; font-size: 12px; line-height: 1.4; background: #ffffff; }
@@ -1284,7 +1371,7 @@ export function generateQuotationPrintHtml(
             </div>
           </div>
           <div style="color: #cbd5e1; font-size: 11px; margin-top: 6px;">
-            ${profile.address}, ${profile.city}, ${profile.state} - ${profile.pinCode} | GSTIN: <strong style="color: #ffffff;">${profile.gstin}</strong>
+            ${formatShopFullAddress(profile)} | GSTIN: <strong style="color: #ffffff;">${profile.gstin}</strong>
           </div>
           <div style="color: #cbd5e1; font-size: 11px; font-family: monospace;">
             Phone: ${profile.mobile} • Email: ${profile.email}
@@ -1299,7 +1386,6 @@ export function generateQuotationPrintHtml(
           <div style="font-size: 11px; color: #93c5fd; font-family: monospace; margin-top: 3px;">
             <div>Date: <strong>${date}</strong></div>
             <div>Valid Until: <strong>${validUntil}</strong></div>
-            <div style="color: #fde68a;">Tier: <strong>${profile.rateTier}</strong></div>
           </div>
         </div>
       </div>
@@ -1338,10 +1424,10 @@ export function generateQuotationPrintHtml(
         </div>
 
         <div style="flex: 1; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px;">
-          <div style="font-size: 10px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-bottom: 2px;">Site Residence &amp; Scope:</div>
-          <div style="font-size: 12px; color: #0f172a;">${customer.address}, ${customer.city}</div>
+          <div style="font-size: 10px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-bottom: 2px;">Site Residence:</div>
+          <div style="font-size: 12px; color: #0f172a;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 2px;">
-            ${fittingScopeText} • ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -1375,10 +1461,10 @@ export function generateQuotationPrintHtml(
               : ''
           }
           ${
-            (quotation.notes || '').trim()
+            quoteNotes
               ? `
           <div style="font-size: 10px; color: #1e293b; margin-top: 8px; border-top: 1px solid #cbd5e1; padding-top: 6px; white-space: pre-wrap;">
-            <strong>Special Terms &amp; Remarks:</strong> ${(quotation.notes || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+            <strong>Special Terms &amp; Remarks:</strong> ${quoteNotes.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
           </div>
           `
               : ''
@@ -1392,9 +1478,9 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="font-weight: 600;">₹${materialBaseTotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">Site Fitting &amp; Silicone Sealing:</td>
+              <td style="padding: 4px 0;">Installation Charges:</td>
               <td class="text-right font-mono" style="font-weight: 600; color: ${siteFittingTotal === 0 ? '#047857' : '#0f172a'};">
-                ${siteFittingTotal === 0 ? '₹0 (Included Free)' : `₹${siteFittingTotal.toLocaleString('en-IN')}`}
+                ${anyFitting && siteFittingTotal === 0 ? '₹0 (Included Free)' : `₹${siteFittingTotal.toLocaleString('en-IN')}`}
               </td>
             </tr>
             ${extraCharges
@@ -1437,8 +1523,9 @@ export function generateQuotationPrintHtml(
   // 4. ARCHITECTURAL CAD SPECIFICATION (DEFAULT / ENGINEERING BLUEPRINT)
   // =========================================================================
   const architecturalItemRows = items
-    .map(
-      (item, idx) => `
+    .map((item, idx) => {
+      const dims = getItemDimensionDisplays(item, dimMode);
+      return `
       <tr>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace;">${idx + 1}</td>
         ${
@@ -1449,8 +1536,9 @@ export function generateQuotationPrintHtml(
             ${generateElevationSvgString(item)}
           </div>
           <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 11px; font-weight: 800; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 6px; margin: 4px auto 0 auto; display: inline-block; letter-spacing: 0.3px;">
-            ${item.widthInInches}" W × ${item.heightInInches}" H
+            ${dims.primary}
           </div>
+          ${dims.secondary ? `<div style="font-family: monospace; font-size: 10px; color: #64748b; margin-top: 2px;">${dims.secondary}</div>` : ''}
         </td>
         `
             : ''
@@ -1458,25 +1546,32 @@ export function generateQuotationPrintHtml(
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0;">
           <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
           <div style="font-size: 11px; color: #64748b; line-height: 1.4;">
-            Tag: <strong style="color: #1e40af;">${item.locationTag || 'General'}</strong> • ${item.profileBrand} • ${item.glassPackage}
+            ${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}
             ${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
             ${
               item.accessories.siteFitting
                 ? (item.fittingCostPerSqFt ?? 40) === 0
-                  ? ' • <strong style="color: #047857;">Fitting: Included Free</strong>'
-                  : ` • <strong>Fitting: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft</strong>`
-                : ' • <em>Supply Only (No Fitting)</em>'
+                  ? ' • <strong style="color: #047857;">Installation: Included Free</strong>'
+                  : ` • <strong>Installation: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft</strong>`
+                : ''
             }
           </div>
         </td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace;">${item.widthInInches}" × ${item.heightInInches}"</td>
+        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
+          <div>${dims.primary}</div>
+          ${dims.secondary ? `<div style="font-size: 10px; color: #64748b;">${dims.secondary}</div>` : ''}
+        </td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">₹${item.ratePerSqFt}</td>
+        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${
+          item.pricingMode === 'fixed_unit'
+            ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+            : `₹${item.ratePerSqFt}`
+        }</td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
       </tr>
-    `
-    )
+    `;
+    })
     .join('');
 
   return `
@@ -1484,7 +1579,7 @@ export function generateQuotationPrintHtml(
     <html lang="en">
     <head>
       <meta charset="UTF-8">
-      <title>Quotation - ${quoteNumber}</title>
+      <title>${buildDocumentBaseTitle(customer.companyName || customer.name, quoteNumber)}</title>
       <style>
         @page { size: A4; margin: 12mm 15mm; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 12px; line-height: 1.4; background: #ffffff; }
@@ -1515,7 +1610,7 @@ export function generateQuotationPrintHtml(
           ${profile.companyLogoUrl ? `<img src="${profile.companyLogoUrl}" alt="${profile.shopName}" style="max-height: 48px; max-width: 160px; object-fit: contain; margin-bottom: 6px; display: block;" />` : ''}
           <h1 style="margin: 0; font-size: 20px; color: #0f172a;">${profile.shopName}</h1>
           <div style="font-weight: 600; color: #1d4ed8; font-size: 12px;">${profile.tagline}</div>
-          <div style="color: #475569; font-size: 11px; margin-top: 4px;">${profile.address}, ${profile.city}, ${profile.state} - ${profile.pinCode}</div>
+          <div style="color: #475569; font-size: 11px; margin-top: 4px;">${formatShopFullAddress(profile)}</div>
           <div style="color: #475569; font-size: 11px; font-family: monospace;">Phone: ${profile.mobile} | Email: ${profile.email}</div>
           <div style="margin-top: 4px;"><span class="badge" style="background: #e2e8f0; color: #0f172a;">GSTIN: ${profile.gstin}</span></div>
         </div>
@@ -1525,7 +1620,6 @@ export function generateQuotationPrintHtml(
           <div style="font-family: monospace; font-size: 11px; color: #475569; margin-top: 4px;">
             <div>Date: <strong>${date}</strong></div>
             <div>Valid Until: <strong>${validUntil}</strong></div>
-            <div>Tier: <strong>${profile.rateTier}</strong></div>
           </div>
         </div>
       </div>
@@ -1541,11 +1635,13 @@ export function generateQuotationPrintHtml(
 
         <div class="box" style="flex: 1;">
           <div style="font-size: 10px; font-weight: bold; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Site / Installation Address:</div>
-          <div style="font-size: 12px;">${customer.address}</div>
-          <div style="font-weight: 600; font-size: 11px; margin-top: 4px;">City: ${customer.city}</div>
-          <div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 2px;">
-            Scope: ${fittingScopeText}
-          </div>
+          <div style="font-size: 12px;">${customer.shippingAddress || customer.address}</div>
+          ${formatCustomerCityState(customer) ? `<div style="font-weight: 600; font-size: 11px; margin-top: 4px;">${formatCustomerCityState(customer)}</div>` : ''}
+          ${
+            fittingScopeText
+              ? `<div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 2px;">${fittingScopeText}</div>`
+              : ''
+          }
         </div>
       </div>
 
@@ -1588,10 +1684,10 @@ export function generateQuotationPrintHtml(
               : ''
           }
           ${
-            (quotation.notes || '').trim()
+            quoteNotes
               ? `
           <div style="font-size: 10px; color: #1e293b; margin-top: 6px; border-top: 1px solid #cbd5e1; padding-top: 4px; white-space: pre-wrap;">
-            <strong>Special Terms &amp; Remarks:</strong> ${(quotation.notes || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+            <strong>Special Terms &amp; Remarks:</strong> ${quoteNotes.replace(/</g, '&lt;').replace(/>/g, '&gt;')}
           </div>
           `
               : `
@@ -1609,14 +1705,12 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="font-weight: 600;">₹${materialBaseTotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">Site Fitting &amp; Silicone Sealing:</td>
+              <td style="padding: 4px 0;">Installation Charges:</td>
               <td class="text-right font-mono" style="font-weight: 600; color: ${siteFittingTotal === 0 ? '#047857' : '#0f172a'};">
                 ${
-                  anyFitting
-                    ? siteFittingTotal === 0
-                      ? '₹0 (Included Free in Scope)'
-                      : `₹${siteFittingTotal.toLocaleString('en-IN')}`
-                    : '₹0 (Supply Only)'
+                  anyFitting && siteFittingTotal === 0
+                    ? '₹0 (Included Free)'
+                    : `₹${siteFittingTotal.toLocaleString('en-IN')}`
                 }
               </td>
             </tr>

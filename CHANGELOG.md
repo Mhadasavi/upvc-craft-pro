@@ -8,11 +8,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [2026-10-24]
 
+### Fixed
+- **SummaryBar & Step 2 Progression ReferenceError**:
+  - Fixed `Uncaught ReferenceError: hasItems is not defined` in [`SummaryBar.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/SummaryBar.tsx) by declaring `const hasItems = items.length > 0;`, enabling seamless progression to Step 2 and clean button guarding.
+  - Resolved strict TypeScript checks across [`InvoiceDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/InvoiceDetailModal.tsx), [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx), [`NewQuotationBuilder.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/NewQuotationBuilder.tsx), [`printDocument.ts`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/utils/printDocument.ts), and [`src/types/index.ts`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/types/index.ts) with `npx tsc --noEmit` passing with 0 errors.
+
+### Added
+- **Full CRUD Operations for Existing Customers Across Workspace**:
+  - **Quotation Builder Step 1 Client Management** ([`NewQuotationBuilder.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/NewQuotationBuilder.tsx)):
+    - **Read / View**: Added a 1-click **View Details** button (`Eye` icon) on every existing customer card in "Choose Existing Customer" mode to inspect complete customer profiles, financial balances, quotation histories, and invoices via [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx).
+    - **Update / Edit**: Added an **Edit Details** button (`Edit2` icon) on each customer card in the selection grid AND on the right-hand **Selected Client for Quote** spotlight card. Users can now modify contact name, company name, phone, email, billing address, city, shipping address, and GSTIN directly from the quotation builder without navigating away. Changes instantly sync to the active quotation and persist to the master database.
+    - **Delete**: Added a **Delete** button (`Trash2` icon) on customer cards with an explicit confirmation dialog. Deleting a customer removes them from the database and automatically resets the active quotation customer if they were currently selected (properly re-engaging sequential step locks).
+    - **Switch / Change Client**: Added a convenient **"Switch or Change Client"** button on the Selected Client card to quickly deselect or pick another customer account.
+  - **Quotation Client Modal CRUD Integration** ([`CustomerModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerModal.tsx)):
+    - Added inline **Edit** (`Edit2`) and **Delete** (`Trash2` with confirmation) action buttons to each customer item on the "Quotation Clients" selection tab.
+    - Clicking Edit transitions to a dedicated "Edit Customer Information" view with all customer fields pre-filled, saving updates back to the master registry and updating active selection.
+  - **Tax Invoice Customer Record Picker** ([`CreateInvoiceView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/CreateInvoiceView.tsx)):
+    - Added an **"Or Pick Existing Customer Record"** quick selector dropdown, allowing users to choose an existing customer and auto-populate company name, phone, billing address, shipping address, and GSTIN in one click.
+  - **Database & State Synchronization** ([`App.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/App.tsx) & [`DashboardView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/DashboardView.tsx)):
+    - Connected `handleUpdateCustomer` and `handleDeleteCustomer` to `NewQuotationBuilder` and `DashboardView`.
+    - Automatically clears active quotation customer when the selected customer is deleted, keeping quotation gating consistent.
+
 ### Changed
 - **Quotation Builder Step 1 Header Streamlined**:
   - Removed the redundant quotation number badge prefix and the duplicate right-hand side `Quotation Date` and `Valid Until` cards from the "Step 1: Customer Details & Job Information" card in [`NewQuotationBuilder.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/NewQuotationBuilder.tsx), since all of these fields are already prominently featured and interactively editable directly in the top persistent action ribbon.
 
 ### Added
+- **Sequential Step Gating & Project-Wide Validations**:
+  - **Enforced Step-by-Step Quotation Progression**:
+    - **Step 1 Client Gate**: Disabled access to Step 2 (Product Studio) and Step 3 (Review & Finalize) until a valid customer has been selected or registered. When no customer is selected, Step 2 and Step 3 in the stepper strip are visually locked (`<Lock /> Locked` badge, opacity reduction, `cursor-not-allowed`) and user attempts to click them are guarded with clear user prompts.
+    - **Step 1 Placeholder State**: Added an empty/unselected client state card in Step 1 explaining that a customer must be chosen to unlock Step 2, featuring a disabled `Proceed to Step 2` button until selection.
+    - **Step 2 Items Gate**: Disabled access to Step 3 until at least one window or door configuration has been added. Step 3 in the stepper strip and the bottom `Proceed to Step 3` button remain locked until `items.length > 0`.
+    - **Fresh Quotation Reset**: Initialized fresh quotations with an empty customer state (`{ id: '', name: '', mobile: '', address: '', city: '' }`) so new estimates always enforce Step 1 customer assignment.
+  - **Quotation Action & Dimension Validations**:
+    - **Dimension Validation in CAD Studio** ([`ConfigurationForm.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/ConfigurationForm.tsx)): Disabled `+ Add Item to Current Quotation` if Width, Height, or Quantity is zero or negative, accompanied by an inline warning alert.
+    - **Summary Bar Guarding** ([`SummaryBar.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/SummaryBar.tsx)): Disabled `Save Quotation`, `Save PDF`, `Share WhatsApp`, and `Create GST Invoice` buttons if quotation has no items, with a contextual warning banner.
+    - **Quotation Finalize Guarding** ([`App.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/App.tsx)): Prevented saving, WhatsApp sharing, or GST invoice creation without a valid customer and configured items.
+  - **Create Invoice & Modal Validations**:
+    - **Create Invoice Gating** ([`CreateInvoiceView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/CreateInvoiceView.tsx)): Added validation requiring customer name, mobile, and at least one line item before invoice creation. Added advance payment check preventing advance receipts from exceeding total invoice amount, plus inline dismissible error banners and disabled generate buttons.
+    - **Invoice Edit & Payment Limits** ([`InvoiceDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/InvoiceDetailModal.tsx)): Added validation preventing blank customer names/mobiles, empty item lists, and payments exceeding remaining balance due.
+    - **Customer Directory Validations** ([`CustomerModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerModal.tsx) & [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx)): Enforced required customer names and 10-digit mobile number checks before saving new or updated customer records.
 - **Invoice Notes & Special Terms Persistence, View-Mode Rendering & Full Print Integration**:
   - **Full Lifecycle Notes Support**: Enabled entering and editing custom notes and special terms across both initial invoice creation (`CreateInvoiceView.tsx`) and the detailed invoice editor (`InvoiceDetailModal.tsx`).
   - **Auto-Inheritance from Quotation**: When generating a GST invoice from a quotation or selecting a quote in `CreateInvoiceView.tsx`, custom quotation notes are automatically carried over into the invoice's special terms.
@@ -104,6 +139,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [2026-10-21]
 
 ### Added
+- **Sequential Step Gating & Project-Wide Validations**:
+  - **Enforced Step-by-Step Quotation Progression**:
+    - **Step 1 Client Gate**: Disabled access to Step 2 (Product Studio) and Step 3 (Review & Finalize) until a valid customer has been selected or registered. When no customer is selected, Step 2 and Step 3 in the stepper strip are visually locked (`<Lock /> Locked` badge, opacity reduction, `cursor-not-allowed`) and user attempts to click them are guarded with clear user prompts.
+    - **Step 1 Placeholder State**: Added an empty/unselected client state card in Step 1 explaining that a customer must be chosen to unlock Step 2, featuring a disabled `Proceed to Step 2` button until selection.
+    - **Step 2 Items Gate**: Disabled access to Step 3 until at least one window or door configuration has been added. Step 3 in the stepper strip and the bottom `Proceed to Step 3` button remain locked until `items.length > 0`.
+    - **Fresh Quotation Reset**: Initialized fresh quotations with an empty customer state (`{ id: '', name: '', mobile: '', address: '', city: '' }`) so new estimates always enforce Step 1 customer assignment.
+  - **Quotation Action & Dimension Validations**:
+    - **Dimension Validation in CAD Studio** ([`ConfigurationForm.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/ConfigurationForm.tsx)): Disabled `+ Add Item to Current Quotation` if Width, Height, or Quantity is zero or negative, accompanied by an inline warning alert.
+    - **Summary Bar Guarding** ([`SummaryBar.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/SummaryBar.tsx)): Disabled `Save Quotation`, `Save PDF`, `Share WhatsApp`, and `Create GST Invoice` buttons if quotation has no items, with a contextual warning banner.
+    - **Quotation Finalize Guarding** ([`App.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/App.tsx)): Prevented saving, WhatsApp sharing, or GST invoice creation without a valid customer and configured items.
+  - **Create Invoice & Modal Validations**:
+    - **Create Invoice Gating** ([`CreateInvoiceView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/CreateInvoiceView.tsx)): Added validation requiring customer name, mobile, and at least one line item before invoice creation. Added advance payment check preventing advance receipts from exceeding total invoice amount, plus inline dismissible error banners and disabled generate buttons.
+    - **Invoice Edit & Payment Limits** ([`InvoiceDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/InvoiceDetailModal.tsx)): Added validation preventing blank customer names/mobiles, empty item lists, and payments exceeding remaining balance due.
+    - **Customer Directory Validations** ([`CustomerModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerModal.tsx) & [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx)): Enforced required customer names and 10-digit mobile number checks before saving new or updated customer records.
 - **High-Legibility Enlarged Elevation CAD & Measurement Badges**:
   - Enlarged CAD elevation diagrams to 155px × 112px (2.4x display area) in both the Print Preview modal and downloaded documents.
   - Increased dimension typography with bold 10.5px white font inside high-contrast navy pills, with clear boundary ticks and dimension lines.
@@ -164,6 +213,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [2026-10-20]
 
 ### Added
+- **Sequential Step Gating & Project-Wide Validations**:
+  - **Enforced Step-by-Step Quotation Progression**:
+    - **Step 1 Client Gate**: Disabled access to Step 2 (Product Studio) and Step 3 (Review & Finalize) until a valid customer has been selected or registered. When no customer is selected, Step 2 and Step 3 in the stepper strip are visually locked (`<Lock /> Locked` badge, opacity reduction, `cursor-not-allowed`) and user attempts to click them are guarded with clear user prompts.
+    - **Step 1 Placeholder State**: Added an empty/unselected client state card in Step 1 explaining that a customer must be chosen to unlock Step 2, featuring a disabled `Proceed to Step 2` button until selection.
+    - **Step 2 Items Gate**: Disabled access to Step 3 until at least one window or door configuration has been added. Step 3 in the stepper strip and the bottom `Proceed to Step 3` button remain locked until `items.length > 0`.
+    - **Fresh Quotation Reset**: Initialized fresh quotations with an empty customer state (`{ id: '', name: '', mobile: '', address: '', city: '' }`) so new estimates always enforce Step 1 customer assignment.
+  - **Quotation Action & Dimension Validations**:
+    - **Dimension Validation in CAD Studio** ([`ConfigurationForm.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/ConfigurationForm.tsx)): Disabled `+ Add Item to Current Quotation` if Width, Height, or Quantity is zero or negative, accompanied by an inline warning alert.
+    - **Summary Bar Guarding** ([`SummaryBar.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/SummaryBar.tsx)): Disabled `Save Quotation`, `Save PDF`, `Share WhatsApp`, and `Create GST Invoice` buttons if quotation has no items, with a contextual warning banner.
+    - **Quotation Finalize Guarding** ([`App.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/App.tsx)): Prevented saving, WhatsApp sharing, or GST invoice creation without a valid customer and configured items.
+  - **Create Invoice & Modal Validations**:
+    - **Create Invoice Gating** ([`CreateInvoiceView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/CreateInvoiceView.tsx)): Added validation requiring customer name, mobile, and at least one line item before invoice creation. Added advance payment check preventing advance receipts from exceeding total invoice amount, plus inline dismissible error banners and disabled generate buttons.
+    - **Invoice Edit & Payment Limits** ([`InvoiceDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/InvoiceDetailModal.tsx)): Added validation preventing blank customer names/mobiles, empty item lists, and payments exceeding remaining balance due.
+    - **Customer Directory Validations** ([`CustomerModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerModal.tsx) & [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx)): Enforced required customer names and 10-digit mobile number checks before saving new or updated customer records.
 - **Repository & Workspace Standardization**:
   - Initialized official GitHub repository at `https://github.com/Mhadasavi/upvc-craft-pro.git`.
   - Configured PyCharm project configuration (`.idea/modules.xml`, `.idea/vcs.xml`) with standard naming:
@@ -221,6 +284,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [2026-10-19]
 
 ### Added
+- **Sequential Step Gating & Project-Wide Validations**:
+  - **Enforced Step-by-Step Quotation Progression**:
+    - **Step 1 Client Gate**: Disabled access to Step 2 (Product Studio) and Step 3 (Review & Finalize) until a valid customer has been selected or registered. When no customer is selected, Step 2 and Step 3 in the stepper strip are visually locked (`<Lock /> Locked` badge, opacity reduction, `cursor-not-allowed`) and user attempts to click them are guarded with clear user prompts.
+    - **Step 1 Placeholder State**: Added an empty/unselected client state card in Step 1 explaining that a customer must be chosen to unlock Step 2, featuring a disabled `Proceed to Step 2` button until selection.
+    - **Step 2 Items Gate**: Disabled access to Step 3 until at least one window or door configuration has been added. Step 3 in the stepper strip and the bottom `Proceed to Step 3` button remain locked until `items.length > 0`.
+    - **Fresh Quotation Reset**: Initialized fresh quotations with an empty customer state (`{ id: '', name: '', mobile: '', address: '', city: '' }`) so new estimates always enforce Step 1 customer assignment.
+  - **Quotation Action & Dimension Validations**:
+    - **Dimension Validation in CAD Studio** ([`ConfigurationForm.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/ConfigurationForm.tsx)): Disabled `+ Add Item to Current Quotation` if Width, Height, or Quantity is zero or negative, accompanied by an inline warning alert.
+    - **Summary Bar Guarding** ([`SummaryBar.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/quotation/SummaryBar.tsx)): Disabled `Save Quotation`, `Save PDF`, `Share WhatsApp`, and `Create GST Invoice` buttons if quotation has no items, with a contextual warning banner.
+    - **Quotation Finalize Guarding** ([`App.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/App.tsx)): Prevented saving, WhatsApp sharing, or GST invoice creation without a valid customer and configured items.
+  - **Create Invoice & Modal Validations**:
+    - **Create Invoice Gating** ([`CreateInvoiceView.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/views/CreateInvoiceView.tsx)): Added validation requiring customer name, mobile, and at least one line item before invoice creation. Added advance payment check preventing advance receipts from exceeding total invoice amount, plus inline dismissible error banners and disabled generate buttons.
+    - **Invoice Edit & Payment Limits** ([`InvoiceDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/InvoiceDetailModal.tsx)): Added validation preventing blank customer names/mobiles, empty item lists, and payments exceeding remaining balance due.
+    - **Customer Directory Validations** ([`CustomerModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerModal.tsx) & [`CustomerDetailModal.tsx`](file:///C:/Users/uchau/antigravity/uPVC-Craft-Pro---UPVC-Quotation-&-Billing/src/components/modals/CustomerDetailModal.tsx)): Enforced required customer names and 10-digit mobile number checks before saving new or updated customer records.
 - **Core Domain Engine & Architecture**:
   - Architectural setup of React 19 + TypeScript + Vite 8 + Tailwind CSS.
   - Master UPVC Profile & Hardware Rate Sheet with brand presets (Kommerling, Fenesta, Aluplast, Deceuninck).

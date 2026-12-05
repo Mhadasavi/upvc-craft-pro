@@ -2,14 +2,17 @@ import React, { useState } from 'react';
 import {
   BusinessProfile,
   Customer,
+  DimensionDisplayMode,
   ExtraCharge,
   QuotationItem,
   QuotationPrintTemplate,
   PrintOptions,
 } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { formatINR, getItemDimensionDisplays } from '../../utils/calculations';
 import { ElevationDiagram } from '../../utils/elevationSvg';
+import { parseGstinStructure } from '../../utils/gstLookup';
 import {
+  buildDocumentFilename,
   printDocument,
   downloadPrintableHtml,
   generateQuotationPrintHtml,
@@ -92,6 +95,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const [showCadDiagrams, setShowCadDiagrams] = useState<boolean>(true);
   const [showBankDetails, setShowBankDetails] = useState<boolean>(true);
   const [showTerms, setShowTerms] = useState<boolean>(true);
+  const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
 
@@ -102,11 +106,12 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const anyFitting = items.some((i) => i.accessories.siteFitting);
   const siteFittingTotal = items.reduce(
     (sum, i) =>
-      sum + (i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0),
+      sum + (i.pricingMode !== 'fixed_unit' && i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0),
     0
   );
   const materialBaseTotal = items.reduce((sum, i) => {
-    const fittingCost = i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0;
+    const fittingCost =
+      i.pricingMode !== 'fixed_unit' && i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0;
     return sum + (i.itemTotal - fittingCost);
   }, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
@@ -114,11 +119,34 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const gst = Math.round(taxableSubtotal * 0.18 * 100) / 100;
   const grandTotal = taxableSubtotal + gst;
 
+  // Clean shop & customer address formatting (no stale defaults or dangling separators)
+  const shopCityState = [profile.city, profile.state]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const shopCityStatePin = shopCityState
+    ? profile.pinCode?.trim()
+      ? `${shopCityState} - ${profile.pinCode.trim()}`
+      : shopCityState
+    : (profile.pinCode || '').trim();
+  const shopFullAddress = [profile.address?.trim(), shopCityStatePin].filter(Boolean).join(', ');
+
+  const siteAddressText = (customer.shippingAddress || customer.address || '').trim();
+  const siteCityText = (customer.shippingCity || customer.city || '').trim();
+  const resolvedCustomerState = (
+    customer.shippingState ||
+    (customer.gstin ? parseGstinStructure(customer.gstin)?.stateName : '') ||
+    ''
+  ).trim();
+  const customerCityStateLine = [siteCityText, resolvedCustomerState].filter(Boolean).join(', ');
+  const customerSingleLineSite = [siteAddressText, customerCityStateLine].filter(Boolean).join(', ');
+
   const getPrintOpts = (): PrintOptions => ({
     template: selectedTemplate,
     showCadDiagrams,
     showBankDetails,
     showTerms,
+    dimensionUnit,
   });
 
   const handlePrint = () => {
@@ -133,7 +161,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
       selectedTemplate,
       getPrintOpts()
     );
-    const res = printDocument(html, `${quoteNumber}-${selectedTemplate}.html`);
+    const docFilename = buildDocumentFilename(customer.companyName || customer.name, quoteNumber);
+    const res = printDocument(html, docFilename);
     if (res.fallbackDownloaded) {
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 2500);
@@ -152,7 +181,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
       selectedTemplate,
       getPrintOpts()
     );
-    downloadPrintableHtml(`${quoteNumber}-${selectedTemplate}.html`, html);
+    const docFilename = buildDocumentFilename(customer.companyName || customer.name, quoteNumber);
+    downloadPrintableHtml(docFilename, html);
     setDownloadSuccess(true);
     setTimeout(() => setDownloadSuccess(false), 2500);
   };
@@ -241,7 +271,21 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
             </div>
 
             {/* Print Options Toggles */}
-            <div className="flex items-center gap-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+              <label className="flex items-center gap-1.5 font-medium text-slate-700">
+                <span>Dimensions:</span>
+                <select
+                  value={dimensionUnit}
+                  onChange={(e) => setDimensionUnit(e.target.value as DimensionDisplayMode)}
+                  className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                >
+                  <option value="in-mm">Inches + mm</option>
+                  <option value="all">All (in + mm + ft)</option>
+                  <option value="in">Inches Only (in)</option>
+                  <option value="mm">Millimeters Only (mm)</option>
+                  <option value="ft">Feet Only (ft)</option>
+                </select>
+              </label>
               {selectedTemplate !== 'workshop' && (
                 <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
                   <input
@@ -313,7 +357,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 </div>
                 <div>
                   <span className="font-bold text-slate-500 uppercase text-[10px] block mb-1">Installation Site Address:</span>
-                  <p className="font-medium text-slate-900">{customer.shippingAddress || customer.address}, {customer.shippingCity || customer.city}</p>
+                  <p className="font-medium text-slate-900">{customerSingleLineSite}</p>
                   <p className="text-sky-700 font-semibold mt-1">
                     Total Units: {totalUnits} Units • Total Area: {totalArea.toFixed(1)} Sq.Ft
                   </p>
@@ -331,14 +375,16 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <th className="py-2 px-3 text-center w-12">Tag</th>
                       <th className="py-2 px-3 text-center w-44">Elevation Diagram</th>
                       <th className="py-2 px-3">System &amp; Specifications</th>
-                      <th className="py-2 px-3 text-right">Dimensions (In &amp; mm)</th>
+                      <th className="py-2 px-3 text-right">Dimensions</th>
                       <th className="py-2 px-3 text-center">Qty</th>
                       <th className="py-2 px-3 text-center">Area</th>
                       <th className="py-2 px-3">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {items.map((item, idx) => (
+                    {items.map((item, idx) => {
+                      const dims = getItemDimensionDisplays(item, dimensionUnit);
+                      return (
                       <tr key={item.id} className="text-xs">
                         <td className="py-3 px-3 text-center font-mono font-bold text-blue-900 align-top">
                           #{idx + 1}
@@ -349,7 +395,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                         <td className="py-3 px-2 text-center w-44 align-middle">
                           <ElevationDiagram item={item} className="w-[145px] h-[105px] mx-auto" />
                           <div className="font-mono text-[10.5px] font-bold text-blue-900 mt-1 bg-blue-50 rounded px-1.5 py-0.5 inline-block">
-                            {item.widthInInches}" W × {item.heightInInches}" H
+                            {dims.primary}
                           </div>
                         </td>
                         <td className="py-3 px-3 align-top space-y-1">
@@ -357,14 +403,15 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                           <p className="text-[11px] text-slate-600"><strong>Profile:</strong> {item.profileBrand} ({item.colorFoil || 'White'})</p>
                           <p className="text-[11px] text-blue-700 font-medium"><strong>Glass:</strong> {item.glassPackage}</p>
                           <p className="text-[10.5px] text-slate-500">
-                            {item.accessories.mosquitoMesh ? '✓ SS304 Mesh' : '✕ No Mesh'} • {item.accessories.siteFitting ? '✓ Fitting Required' : '✕ Supply Only'}
+                            {item.accessories.mosquitoMesh ? '✓ SS304 Mesh' : '✕ No Mesh'}
+                            {item.accessories.siteFitting ? ' • ✓ Installation Required' : ''}
                           </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono align-top whitespace-nowrap">
-                          <div className="font-bold">{item.widthInInches}" × {item.heightInInches}"</div>
-                          <div className="text-[10.5px] text-slate-500">
-                            {Math.round(item.widthInInches * 25.4)} × {Math.round(item.heightInInches * 25.4)} mm
-                          </div>
+                          <div className="font-bold">{dims.primary}</div>
+                          {dims.secondary && (
+                            <div className="text-[10.5px] text-slate-500">{dims.secondary}</div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold text-base align-top">{item.quantity}</td>
                         <td className="py-3 px-3 text-center font-mono align-top">{item.totalAreaSqFt.toFixed(1)} sq.ft</td>
@@ -375,7 +422,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                           <div>☐ QC Passed</div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -402,7 +450,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               <div className="flex justify-between items-start pb-4 border-b-2 border-slate-900">
                 <div>
                   <h1 className="text-xl font-extrabold text-slate-900">{profile.shopName}</h1>
-                  <p className="text-xs text-slate-600">{profile.address}, {profile.city} - {profile.pinCode}</p>
+                  {shopFullAddress && <p className="text-xs text-slate-600">{shopFullAddress}</p>}
                   <p className="text-xs text-slate-600 font-mono">GSTIN: {profile.gstin} • Mobile: {profile.mobile}</p>
                 </div>
                 <div className="text-right">
@@ -423,8 +471,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   {customer.gstin && <p className="font-mono text-blue-700 font-semibold">GSTIN: {customer.gstin}</p>}
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase">Site Location &amp; Scope:</span>
-                  <p className="font-medium text-slate-900">{customer.shippingAddress || customer.address}, {customer.shippingCity || customer.city}</p>
+                  <span className="text-[10px] font-bold text-slate-500 uppercase">Site Location:</span>
+                  <p className="font-medium text-slate-900">{customerSingleLineSite}</p>
                   <p className="text-emerald-700 font-semibold">{totalUnits} Units • {totalArea.toFixed(1)} Sq.Ft</p>
                 </div>
               </div>
@@ -455,18 +503,36 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <td className="py-2.5 px-3">
                         <p className="font-bold text-slate-900">{item.name}</p>
                         <p className="text-[11px] text-slate-500">
-                          Tag: <strong className="text-blue-700">{item.locationTag || 'General'}</strong> • {item.profileBrand} • {item.glassPackage}
+                          {item.locationTag ? (
+                            <>
+                              <strong className="text-blue-700">{item.locationTag}</strong> •{' '}
+                            </>
+                          ) : null}
+                          {item.profileBrand} • {item.glassPackage}
                           {item.accessories.mosquitoMesh ? ' • Mesh' : ''}
-                          {item.accessories.siteFitting ? ' • Fitting Inc.' : ' • Supply Only'}
+                          {item.accessories.siteFitting ? ' • Installation Inc.' : ''}
                         </p>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
-                        {item.widthInInches}" × {item.heightInInches}"
-                        <div className="text-[10px] text-slate-400">{Math.round(item.widthInInches * 25.4)}×{Math.round(item.heightInInches * 25.4)}mm</div>
+                        {(() => {
+                          const dims = getItemDimensionDisplays(item, dimensionUnit);
+                          return (
+                            <>
+                              <div>{dims.primary}</div>
+                              {dims.secondary && (
+                                <div className="text-[10px] text-slate-400">{dims.secondary}</div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono font-bold">{item.quantity}</td>
                       <td className="py-2.5 px-3 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">₹{item.ratePerSqFt}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">
+                        {item.pricingMode === 'fixed_unit'
+                          ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+                          : `₹${item.ratePerSqFt}`}
+                      </td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">{formatINR(item.itemTotal)}</td>
                     </tr>
                   ))}
@@ -523,7 +589,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     </div>
                   </div>
                   <p className="text-xs text-slate-300 mt-2 font-mono">
-                    {profile.address}, {profile.city} • GSTIN: {profile.gstin}
+                    {shopFullAddress ? `${shopFullAddress} • ` : ''}GSTIN: {profile.gstin}
                   </p>
                 </div>
 
@@ -569,8 +635,10 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 </div>
                 <div>
                   <span className="font-bold text-blue-900 uppercase text-[10px] block mb-1">Residence &amp; Installation Site:</span>
-                  <p className="font-medium text-slate-900">{customer.shippingAddress || customer.address}, {customer.shippingCity || customer.city}</p>
-                  <p className="text-emerald-700 font-semibold mt-1">✓ Complete On-Site Fitting &amp; Weather Sealing Scope</p>
+                  <p className="font-medium text-slate-900">{customerSingleLineSite}</p>
+                  {anyFitting && (
+                    <p className="text-emerald-700 font-semibold mt-1">✓ Installation Charges Included</p>
+                  )}
                 </div>
               </div>
 
@@ -579,24 +647,35 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                   Bespoke Window &amp; Door Engineering Schedule ({totalUnits} Units, {totalArea.toFixed(1)} Sq.Ft)
                 </h3>
-                {items.map((item, idx) => (
+                {items.map((item, idx) => {
+                  const dims = getItemDimensionDisplays(item, dimensionUnit);
+                  return (
                   <div key={item.id} className="p-4 rounded-xl border border-slate-200 bg-white shadow-xs flex flex-col sm:flex-row items-center gap-4">
                     <div className="text-center w-40 shrink-0">
                       <ElevationDiagram item={item} className="w-[145px] h-[105px] mx-auto" />
                       <div className="font-mono text-xs font-bold text-blue-900 mt-1 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 inline-block">
-                        {item.widthInInches}" W × {item.heightInInches}" H
+                        {dims.primary}
                       </div>
+                      {dims.secondary && (
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">{dims.secondary}</div>
+                      )}
                     </div>
                     <div className="flex-1 space-y-1.5 w-full">
                       <div className="flex justify-between items-start">
                         <div>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 uppercase">Item #{idx + 1}</span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 ml-2">Tag: {item.locationTag || 'General Area'}</span>
+                          {item.locationTag && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 ml-2">{item.locationTag}</span>
+                          )}
                           <h4 className="text-sm font-bold text-slate-900 mt-1">{item.name}</h4>
                         </div>
                         <div className="text-right">
                           <div className="font-mono text-base font-extrabold text-slate-900">{formatINR(item.itemTotal)}</div>
-                          <div className="font-mono text-[11px] text-slate-500">₹{item.ratePerSqFt}/sq.ft</div>
+                          <div className="font-mono text-[11px] text-slate-500">
+                            {item.pricingMode === 'fixed_unit'
+                              ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit (Fixed)`
+                              : `₹${item.ratePerSqFt}/sq.ft`}
+                          </div>
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5 text-[11px]">
@@ -606,11 +685,12 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                         {item.accessories.siteFitting && <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium">✓ Site Weather Seal</span>}
                       </div>
                       <div className="text-[11px] text-slate-500 font-mono">
-                        Area: {item.totalAreaSqFt.toFixed(1)} Sq.Ft • Qty: {item.quantity} Unit(s)
+                        Area: {item.totalAreaSqFt.toFixed(1)} Sq.Ft • Qty: {item.quantity} Unit(s) • Size: {dims.parts.join(' / ')}
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Luxury Summary Box */}
@@ -633,9 +713,9 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     <span className="font-mono font-bold text-slate-900">{formatINR(materialBaseTotal)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Site Fitting &amp; Silicone:</span>
+                    <span className="text-slate-600">Installation Charges:</span>
                     <span className="font-mono font-bold text-emerald-700">
-                      {siteFittingTotal === 0 ? '₹0 (Included Free)' : formatINR(siteFittingTotal)}
+                      {anyFitting && siteFittingTotal === 0 ? '₹0 (Included Free)' : formatINR(siteFittingTotal)}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -671,10 +751,10 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     </div>
                   </div>
                   <div className="text-xs text-slate-600 mt-2 space-y-0.5">
-                    <p>{profile.address}</p>
-                    <p>{profile.city}, {profile.state} - {profile.pinCode}</p>
+                    {profile.address && <p>{profile.address}</p>}
+                    {shopCityStatePin && <p>{shopCityStatePin}</p>}
                     <p className="font-mono">GSTIN: <span className="font-bold text-slate-900">{profile.gstin}</span></p>
-                    <p className="font-mono">Phone: {profile.mobile} • Email: {profile.email}</p>
+                    <p className="font-mono">Phone: {profile.mobile}{profile.email ? ` • Email: ${profile.email}` : ''}</p>
                   </div>
                 </div>
 
@@ -686,7 +766,6 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <div className="text-xs text-slate-600 mt-2 font-mono space-y-0.5">
                     <p>Date: <span className="font-semibold text-slate-900">{date}</span></p>
                     <p>Valid Until: <span className="font-semibold text-slate-900">{validUntil}</span></p>
-                    <p className="text-emerald-700 font-semibold">Tier: {profile.rateTier}</p>
                   </div>
                 </div>
               </div>
@@ -709,9 +788,11 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <span className="font-bold text-slate-500 uppercase text-[11px] block mb-1">
                     Site / Installation Address:
                   </span>
-                  <p className="text-slate-800 font-medium">{customer.shippingAddress || customer.address}</p>
-                  <p className="text-slate-800 font-semibold">{customer.shippingCity || customer.city}, Maharashtra</p>
-                  <p className="text-emerald-800 font-semibold text-[11px] mt-1">✓ Complete Site Installation Included</p>
+                  {siteAddressText && <p className="text-slate-800 font-medium">{siteAddressText}</p>}
+                  {customerCityStateLine && <p className="text-slate-800 font-semibold">{customerCityStateLine}</p>}
+                  {anyFitting && (
+                    <p className="text-emerald-800 font-semibold text-[11px] mt-1">✓ Installation Charges Included</p>
+                  )}
                 </div>
               </div>
 
@@ -734,7 +815,9 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {items.map((item, index) => (
+                    {items.map((item, index) => {
+                      const dims = getItemDimensionDisplays(item, dimensionUnit);
+                      return (
                       <tr key={item.id} className="text-xs">
                         <td className="py-3 px-3 text-center font-mono font-bold text-slate-400">
                           {String(index + 1).padStart(2, '0')}
@@ -744,35 +827,48 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                             <div className="flex flex-col items-center justify-center">
                               <ElevationDiagram item={item} className="w-[155px] h-[112px] mx-auto" />
                               <div className="font-mono text-[11px] font-extrabold text-blue-900 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 mt-1.5 shadow-2xs">
-                                {item.widthInInches}" W × {item.heightInInches}" H
+                                {dims.primary}
                               </div>
+                              {dims.secondary && (
+                                <div className="font-mono text-[10px] text-slate-500 mt-0.5">{dims.secondary}</div>
+                              )}
                             </div>
                           </td>
                         )}
                         <td className="py-3 px-3">
                           <p className="font-bold text-slate-900">{item.name}</p>
-                          <p className="text-[11px] text-blue-700 font-medium">Tag: {item.locationTag || 'General'}</p>
+                          {item.locationTag && (
+                            <p className="text-[11px] text-blue-700 font-medium">{item.locationTag}</p>
+                          )}
                           <p className="text-[11px] text-slate-500">
                             {item.profileBrand} • {item.glassPackage}
                             {item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
                             {item.accessories.siteFitting
                               ? (item.fittingCostPerSqFt ?? 40) === 0
-                                ? ' • Fitting: Free / Waived'
-                                : ` • Fitting: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft`
-                              : ' • Supply Only (No Fitting)'}
+                                ? ' • Installation: Included Free'
+                                : ` • Installation: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft`
+                              : ''}
                           </p>
                         </td>
                         <td className="py-3 px-3 text-right font-mono font-medium whitespace-nowrap">
-                          {item.widthInInches}" × {item.heightInInches}"
+                          <div>{dims.primary}</div>
+                          {dims.secondary && (
+                            <div className="text-[10px] text-slate-500">{dims.secondary}</div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold">{item.quantity}</td>
                         <td className="py-3 px-3 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
-                        <td className="py-3 px-3 text-right font-mono">₹{item.ratePerSqFt}</td>
+                        <td className="py-3 px-3 text-right font-mono">
+                          {item.pricingMode === 'fixed_unit'
+                            ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+                            : `₹${item.ratePerSqFt}`}
+                        </td>
                         <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
                           {formatINR(item.itemTotal)}
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -806,13 +902,11 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <span className="font-mono font-bold text-slate-900">{formatINR(materialBaseTotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Site Fitting &amp; Weather Seal:</span>
+                      <span className="text-slate-600">Installation Charges:</span>
                       <span className={`font-mono font-bold ${siteFittingTotal === 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
-                        {anyFitting
-                          ? siteFittingTotal === 0
-                            ? '₹0 (Included Free in Scope)'
-                            : formatINR(siteFittingTotal)
-                          : '₹0 (Supply Only)'}
+                        {anyFitting && siteFittingTotal === 0
+                          ? '₹0 (Included Free)'
+                          : formatINR(siteFittingTotal)}
                       </span>
                     </div>
                     {extraCharges.map((c) => {

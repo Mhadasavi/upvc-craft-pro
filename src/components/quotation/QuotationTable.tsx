@@ -1,8 +1,8 @@
-import React from 'react';
-import { Customer, QuotationItem } from '../../types';
+import React, { useState } from 'react';
+import { Customer, PricingMode, QuotationItem } from '../../types';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { formatDimension, formatINR } from '../../utils/calculations';
-import { Edit2, Copy, Trash2, Download, Printer, Table } from 'lucide-react';
+import { Edit2, Copy, Trash2, Download, Printer, Table, Check, X } from 'lucide-react';
 
 interface QuotationTableProps {
   items: QuotationItem[];
@@ -10,6 +10,7 @@ interface QuotationTableProps {
   onEditItem: (item: QuotationItem) => void;
   onDuplicateItem: (item: QuotationItem) => void;
   onDeleteItem: (itemId: string) => void;
+  onUpdateItemPrice?: (itemId: string, mode: PricingMode, value: number) => void;
   onOpenCutList: () => void;
   onOpenPrintPreview: () => void;
 }
@@ -20,11 +21,35 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
   onEditItem,
   onDuplicateItem,
   onDeleteItem,
+  onUpdateItemPrice,
   onOpenCutList,
   onOpenPrintPreview,
 }) => {
   const totalUnits = items.reduce((acc, item) => acc + item.quantity, 0);
   const totalArea = items.reduce((acc, item) => acc + item.totalAreaSqFt, 0);
+
+  // Inline quick price edit state
+  const [inlinePriceItemId, setInlinePriceItemId] = useState<string | null>(null);
+  const [inlineMode, setInlineMode] = useState<PricingMode>('custom_sqft');
+  const [inlineVal, setInlineVal] = useState<string>('0');
+
+  const startInlinePriceEdit = (item: QuotationItem) => {
+    const mode: PricingMode = item.pricingMode === 'fixed_unit' ? 'fixed_unit' : 'custom_sqft';
+    const currentVal =
+      mode === 'fixed_unit'
+        ? item.fixedUnitPrice ?? Math.round((item.itemTotal / (item.quantity || 1)) * 100) / 100
+        : item.ratePerSqFt;
+    setInlinePriceItemId(item.id);
+    setInlineMode(mode);
+    setInlineVal(String(currentVal));
+  };
+
+  const commitInlinePriceEdit = (itemId: string) => {
+    if (!onUpdateItemPrice) return;
+    const num = Math.max(0, parseFloat(inlineVal) || 0);
+    onUpdateItemPrice(itemId, inlineMode, num);
+    setInlinePriceItemId(null);
+  };
 
   return (
     <div className="bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden flex flex-col">
@@ -47,24 +72,23 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
           </div>
         </div>
 
-        {/* Workshop Cut-List & Print Spec Sheet Buttons */}
         <div className="flex items-center gap-2">
           <button
             onClick={onOpenCutList}
-            className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 hover:border-slate-400 transition-colors shadow-2xs"
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold text-xs flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs"
             type="button"
           >
-            <Download className="w-4 h-4 text-slate-600" />
-            <span>Export Workshop Cut-List</span>
+            <Download className="w-3.5 h-3.5 text-slate-600" />
+            <span>Cut-List (Workshop)</span>
           </button>
 
           <button
             onClick={onOpenPrintPreview}
-            className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 hover:border-slate-400 transition-colors shadow-2xs"
+            className="h-9 px-3.5 rounded-lg bg-slate-900 text-white font-semibold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-colors shadow-xs"
             type="button"
           >
-            <Printer className="w-4 h-4 text-slate-600" />
-            <span>Print Spec Sheet</span>
+            <Printer className="w-3.5 h-3.5" />
+            <span>Print Quotation</span>
           </button>
         </div>
       </div>
@@ -73,14 +97,14 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-50 text-slate-600 text-xs uppercase tracking-wider font-semibold border-b border-slate-200">
-              <th className="py-3 px-4 w-12 text-center">#</th>
-              <th className="py-3 px-4 w-20 text-center">Preview</th>
-              <th className="py-3 px-4">Item Typology &amp; Details</th>
+            <tr className="bg-slate-100/80 text-slate-600 font-semibold uppercase text-[11px] tracking-wider border-b border-slate-200">
+              <th className="py-3 px-4 text-center w-12">#</th>
+              <th className="py-3 px-4 text-center w-24">Preview</th>
+              <th className="py-3 px-4">Window / Door Specification</th>
               <th className="py-3 px-4">Dimensions (W × H)</th>
               <th className="py-3 px-4 text-center">Qty</th>
               <th className="py-3 px-4 text-right">Area (Sq.Ft)</th>
-              <th className="py-3 px-4 text-right">Rate (₹)</th>
+              <th className="py-3 px-4 text-right">Rate / Unit Price</th>
               <th className="py-3 px-4 text-right">Amount (₹)</th>
               <th className="py-3 px-4 text-center w-28">Actions</th>
             </tr>
@@ -103,6 +127,10 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
             ) : (
               items.map((item, index) => {
                 const dims = formatDimension(item.widthInInches, item.heightInInches);
+                const isFixed = item.pricingMode === 'fixed_unit';
+                const isCustomSqFt = item.pricingMode === 'custom_sqft';
+                const isEditingInline = inlinePriceItemId === item.id;
+
                 return (
                   <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
                     {/* Index */}
@@ -157,9 +185,89 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                       {item.totalAreaSqFt.toFixed(2)} sq.ft
                     </td>
 
-                    {/* Rate */}
+                    {/* Rate / Unit Price */}
                     <td className="py-3.5 px-4 text-right font-mono text-slate-600">
-                      ₹{item.ratePerSqFt.toFixed(2)}
+                      {isEditingInline ? (
+                        <div className="inline-flex flex-col items-end gap-1 bg-slate-50 p-1.5 rounded-lg border border-blue-300">
+                          <div className="flex items-center gap-1">
+                            <select
+                              value={inlineMode}
+                              onChange={(e) => setInlineMode(e.target.value as PricingMode)}
+                              className="h-6 text-[10px] font-bold rounded border border-slate-300 bg-white px-1 text-slate-800"
+                            >
+                              <option value="custom_sqft">₹/sq.ft</option>
+                              <option value="fixed_unit">Fixed ₹/unit</option>
+                              <option value="auto">Auto Sheet</option>
+                            </select>
+                            {inlineMode !== 'auto' && (
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={inlineVal}
+                                onChange={(e) => setInlineVal(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitInlinePriceEdit(item.id);
+                                  } else if (e.key === 'Escape') {
+                                    setInlinePriceItemId(null);
+                                  }
+                                }}
+                                className="w-20 h-6 px-1.5 rounded border border-blue-400 bg-white text-right font-mono text-xs font-bold text-slate-900 focus:outline-none"
+                                autoFocus
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => commitInlinePriceEdit(item.id)}
+                              className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" /> Apply
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInlinePriceItemId(null)}
+                              className="p-0.5 rounded text-slate-500 hover:bg-slate-200 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="inline-flex flex-col items-end gap-0.5">
+                          <div className="flex items-center gap-1">
+                            <span className="font-semibold text-slate-800">
+                              {isFixed
+                                ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+                                : `₹${item.ratePerSqFt.toFixed(2)}/sq.ft`}
+                            </span>
+                            {onUpdateItemPrice && (
+                              <button
+                                type="button"
+                                onClick={() => startInlinePriceEdit(item)}
+                                className="p-0.5 text-slate-400 hover:text-blue-600 rounded transition-colors cursor-pointer"
+                                title="Edit custom rate or fixed unit price"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          {(isFixed || isCustomSqFt) && (
+                            <span
+                              className={`text-[9.5px] font-sans font-bold px-1.5 py-0.2 rounded ${
+                                isFixed
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+                              }`}
+                            >
+                              {isFixed ? 'Fixed Unit' : 'Custom Rate'}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     {/* Amount */}

@@ -4,8 +4,10 @@ import {
   MeasurementUnit,
   OpeningDirection,
   ProductTypologyId,
+  ProfileBrandOption,
   ProfileFoilColor,
 } from '../../types';
+import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import { calculateAreaSqFt, fromInches, toInches } from '../../utils/calculations';
 import {
   ChevronDown,
@@ -29,6 +31,8 @@ interface ConfigurationFormProps {
   glassPackage: string;
   profileBrand: string;
   colorFoil: ProfileFoilColor;
+  profileBrands?: ProfileBrandOption[];
+  onAddProfileBrand?: (brand: ProfileBrandOption) => void;
   accessories: ItemAccessories;
   fittingRatePerSqFt?: number;
   trackCount: number;
@@ -61,6 +65,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   glassPackage,
   profileBrand,
   colorFoil,
+  profileBrands,
+  onAddProfileBrand,
   accessories,
   fittingRatePerSqFt = 40,
   trackCount,
@@ -84,6 +90,12 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 }) => {
   // Simple Mode is active by default as requested
   const [isAdvancedMode, setIsAdvancedMode] = useState(false);
+  const [showAddBrandForm, setShowAddBrandForm] = useState(false);
+  const [quickBrandName, setQuickBrandName] = useState('');
+  const [quickBrandFoil, setQuickBrandFoil] = useState<ProfileFoilColor>('white');
+
+  const availableBrands: ProfileBrandOption[] =
+    profileBrands && profileBrands.length > 0 ? profileBrands : DEFAULT_PROFILE_BRANDS;
 
   // Width & height in inches for calculation
   const widthInInches = toInches(rawWidth, unit);
@@ -116,13 +128,32 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
   const handleProfileSelect = (val: string) => {
     onUpdateProfileBrand(val);
-    if (val.includes('Wooden') || val.includes('Oak')) {
+    const matched = availableBrands.find((b) => b.name === val);
+    if (matched) {
+      onUpdateColorFoil(matched.foilColor);
+    } else if (val.includes('Wooden') || val.includes('Oak')) {
       onUpdateColorFoil('wooden');
     } else if (val.includes('Grey') || val.includes('Anthracite')) {
       onUpdateColorFoil('grey');
     } else {
       onUpdateColorFoil('white');
     }
+  };
+
+  const handleSaveQuickBrand = () => {
+    const trimmed = quickBrandName.trim();
+    if (!trimmed) return;
+    const newBrand: ProfileBrandOption = {
+      id: `brand-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      series: 'Custom Series',
+      foilColor: quickBrandFoil,
+    };
+    onAddProfileBrand?.(newBrand);
+    onUpdateProfileBrand(newBrand.name);
+    onUpdateColorFoil(newBrand.foilColor);
+    setQuickBrandName('');
+    setShowAddBrandForm(false);
   };
 
   return (
@@ -433,7 +464,17 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             <div className="flex flex-col gap-1">
               <label className="text-xs font-semibold text-slate-800 flex items-center justify-between">
                 <span>Profile Brand &amp; Foil Series</span>
-                <span className="font-mono text-[11px] text-slate-500 font-medium">60mm Series</span>
+                {onAddProfileBrand ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddBrandForm((prev) => !prev)}
+                    className="text-[11px] font-bold text-blue-600 hover:text-blue-700 cursor-pointer"
+                  >
+                    {showAddBrandForm ? 'Cancel' : '+ Add Brand'}
+                  </button>
+                ) : (
+                  <span className="font-mono text-[11px] text-slate-500 font-medium">60mm Series</span>
+                )}
               </label>
               <div className="relative">
                 <select
@@ -441,14 +482,45 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   onChange={(e) => handleProfileSelect(e.target.value)}
                   className="w-full h-10 pl-3 pr-8 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none cursor-pointer"
                 >
-                  <option value="Kommerling White (High Gloss)">Kommerling White (High Gloss 60mm)</option>
-                  <option value="Deceuninck White (Class A)">Deceuninck White (Class A DIN EN)</option>
-                  <option value="Royal Golden Oak Wooden Foil">Royal Golden Oak Wooden Foil</option>
-                  <option value="Anthracite Matt Grey (RAL 7016)">Anthracite Matt Grey (RAL 7016)</option>
-                  <option value="Simta Eco Series White">Simta Eco Series White</option>
+                  {availableBrands.map((brand) => (
+                    <option key={brand.id} value={brand.name}>
+                      {brand.name}
+                    </option>
+                  ))}
+                  {!availableBrands.some((b) => b.name === profileBrand) && profileBrand && (
+                    <option value={profileBrand}>{profileBrand}</option>
+                  )}
                 </select>
                 <ChevronDown className="w-4 h-4 absolute right-2.5 top-3 text-slate-500 pointer-events-none" />
               </div>
+
+              {showAddBrandForm && (
+                <div className="mt-1.5 p-2 rounded-lg bg-white border border-blue-200 flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="e.g. Rehau Euro 60"
+                    value={quickBrandName}
+                    onChange={(e) => setQuickBrandName(e.target.value)}
+                    className="flex-1 min-w-0 h-8 px-2 rounded border border-slate-300 text-xs font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  />
+                  <select
+                    value={quickBrandFoil}
+                    onChange={(e) => setQuickBrandFoil(e.target.value as ProfileFoilColor)}
+                    className="h-8 px-1.5 rounded border border-slate-300 text-[11px] font-semibold bg-white text-slate-800 cursor-pointer"
+                  >
+                    <option value="white">White</option>
+                    <option value="wooden">Wood</option>
+                    <option value="grey">Grey</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleSaveQuickBrand}
+                    className="h-8 px-2.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 2. Glass Package */}
@@ -539,7 +611,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     />
                     <div className="flex flex-col">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-slate-800 text-xs">Site Fitting &amp; Silicone</span>
+                        <span className="font-bold text-slate-800 text-xs">Installation Charges</span>
                         {accessories.siteFitting && fittingRatePerSqFt === 0 && (
                           <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                             Free / Waived
@@ -646,9 +718,21 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           />
         </div>
 
+        {/* Validation Error if dimensions <= 0 */}
+        {(!rawWidth || rawWidth <= 0 || !rawHeight || rawHeight <= 0 || !quantity || quantity <= 0) && (
+          <span className="text-[11px] text-red-600 font-semibold bg-red-50 p-2 rounded-lg border border-red-200">
+            ⚠️ Width, Height, and Quantity must be positive numbers greater than 0.
+          </span>
+        )}
+
         <button
           onClick={onSubmitItem}
-          className="h-11 px-5 rounded-xl bg-blue-600 text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-blue-700 active:scale-[0.99] transition-all shadow-md shadow-blue-500/20"
+          disabled={!rawWidth || rawWidth <= 0 || !rawHeight || rawHeight <= 0 || !quantity || quantity <= 0}
+          className={`h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
+            rawWidth > 0 && rawHeight > 0 && quantity > 0
+              ? 'bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.99] shadow-md shadow-blue-500/20 cursor-pointer'
+              : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+          }`}
           type="button"
         >
           <Plus className="w-4 h-4 stroke-[3]" />

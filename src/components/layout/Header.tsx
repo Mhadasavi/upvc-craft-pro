@@ -22,12 +22,15 @@ import {
   ArrowRight,
   Camera,
   Languages,
+  LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { NavTab } from './Sidebar';
 import { Customer, Invoice, Quotation } from '../../types';
 import { formatINR } from '../../utils/calculations';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
+import { getScopedKey } from '../../utils/storage';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -51,6 +54,9 @@ interface HeaderProps {
   onOpenCustomer?: (customer: Customer) => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  userEmail?: string;
+  userRole?: 'super_admin' | 'user';
+  onSignOut?: () => void;
 }
 
 interface NotificationItem {
@@ -87,6 +93,9 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCustomer,
   theme = 'light',
   onToggleTheme,
+  userEmail,
+  userRole,
+  onSignOut,
 }) => {
   const [showRateInfoModal, setShowRateInfoModal] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -95,7 +104,7 @@ export const Header: React.FC<HeaderProps> = ({
   const { language, toggleLanguage, t } = useLanguage();
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
-      const saved = localStorage.getItem('upvc_read_notifications');
+      const saved = localStorage.getItem(getScopedKey('upvc_read_notifications'));
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -115,6 +124,7 @@ export const Header: React.FC<HeaderProps> = ({
     'products-rates': t('nav.productsRates'),
     invoices: t('nav.invoices'),
     settings: t('nav.settings'),
+    admin: 'Admin Console',
   };
 
   // Close search and notification popovers on outside click
@@ -224,7 +234,7 @@ export const Header: React.FC<HeaderProps> = ({
       if (prev.includes(id)) return prev;
       const next = [...prev, id];
       try {
-        localStorage.setItem('upvc_read_notifications', JSON.stringify(next));
+        localStorage.setItem(getScopedKey('upvc_read_notifications'), JSON.stringify(next));
       } catch {}
       return next;
     });
@@ -234,7 +244,7 @@ export const Header: React.FC<HeaderProps> = ({
     const allIds = notifications.map((n) => n.id);
     setReadNotificationIds(allIds);
     try {
-      localStorage.setItem('upvc_read_notifications', JSON.stringify(allIds));
+      localStorage.setItem(getScopedKey('upvc_read_notifications'), JSON.stringify(allIds));
     } catch {}
   };
 
@@ -799,15 +809,37 @@ export const Header: React.FC<HeaderProps> = ({
             <div
               className="hidden sm:flex flex-col cursor-pointer"
               onClick={() => onSelectTab && onSelectTab('settings')}
-              title="Click to view shop settings"
+              title={userEmail ? `${userEmail} • Click to view shop settings` : 'Click to view shop settings'}
             >
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-tight hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-                {ownerName}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-tight hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
+                  {ownerName}
+                </span>
+                {userRole === 'super_admin' && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-mono text-[9px] font-bold border border-amber-300/60 dark:border-amber-500/30"
+                    title="Main Admin Account"
+                  >
+                    <ShieldCheck className="w-2.5 h-2.5" />
+                    ADMIN
+                  </span>
+                )}
+              </div>
               <span className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium leading-tight">
-                {ownerRole}
+                {userEmail || ownerRole}
               </span>
             </div>
+
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title="Sign Out & Switch Account"
+                className="ml-1 p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15 transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>

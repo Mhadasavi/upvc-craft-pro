@@ -40,23 +40,25 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
 }) => {
   const totalUnits = items.reduce((acc, i) => acc + i.quantity, 0);
   const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
+  const hasItems = items.length > 0;
 
   // Aggregates
   let materialBaseTotal = 0;
   let siteFittingTotal = 0;
   let baseItemsSubtotal = 0;
 
-  const anyItemHasFitting = items.some((i) => i.accessories.siteFitting);
+  const anyItemHasFitting = items.some((i) => i.accessories.siteFitting && i.pricingMode !== 'fixed_unit');
 
   items.forEach((item) => {
     baseItemsSubtotal += item.itemTotal;
+    const isFixedUnit = item.pricingMode === 'fixed_unit';
     const fittingRate =
       item.fittingCostPerSqFt !== undefined
         ? item.fittingCostPerSqFt
         : item.accessories.siteFitting
         ? 40
         : 0;
-    const itemFitting = item.accessories.siteFitting ? item.totalAreaSqFt * fittingRate : 0;
+    const itemFitting = !isFixedUnit && item.accessories.siteFitting ? item.totalAreaSqFt * fittingRate : 0;
     siteFittingTotal += itemFitting;
     materialBaseTotal += item.itemTotal - itemFitting;
   });
@@ -155,7 +157,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           {/* Site Fitting & Weather Seal with Waive/Restore Toggle (Placed with label) */}
           <div className="flex justify-between items-center text-slate-700">
             <div className="flex items-center gap-2 font-sans flex-wrap">
-              <span className="font-medium text-slate-600">Site Fitting &amp; Weather Seal:</span>
+              <span className="font-medium text-slate-600">Installation Charges:</span>
               {onToggleWaiveFitting && anyItemHasFitting && (
                 siteFittingTotal > 0 ? (
                   <button
@@ -259,44 +261,76 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
       </div>
 
       {/* Action Buttons Row at the End of Quotation */}
-      <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-slate-100">
-        {onSaveQuotation && (
-          <button
-            onClick={onSaveQuotation}
-            className="h-10 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-xs active:scale-95 cursor-pointer"
-            type="button"
-          >
-            <Save className="w-4 h-4 text-emerald-400" />
-            <span>Save Quotation</span>
-          </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
+        {!hasItems ? (
+          <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
+            ⚠️ Add at least 1 window/door item to save, print, or generate invoice.
+          </span>
+        ) : (
+          <span className="text-[11px] text-slate-400">
+            All prices include 18% GST calculation. Click action to proceed.
+          </span>
         )}
 
-        <button
-          onClick={onSavePdf}
-          className="h-10 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold flex items-center gap-2 transition-colors shadow-2xs cursor-pointer"
-          type="button"
-        >
-          <FileText className="w-4 h-4 text-slate-600" />
-          <span>Save PDF</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {onSaveQuotation && (
+            <button
+              onClick={onSaveQuotation}
+              disabled={!hasItems}
+              className={`h-10 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs ${
+                hasItems
+                  ? 'bg-slate-900 hover:bg-slate-800 text-white active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+              }`}
+              type="button"
+            >
+              <Save className="w-4 h-4 text-emerald-400" />
+              <span>Save Quotation</span>
+            </button>
+          )}
 
-        <button
-          onClick={onSendWhatsApp}
-          className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-xs active:scale-95 cursor-pointer"
-          type="button"
-        >
-          <MessageSquare className="w-4 h-4" />
-          <span>Share WhatsApp</span>
-        </button>
+          <button
+            onClick={onSavePdf}
+            disabled={!hasItems}
+            className={`h-10 px-4 rounded-xl border text-xs font-bold flex items-center gap-2 transition-colors shadow-2xs ${
+              hasItems
+                ? 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 cursor-pointer'
+                : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+            }`}
+            type="button"
+          >
+            <FileText className="w-4 h-4 text-slate-600" />
+            <span>Save PDF</span>
+          </button>
 
-        <button
-          onClick={() => onFinalizeInvoice()}
-          className="h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-md active:scale-95 cursor-pointer"
-          type="button"
-        >
-          <span>Create GST Invoice</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
+          <button
+            onClick={onSendWhatsApp}
+            disabled={!hasItems}
+            className={`h-10 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs ${
+              hasItems
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95 cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+            }`}
+            type="button"
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Share WhatsApp</span>
+          </button>
+
+          <button
+            onClick={() => onFinalizeInvoice()}
+            disabled={!hasItems}
+            className={`h-10 px-5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md ${
+              hasItems
+                ? 'bg-blue-600 hover:bg-blue-700 text-white active:scale-95 cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+            }`}
+            type="button"
+          >
+            <span>Create GST Invoice</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
