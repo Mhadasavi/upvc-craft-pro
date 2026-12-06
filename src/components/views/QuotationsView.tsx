@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Quotation, QuotationStatus } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR } from '../../utils/calculations';
 import {
   Search,
   Plus,
@@ -17,6 +17,7 @@ import {
 interface QuotationsViewProps {
   quotations: Quotation[];
   searchQuery?: string;
+  gstRate?: number;
   onOpenNewQuote: () => void;
   onEditQuote: (quote: Quotation) => void;
   onPrintQuote: (quote: Quotation) => void;
@@ -30,6 +31,7 @@ interface QuotationsViewProps {
 export const QuotationsView: React.FC<QuotationsViewProps> = ({
   quotations,
   searchQuery,
+  gstRate = 18,
   onOpenNewQuote,
   onEditQuote,
   onPrintQuote,
@@ -149,7 +151,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                 const totalUnits = quote.items.reduce((acc, i) => acc + i.quantity, 0);
                 const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
                 const sub = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
-                const grand = sub * 1.18;
+                const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(quote.autoRoundOff));
 
                 return (
                   <tr key={quote.id} className="hover:bg-slate-50 transition-colors">

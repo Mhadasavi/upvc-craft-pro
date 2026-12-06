@@ -11,9 +11,9 @@ import {
   QuotationPrintTemplate,
   WorkshopCutItem,
 } from '../types';
-import { formatINR, getItemDimensionDisplays } from './calculations';
+import { computeGstTotals, formatINR, formatRoundOff, getItemDimensionDisplays, numberToIndianCurrencyWords, roundCurrency } from './calculations';
 import { generateElevationSvgString } from './elevationSvg';
-import { parseGstinStructure } from './gstLookup';
+import { parseGstinStructure, resolvePlaceOfSupply } from './gstLookup';
 
 function formatShopFullAddress(profile: BusinessProfile): string {
   const cityState = [profile.city, profile.state]
@@ -225,17 +225,58 @@ export function generateInvoicePrintHtml(
 ): string {
   const shopStateCode = (profile.gstin || '').trim().slice(0, 2);
   const custGstinCode = (invoice.customer.gstin || '').trim().slice(0, 2);
-  const isIntraState = !custGstinCode || !shopStateCode || custGstinCode === shopStateCode;
+  const shopStateName = (
+    profile.state ||
+    (profile.gstin ? parseGstinStructure(profile.gstin)?.stateName : '') ||
+    ''
+  ).trim().toLowerCase();
+  const custStateName = (
+    (custGstinCode ? parseGstinStructure(invoice.customer.gstin || '')?.stateName : '') ||
+    invoice.customer.shippingState ||
+    ''
+  ).trim().toLowerCase();
+  const isIntraState =
+    shopStateCode && custGstinCode
+      ? custGstinCode === shopStateCode
+      : !shopStateName || !custStateName || shopStateName === custStateName;
   const itemsSubtotal = invoice.items.reduce((acc, i) => acc + i.itemTotal, 0);
   const extraCharges = invoice.extraCharges || [];
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const subtotal = itemsSubtotal + extraChargesTotal;
-  const gst = Math.round(subtotal * 0.18 * 100) / 100;
-  const grandTotal = subtotal + gst;
+  const gstRate = options?.gstRate ?? 18;
+  const hsnCode = (options?.hsnCode || '39252000').trim();
+  const uniqueHsns = Array.from(
+    new Set(invoice.items.map((i) => (i.hsnCode || hsnCode).trim()).filter(Boolean))
+  );
+  const { gstAmount: gst, rawGrandTotal } = computeGstTotals(subtotal, gstRate);
+  const roundOff = invoice.roundOff ?? 0;
+  const grandTotal = roundCurrency(rawGrandTotal + roundOff);
+  const netBalanceDue = Math.max(0, roundCurrency(grandTotal - invoice.advanceReceived));
 
   const showBank = options?.showBankDetails !== false;
   const showPayments = options?.showPaymentHistory !== false && invoice.payments.length > 0;
   const dimMode: DimensionDisplayMode = options?.dimensionUnit || 'in-mm';
+  const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const safeVehicleNo = escapeHtml((invoice.vehicleNumber || '').trim());
+  const safeEwayBill = escapeHtml((invoice.eWayBillNumber || '').trim());
+  const resolvedPos = (
+    invoice.placeOfSupply ||
+    resolvePlaceOfSupply(invoice.customer.shippingState || profile.state, invoice.customer.gstin || profile.gstin) ||
+    ''
+  ).trim();
+  const safePlaceOfSupply = escapeHtml(resolvedPos);
+  const reverseChargeLabel = invoice.reverseCharge ? 'Yes' : 'No';
+  const hsnSummaryLabel =
+    uniqueHsns.length > 1
+      ? `Mixed (${uniqueHsns.map(escapeHtml).join(', ')})`
+      : escapeHtml(uniqueHsns[0] || hsnCode);
+  const amountInWords = numberToIndianCurrencyWords(grandTotal);
+  const safeDeclaration = escapeHtml(
+    (
+      options?.declaration ||
+      'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.'
+    ).trim()
+  );
 
   // --- ITEM ROWS FOR STANDARD & COMPACT ---
   const itemRows = invoice.items
@@ -248,6 +289,7 @@ export function generateInvoicePrintHtml(
           <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
           <div style="font-size: 11px; color: #64748b;">${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}</div>
         </td>
+        <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-size: 11px; color: #334155;">${escapeHtml((item.hsnCode || hsnCode).trim())}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
           <div>${dims.primary}</div>
           ${dims.secondary ? `<div style="font-size: 10px; color: #64748b;">${dims.secondary}</div>` : ''}
@@ -317,8 +359,11 @@ export function generateInvoicePrintHtml(
           <div style="font-size: 17px; font-weight: 800; font-family: monospace; margin-top: 4px;">${invoice.invoiceNumber}</div>
           <div style="font-family: monospace; font-size: 10.5px; color: #475569; margin-top: 2px;">
             <div>Date: <strong>${invoice.date}</strong> | Due: <strong>${invoice.dueDate}</strong></div>
+            ${safePlaceOfSupply ? `<div>Place of Supply: <strong>${safePlaceOfSupply}</strong></div>` : ''}
+            ${safeVehicleNo ? `<div>Vehicle No.: <strong>${safeVehicleNo}</strong></div>` : ''}
+            ${safeEwayBill ? `<div>E-Way Bill No.: <strong>${safeEwayBill}</strong></div>` : ''}
+            <div>Reverse Charge: <strong>${reverseChargeLabel}</strong> | Status: <strong style="text-transform: uppercase; color: ${invoice.status === 'paid' ? '#047857' : '#b45309'};">${invoice.status}</strong></div>
             ${invoice.quoteNumber ? `<div>Quote Ref: <strong>${invoice.quoteNumber}</strong></div>` : ''}
-            <div>Status: <strong style="text-transform: uppercase; color: ${invoice.status === 'paid' ? '#047857' : '#b45309'};">${invoice.status}</strong></div>
           </div>
         </div>
       </div>
@@ -337,7 +382,7 @@ export function generateInvoicePrintHtml(
           <div style="font-size: 11px; color: #475569;">City: ${invoice.customer.shippingCity || invoice.customer.city}</div>
           ${(invoice.customer.sameAsBilling !== false && (!invoice.customer.shippingAddress || invoice.customer.shippingAddress === invoice.customer.address)) ? '<div style="font-size: 9.5px; color: #2563eb; font-weight: 600; margin-top: 1px;">(Same as Billing Address)</div>' : ''}
           <div style="font-size: 10.5px; color: #047857; font-weight: bold; margin-top: 2px;">
-            HSN: 76101000 • ${isIntraState ? 'Intra-State (CGST 9% + SGST 9%)' : 'Inter-State (IGST 18%)'}
+            HSN: ${hsnSummaryLabel} • ${isIntraState ? `Intra-State (CGST ${gstRate / 2}% + SGST ${gstRate / 2}%)` : `Inter-State (IGST ${gstRate}%)`}
           </div>
         </div>
       </div>
@@ -347,6 +392,7 @@ export function generateInvoicePrintHtml(
           <tr style="background: #0f172a; color: white; font-size: 10px; text-transform: uppercase;">
             <th style="padding: 6px 8px; text-align: center; width: 28px;">#</th>
             <th style="padding: 6px 8px; text-align: left;">Item Description &amp; Tag</th>
+            <th style="padding: 6px 8px; text-align: left;">HSN / SAC</th>
             <th style="padding: 6px 8px; text-align: left;">Dimensions</th>
             <th style="padding: 6px 8px; text-align: center; width: 40px;">Qty</th>
             <th style="padding: 6px 8px; text-align: right;">Area (Sq.Ft)</th>
@@ -402,9 +448,17 @@ export function generateInvoicePrintHtml(
               <td class="text-right font-mono" style="border-top: 1px solid #e2e8f0; font-weight: 600;">₹${subtotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td>${isIntraState ? 'CGST (9%) + SGST (9%)' : 'IGST (18%)'}:</td>
+              <td>${isIntraState ? `CGST (${gstRate / 2}%) + SGST (${gstRate / 2}%)` : `IGST (${gstRate}%)`}:</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td>Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
+            }
             <tr style="border-top: 1px solid #0f172a; font-weight: bold; font-size: 12px;">
               <td>Invoice Total:</td>
               <td class="text-right font-mono" style="color: #1e3a8a;">₹${grandTotal.toLocaleString('en-IN')}</td>
@@ -415,7 +469,7 @@ export function generateInvoicePrintHtml(
             </tr>
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 13px; color: #b45309;">
               <td>BALANCE DUE:</td>
-              <td class="text-right font-mono">₹${invoice.balanceDue.toLocaleString('en-IN')}</td>
+              <td class="text-right font-mono">₹${netBalanceDue.toLocaleString('en-IN')}</td>
             </tr>
           </table>
         </div>
@@ -443,7 +497,12 @@ export function generateInvoicePrintHtml(
           : ''
       }
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
+      <div style="margin-bottom: 10px; padding: 6px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 10.5px;">
+        <div><strong>Amount Chargeable (in ₹ / Words):</strong> ${amountInWords}</div>
+        <div style="color: #475569; margin-top: 3px;"><strong>Declaration:</strong> ${safeDeclaration}</div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
         <div>Customer Signature: __________________</div>
         <div class="text-right">For <strong>${profile.shopName}</strong>: Authorized Signatory</div>
       </div>
@@ -509,6 +568,10 @@ export function generateInvoicePrintHtml(
           <div style="font-size: 11px; color: #93c5fd; font-family: monospace; margin-top: 3px;">
             <div>Invoice Date: <strong>${invoice.date}</strong></div>
             <div>Due Date: <strong>${invoice.dueDate}</strong></div>
+            ${safePlaceOfSupply ? `<div>Place of Supply: <strong>${safePlaceOfSupply}</strong></div>` : ''}
+            ${safeVehicleNo ? `<div>Vehicle No.: <strong>${safeVehicleNo}</strong></div>` : ''}
+            ${safeEwayBill ? `<div>E-Way Bill No.: <strong>${safeEwayBill}</strong></div>` : ''}
+            <div>Reverse Charge: <strong>${reverseChargeLabel}</strong></div>
             <div style="margin-top: 3px;">
               <span style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 10px; text-transform: uppercase; background: ${
                 invoice.status === 'paid' ? '#059669' : invoice.status === 'partially_paid' ? '#d97706' : '#dc2626'
@@ -533,7 +596,7 @@ export function generateInvoicePrintHtml(
           <div style="font-size: 11px; color: #475569; font-weight: 600;">City: ${invoice.customer.shippingCity || invoice.customer.city}</div>
           ${(invoice.customer.sameAsBilling !== false && (!invoice.customer.shippingAddress || invoice.customer.shippingAddress === invoice.customer.address)) ? '<div style="font-size: 9.5px; color: #2563eb; font-weight: 600; margin-top: 1px;">(Same as Billing Address)</div>' : ''}
           <div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 3px;">
-            ${isIntraState ? 'CGST 9% + SGST 9% (Intra-State)' : 'IGST 18% (Inter-State)'} • HSN 76101000
+            ${isIntraState ? `CGST ${gstRate / 2}% + SGST ${gstRate / 2}% (Intra-State)` : `IGST ${gstRate}% (Inter-State)`} • HSN ${hsnSummaryLabel}
           </div>
         </div>
       </div>
@@ -544,6 +607,7 @@ export function generateInvoicePrintHtml(
             <tr style="background: #1e3a8a; color: white; font-size: 10.5px; text-transform: uppercase;">
               <th style="padding: 8px 10px; text-align: center; border-radius: 6px 0 0 0;">#</th>
               <th style="padding: 8px 10px; text-align: left;">Product &amp; Specification</th>
+              <th style="padding: 8px 10px; text-align: left;">HSN / SAC</th>
               <th style="padding: 8px 10px; text-align: left;">Dimensions</th>
               <th style="padding: 8px 10px; text-align: center;">Qty</th>
               <th style="padding: 8px 10px; text-align: right;">Area (Sq.Ft)</th>
@@ -601,9 +665,17 @@ export function generateInvoicePrintHtml(
               <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">₹${subtotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">${isIntraState ? 'CGST (9%) + SGST (9%)' : 'IGST (18%)'}:</td>
+              <td style="padding: 4px 0;">${isIntraState ? `CGST (${gstRate / 2}%) + SGST (${gstRate / 2}%)` : `IGST (${gstRate}%)`}:</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td style="padding: 4px 0;">Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
+            }
             <tr style="border-top: 1px solid #cbd5e1; font-weight: bold; font-size: 13px;">
               <td style="padding: 6px 0;">Grand Total Invoice:</td>
               <td class="text-right font-mono" style="color: #1e3a8a;">₹${grandTotal.toLocaleString('en-IN')}</td>
@@ -614,7 +686,7 @@ export function generateInvoicePrintHtml(
             </tr>
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 15px; color: #b45309;">
               <td style="padding: 6px 0;">NET AMOUNT DUE:</td>
-              <td class="text-right font-mono">₹${invoice.balanceDue.toLocaleString('en-IN')}</td>
+              <td class="text-right font-mono">₹${netBalanceDue.toLocaleString('en-IN')}</td>
             </tr>
           </table>
         </div>
@@ -642,7 +714,12 @@ export function generateInvoicePrintHtml(
           : ''
       }
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 26px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+      <div class="card" style="margin-bottom: 14px; font-size: 11px;">
+        <div><strong>Amount Chargeable (in ₹ / Words):</strong> ${amountInWords}</div>
+        <div style="color: #475569; margin-top: 4px;"><strong>Declaration:</strong> ${safeDeclaration}</div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
         <div>
           <div>Customer Signature</div>
           <div style="margin-top: 26px; font-weight: 600;">Authorized Signatory</div>
@@ -695,6 +772,10 @@ export function generateInvoicePrintHtml(
           <div style="font-family: monospace; font-size: 11px; color: #475569; margin-top: 4px;">
             <div>Date: <strong>${invoice.date}</strong></div>
             <div>Due Date: <strong>${invoice.dueDate}</strong></div>
+            ${safePlaceOfSupply ? `<div>Place of Supply: <strong>${safePlaceOfSupply}</strong></div>` : ''}
+            ${safeVehicleNo ? `<div>Vehicle No.: <strong>${safeVehicleNo}</strong></div>` : ''}
+            ${safeEwayBill ? `<div>E-Way Bill No.: <strong>${safeEwayBill}</strong></div>` : ''}
+            <div>Reverse Charge: <strong>${reverseChargeLabel}</strong></div>
             ${invoice.quoteNumber ? `<div>Quote Ref: <strong>${invoice.quoteNumber}</strong></div>` : ''}
             <div>Status: <strong style="text-transform: uppercase;">${invoice.status}</strong></div>
           </div>
@@ -717,7 +798,7 @@ export function generateInvoicePrintHtml(
           <div style="font-weight: 600; font-size: 11px; margin-top: 4px;">City / State: ${invoice.customer.shippingCity || invoice.customer.city}</div>
           ${(invoice.customer.sameAsBilling !== false && (!invoice.customer.shippingAddress || invoice.customer.shippingAddress === invoice.customer.address)) ? '<div style="font-size: 9.5px; color: #2563eb; font-weight: 600; margin-top: 2px;">(Same as Billing Address)</div>' : ''}
           <div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 4px;">
-            ${isIntraState ? 'Tax Type: Intra-State (CGST 9% + SGST 9%)' : 'Tax Type: Inter-State (IGST 18%)'} • HSN: 76101000
+            ${isIntraState ? `Tax Type: Intra-State (CGST ${gstRate / 2}% + SGST ${gstRate / 2}%)` : `Tax Type: Inter-State (IGST ${gstRate}%)`} • HSN: ${hsnSummaryLabel}
           </div>
         </div>
       </div>
@@ -729,6 +810,7 @@ export function generateInvoicePrintHtml(
             <tr style="background: #f1f5f9; text-align: left; font-size: 10.5px; text-transform: uppercase; color: #475569;">
               <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: center;">#</th>
               <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1;">Product &amp; Specification</th>
+              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1;">HSN / SAC</th>
               <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1;">Dimensions</th>
               <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: center;">Qty</th>
               <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: right;">Area (Sq.Ft)</th>
@@ -796,20 +878,28 @@ export function generateInvoicePrintHtml(
               isIntraState
                 ? `
             <tr>
-              <td style="padding: 4px 0;">CGST (9.0%):</td>
+              <td style="padding: 4px 0;">CGST (${(gstRate / 2).toFixed(1)}%):</td>
               <td class="text-right font-mono">₹${(gst / 2).toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">SGST (9.0%):</td>
+              <td style="padding: 4px 0;">SGST (${(gstRate / 2).toFixed(1)}%):</td>
               <td class="text-right font-mono">₹${(gst / 2).toLocaleString('en-IN')}</td>
             </tr>
             `
                 : `
             <tr>
-              <td style="padding: 4px 0;">IGST (18.0%):</td>
+              <td style="padding: 4px 0;">IGST (${gstRate.toFixed(1)}%):</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
             `
+            }
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td style="padding: 4px 0;">Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
             }
             <tr style="border-top: 1px solid #cbd5e1; font-weight: bold; font-size: 13px;">
               <td style="padding: 6px 0;">Total Invoice Amount:</td>
@@ -821,7 +911,7 @@ export function generateInvoicePrintHtml(
             </tr>
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 14px; color: #b45309;">
               <td style="padding: 6px 0;">NET BALANCE DUE:</td>
-              <td class="text-right font-mono">₹${invoice.balanceDue.toLocaleString('en-IN')}</td>
+              <td class="text-right font-mono">₹${netBalanceDue.toLocaleString('en-IN')}</td>
             </tr>
           </table>
         </div>
@@ -851,7 +941,12 @@ export function generateInvoicePrintHtml(
           : ''
       }
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 30px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+      <div class="box" style="margin-bottom: 16px; font-size: 11px;">
+        <div><strong>Amount Chargeable (in ₹ / Words):</strong> ${amountInWords}</div>
+        <div style="color: #475569; margin-top: 4px;"><strong>Declaration:</strong> ${safeDeclaration}</div>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 24px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
         <div>
           <div>Customer Signature</div>
           <div style="margin-top: 30px; font-weight: 600;">Authorized Signatory</div>
@@ -898,8 +993,14 @@ export function generateQuotationPrintHtml(
   }, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const taxableSubtotal = materialBaseTotal + siteFittingTotal + extraChargesTotal;
-  const gst = Math.round(taxableSubtotal * 0.18 * 100) / 100;
-  const grandTotal = taxableSubtotal + gst;
+  const gstRate = options?.gstRate ?? 18;
+  const { gstAmount: gst, roundOff: calcRoundOff, rawGrandTotal } = computeGstTotals(
+    taxableSubtotal,
+    gstRate,
+    Boolean(options?.applyRoundOff)
+  );
+  const roundOff = options?.roundOff !== undefined ? options.roundOff : calcRoundOff;
+  const grandTotal = roundCurrency(rawGrandTotal + roundOff);
 
   const showCad = options?.showCadDiagrams !== false;
   const showBank = options?.showBankDetails !== false;
@@ -1256,9 +1357,17 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="border-top: 1px solid #e2e8f0; font-weight: 600;">₹${taxableSubtotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td>GST (18% Integrated / CGST+SGST):</td>
+              <td>GST (${gstRate}% Integrated / CGST+SGST):</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td>Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
+            }
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 13px; color: #047857;">
               <td>GRAND TOTAL (INR ₹):</td>
               <td class="text-right font-mono">₹${grandTotal.toLocaleString('en-IN')}</td>
@@ -1493,9 +1602,17 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">₹${taxableSubtotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">GST (18% Integrated / CGST+SGST):</td>
+              <td style="padding: 4px 0;">GST (${gstRate}% Integrated / CGST+SGST):</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td style="padding: 4px 0;">Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
+            }
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 14px; color: #047857;">
               <td style="padding: 6px 0;">GRAND TOTAL (INR ₹):</td>
               <td class="text-right font-mono">₹${grandTotal.toLocaleString('en-IN')}</td>
@@ -1729,9 +1846,17 @@ export function generateQuotationPrintHtml(
               <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">₹${taxableSubtotal.toLocaleString('en-IN')}</td>
             </tr>
             <tr>
-              <td style="padding: 4px 0;">GST (18% Integrated / CGST+SGST):</td>
+              <td style="padding: 4px 0;">GST (${gstRate}% Integrated / CGST+SGST):</td>
               <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
             </tr>
+            ${
+              roundOff !== 0
+                ? `<tr>
+              <td style="padding: 4px 0;">Round Off:</td>
+              <td class="text-right font-mono">${formatRoundOff(roundOff)}</td>
+            </tr>`
+                : ''
+            }
             <tr style="border-top: 2px solid #0f172a; font-weight: bold; font-size: 14px; color: #047857;">
               <td style="padding: 6px 0;">GRAND TOTAL (INR ₹):</td>
               <td class="text-right font-mono">₹${grandTotal.toLocaleString('en-IN')}</td>

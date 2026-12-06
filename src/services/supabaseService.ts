@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
+import { computeGstTotals } from '../utils/calculations';
 import {
   AdminUserAccount,
   AppSettings,
@@ -228,6 +229,8 @@ export async function dbFetchQuotations(userId: string): Promise<Quotation[] | n
       paymentTerms: row.payment_terms || '50% Advance, 40% Dispatch, 10% Handover',
       createdAt: row.created_at,
       extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
+      autoRoundOff: row.customer_snapshot?.__autoRoundOff !== undefined ? Boolean(row.customer_snapshot.__autoRoundOff) : undefined,
+      roundOff: row.round_off !== undefined ? Number(row.round_off) : row.customer_snapshot?.__roundOff !== undefined ? Number(row.customer_snapshot.__roundOff) : undefined,
       customer: mapCustomerSnapshotOrJoined(row.customer, row.customer_snapshot, row.customer_id),
       items: (row.items || [])
         .slice()
@@ -240,7 +243,7 @@ export async function dbFetchQuotations(userId: string): Promise<Quotation[] | n
   }
 }
 
-export async function dbSaveQuotation(userId: string, quote: Quotation): Promise<boolean> {
+export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate = 18): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
     if (quote.customer?.id) {
@@ -251,15 +254,22 @@ export async function dbSaveQuotation(userId: string, quote: Quotation): Promise
     const itemsSubtotal = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
     const extraTotal = (quote.extraCharges || []).reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
     const subtotal = itemsSubtotal + extraTotal;
-    const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-    const grandTotal = subtotal + gstAmount;
+    const { gstAmount, roundOff, grandTotal } = computeGstTotals(subtotal, gstRate, Boolean(quote.autoRoundOff));
+    const quoteCustomerSnap =
+      quote.autoRoundOff !== undefined || quote.roundOff !== undefined
+        ? {
+            ...quote.customer,
+            ...(quote.autoRoundOff !== undefined ? { __autoRoundOff: Boolean(quote.autoRoundOff) } : {}),
+            ...(quote.roundOff !== undefined ? { __roundOff: quote.roundOff } : { __roundOff: roundOff }),
+          }
+        : quote.customer;
 
     const { error: quoteErr } = await supabase.from('quotations').upsert({
       id: quote.id,
       user_id: userId,
       quote_number: quote.quoteNumber,
       customer_id: quote.customer?.id || null,
-      customer_snapshot: quote.customer,
+      customer_snapshot: quoteCustomerSnap,
       date: quote.date,
       valid_until: quote.validUntil,
       status: quote.status,
@@ -426,6 +436,11 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
       quoteNumber: row.quote_number || '',
       date: row.date,
       dueDate: row.due_date,
+      vehicleNumber: (row.vehicle_number || row.customer_snapshot?.__vehicleNumber || undefined) as string | undefined,
+      placeOfSupply: (row.place_of_supply || row.customer_snapshot?.__placeOfSupply || undefined) as string | undefined,
+      eWayBillNumber: (row.eway_bill_number || row.customer_snapshot?.__eWayBillNumber || undefined) as string | undefined,
+      reverseCharge: Boolean(row.reverse_charge ?? row.customer_snapshot?.__reverseCharge ?? false),
+      roundOff: row.round_off !== undefined ? Number(row.round_off) : row.customer_snapshot?.__roundOff !== undefined ? Number(row.customer_snapshot.__roundOff) : undefined,
       totalAmount: Number(row.total_amount),
       advanceReceived: Number(row.advance_received),
       balanceDue: Number(row.balance_due),
@@ -459,6 +474,23 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
       await dbSaveCustomer(userId, inv.customer);
     }
 
+    const trimmedVehicle = inv.vehicleNumber?.trim().toUpperCase();
+    const trimmedPlaceOfSupply = inv.placeOfSupply?.trim();
+    const trimmedEway = inv.eWayBillNumber?.trim().toUpperCase();
+    const hasCustomSnapMeta = Boolean(
+      trimmedVehicle || trimmedPlaceOfSupply || trimmedEway || inv.reverseCharge || inv.roundOff !== undefined
+    );
+    const customerSnapshot = hasCustomSnapMeta
+      ? {
+          ...inv.customer,
+          ...(trimmedVehicle ? { __vehicleNumber: trimmedVehicle } : {}),
+          ...(trimmedPlaceOfSupply ? { __placeOfSupply: trimmedPlaceOfSupply } : {}),
+          ...(trimmedEway ? { __eWayBillNumber: trimmedEway } : {}),
+          ...(inv.reverseCharge ? { __reverseCharge: true } : {}),
+          ...(inv.roundOff !== undefined ? { __roundOff: inv.roundOff } : {}),
+        }
+      : inv.customer;
+
     const { error: invErr } = await supabase.from('invoices').upsert({
       id: inv.id,
       user_id: userId,
@@ -466,7 +498,7 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
       quotation_id: inv.quotationId || null,
       quote_number: inv.quoteNumber || null,
       customer_id: inv.customer?.id || null,
-      customer_snapshot: inv.customer,
+      customer_snapshot: customerSnapshot,
       date: inv.date,
       due_date: inv.dueDate,
       total_amount: inv.totalAmount,

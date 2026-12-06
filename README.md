@@ -35,7 +35,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 
 ### **Client-Side Storage & Printing Subsystem**
 * **Tenant-Scoped Web Storage (`localStorage`)**: Per-user scoped persistence (`storage.ts`) for offline caching, UI preferences (`theme`, `language`, onboarding state), and instant startup hydration.
-* **Multi-Template Print & PDF Engine (`printDocument.ts`)**: Synchronous in-DOM A4 printing (`#applet-print-container`), downloadable standalone HTML fallback, selectable dimension units (`Inches + mm`, `All (in + mm + ft)`, `in`, `mm`, `ft`), and smart `{DocNumber}_{Customer Name}.pdf` naming.
+* **Multi-Template Print & PDF Engine (`printDocument.ts`, `pdfShare.ts`)**: Synchronous in-DOM A4 printing (`#applet-print-container`), downloadable standalone HTML fallback, client-side PDF export & WhatsApp Web/native sharing (`jspdf`, `html2canvas`), selectable dimension units (`Inches + mm`, `All (in + mm + ft)`, `in`, `mm`, `ft`), and smart `{DocNumber}_{Customer Name}.pdf` naming.
 
 ---
 
@@ -44,13 +44,13 @@ The application is built using a modern web stack supporting both **Supabase Pos
 | Feature | Description |
 | :--- | :--- |
 | **Multi-Tenant Auth & Super Admin Console** | Email/password signup & login, Pending/Suspended account gate (`AccountStatusScreen`), role-protected `Admin Console` (`AdminPanelView`) with user approval, suspension, role management, tenant usage stats, and signup policy SQL helpers. |
-| **Quotation Builder (Simple & Advanced Modes)** | Sequential 3-step quotation workflow (`Customer -> CAD Studio -> Review`) with custom uPVC Profile Brands manager, hardware/accessory toggles (Rollers, Crescent Lock, SS304 Mesh, Installation Charges), and Custom ₹/sq.ft or Fixed Unit lump-sum pricing. |
+| **Quotation Builder (Simple & Advanced Modes)** | Sequential 3-step quotation workflow (`Customer -> CAD Studio -> Review`) with custom uPVC Profile Brands manager, hardware/accessory toggles (Rollers, Crescent Lock, SS304 Mesh, Installation Charges), Custom ₹/sq.ft or Fixed Unit pricing, duplicate-safe Extra Charges, and **Round Off (Nearest ₹1)**. |
 | **Custom uPVC Profile Brands** | Add supplier brands (e.g., Kommerling, Rehau, Veka, Prominance) with foil finish mapping (`White`, `Wooden Foil`, `Anthracite Grey`) in **Products & Rates**, **Settings**, or mid-quote inside the configurator. |
 | **Parametric CAD Elevation Engine** | Real-time SVG window/door elevations with frame miters, sashes, sliding arrows, openable swing lines, foil colors, and zoom/pan controls. |
 | **Workshop Cut-List Optimizer** | Automated 45° miter saw cut-lists with welding burn-off allowance, steel reinforcement lengths, and glass daylight sizes. |
 | **GSTIN Intelligence & PAN Decoder** | Pan-India GST state detection, PAN entity-type identification, persistent customer directory, and separate Shipping / Site Address support. |
-| **Tax Invoice & Payment Ledger** | GST tax invoices (CGST+SGST 9%+9% or IGST 18%), advance & balance tracking, extra charges (Freight, Crane, Loading), and payment history (UPI, NEFT, Cash, Cheque). |
-| **Print Templates, Dimension Toggle & PDF Naming** | 4 quotation layouts (*Architectural CAD*, *Executive B2B*, *Luxury Proposal*, *Workshop Slip*) and 3 invoice layouts (*Standard GST*, *Executive B2B*, *Luxury Tax Bill*) with selectable dimension units (`in + mm`, `all`, `in`, `mm`, `ft`) and `{Number}_{Customer Name}.pdf` saving. |
+| **GST Rule 46 Invoice Wizard & Payment Ledger** | Full-screen 3-step Create & Edit Invoice workflow with Product Catalog dropdown, 4-unit dimension entry (`in`, `mm`, `cm`, `ft`), per-item **HSN / SAC** codes for mixed bills, **Place of Supply** selector, **12-digit E-Way Bill** & **Vehicle No.** check (>₹50,000), Reverse Charge (`Yes/No`), Amount Chargeable in Words, statutory declaration, **Round Off (Nearest ₹1)**, duplicate-safe extra charges (Freight, Crane, Loading), and payment history (UPI, NEFT, Cash, Cheque). |
+| **Print Templates, Dimension Toggle & PDF Naming** | 4 quotation layouts (*Architectural CAD*, *Executive B2B*, *Luxury Proposal*, *Workshop Slip*) and 3 invoice layouts (*Standard GST*, *Executive B2B*, *Luxury Tax Bill*) with per-item HSN/SAC column, selectable dimension units (`in + mm`, `all`, `in`, `mm`, `ft`), and `{Number}_{Customer Name}.pdf` saving. |
 | **Bilingual UI & Theme Engine** | Instant **English / हिंदी (Hindi)** switching across Dashboard, Header, Sidebar, and Settings, plus persistent **Light / Dark Mode**. |
 
 ---
@@ -79,10 +79,11 @@ The application is built using a modern web stack supporting both **Supabase Pos
     ├── types/
     │   └── index.ts                   # Domain TypeScript interfaces
     ├── utils/
-    │   ├── calculations.ts            # Area, pricing, dimension formatting & cut-list math
+    │   ├── calculations.ts            # Area, pricing, round-off, INR words & cut-list math
     │   ├── elevationSvg.ts            # Standalone SVG CAD generator for print exports
-    │   ├── gstLookup.ts               # Indian GSTIN validation, state & PAN decoder
+    │   ├── gstLookup.ts               # Indian GSTIN, Place of Supply, E-Way Bill & HSN presets
     │   ├── language.ts                # Translation dictionary (EN / HI)
+    │   ├── pdfShare.ts                # Client-side PDF generation & WhatsApp sharing
     │   ├── printDocument.ts           # Print/PDF dispatcher, filename builder & HTML templates
     │   ├── storage.ts                 # User-scoped localStorage persistence
     │   ├── supabaseClient.ts          # Initialized Supabase client helper

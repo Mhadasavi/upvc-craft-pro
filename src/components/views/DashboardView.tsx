@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR } from '../../utils/calculations';
 import { getScopedKey } from '../../utils/storage';
 import { CutListModal } from '../modals/CutListModal';
 import { CustomerModal } from '../modals/CustomerModal';
@@ -53,6 +53,7 @@ interface DashboardViewProps {
   onAddPayment?: (invoiceId: string, payment: PaymentRecord) => void;
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
   onConvertToInvoice?: (quote: Quotation) => void;
+  gstRate?: number;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -73,6 +74,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onAddPayment,
   onUpdateQuoteStatus,
   onConvertToInvoice,
+  gstRate = 18,
 }) => {
   // Modal states for direct quick actions
   const [cutListQuote, setCutListQuote] = useState<Quotation | null>(null);
@@ -200,9 +202,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .filter((q) => q.status === 'confirmed' || q.status === 'invoiced')
       .reduce((sum, q) => {
         const sub = q.items.reduce((s, i) => s + i.itemTotal, 0);
-        return sum + sub * 1.18;
+        return sum + computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff)).grandTotal;
       }, 0);
-  }, [invoices, quotations]);
+  }, [invoices, quotations, gstRate]);
 
   // Format currency shorthand (e.g. ₹1.85L if >= 100k, or full format)
   const formatShorthandINR = (amount: number): string => {
@@ -616,7 +618,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ) : (
                   pendingQuotes.slice(0, 3).map((q) => {
                     const sub = q.items.reduce((s, i) => s + i.itemTotal, 0);
-                    const grand = sub * 1.18;
+                    const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff));
                     return (
                       <div
                         key={q.id}
@@ -976,7 +978,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   const totalUnits = q.items.reduce((acc, i) => acc + i.quantity, 0);
                   const totalArea = q.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
                   const sub = q.items.reduce((acc, i) => acc + i.itemTotal, 0);
-                  const grand = sub * 1.18;
+                  const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff));
 
                   const statusStyles: Record<string, string> = {
                     draft: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 dark:border dark:border-slate-700',

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ExtraCharge, QuotationItem } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR, formatRoundOff } from '../../utils/calculations';
 import {
   FileText,
   MessageSquare,
@@ -20,6 +20,9 @@ interface SummaryBarProps {
   customerName?: string;
   validUntilDate?: string;
   extraCharges?: ExtraCharge[];
+  gstRate?: number;
+  autoRoundOff?: boolean;
+  onToggleRoundOff?: (enabled: boolean) => void;
   onToggleWaiveFitting?: (waive: boolean) => void;
   onSaveQuotation?: () => void;
   onSavePdf: () => void;
@@ -32,6 +35,9 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
   customerName,
   validUntilDate,
   extraCharges = [],
+  gstRate = 18,
+  autoRoundOff = true,
+  onToggleRoundOff,
   onToggleWaiveFitting,
   onSaveQuotation,
   onSavePdf,
@@ -70,8 +76,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
   );
 
   const taxableSubtotal = Math.round((materialBaseTotal + siteFittingTotal + extraChargesTotal) * 100) / 100;
-  const gstAmount = Math.round(taxableSubtotal * 0.18 * 100) / 100;
-  const grandTotal = Math.round((taxableSubtotal + gstAmount) * 100) / 100;
+  const { gstAmount, roundOff, grandTotal } = computeGstTotals(taxableSubtotal, gstRate, autoRoundOff);
 
   return (
     <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 flex flex-col gap-5 mt-3">
@@ -84,7 +89,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           <div>
             <h4 className="text-sm font-bold text-slate-900">Quotation Summary &amp; Tax Calculations</h4>
             <p className="text-[11px] text-slate-500 font-medium">
-              Standard fabrication breakdown with itemized 18% GST (CGST + SGST)
+              Standard fabrication breakdown with itemized {gstRate}% GST (CGST + SGST)
             </p>
           </div>
         </div>
@@ -236,24 +241,39 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           </div>
 
           <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans">CGST (9.0% Central Tax):</span>
+            <span className="font-sans">CGST ({(gstRate / 2).toFixed(1)}% Central Tax):</span>
             <span className="font-semibold text-slate-800">{formatINR(gstAmount / 2)}</span>
           </div>
 
           <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans">SGST (9.0% State Tax):</span>
+            <span className="font-sans">SGST ({(gstRate / 2).toFixed(1)}% State Tax):</span>
             <span className="font-semibold text-slate-800">{formatINR(gstAmount / 2)}</span>
           </div>
 
           <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans font-semibold text-slate-700">Total 18% GST (CGST + SGST):</span>
+            <span className="font-sans font-semibold text-slate-700">Total {gstRate}% GST (CGST + SGST):</span>
             <span className="font-bold text-slate-900">{formatINR(gstAmount)}</span>
+          </div>
+
+          <div className="flex justify-between items-center text-slate-600">
+            <label className="font-sans flex items-center gap-1.5 cursor-pointer select-none">
+              {onToggleRoundOff && (
+                <input
+                  type="checkbox"
+                  checked={autoRoundOff}
+                  onChange={(e) => onToggleRoundOff(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5 cursor-pointer"
+                />
+              )}
+              <span>Round Off (Nearest ₹1):</span>
+            </label>
+            <span className="font-semibold text-slate-800">{formatRoundOff(roundOff)}</span>
           </div>
 
           {/* Grand Total Banner */}
           <div className="flex justify-between items-center py-2.5 px-3.5 bg-slate-900 text-white rounded-xl text-sm font-bold shadow-xs mt-1">
             <span className="font-sans text-xs tracking-wide uppercase text-slate-300">
-              GRAND TOTAL (INCL. 18% GST):
+              GRAND TOTAL (INCL. {gstRate}% GST):
             </span>
             <span className="text-emerald-400 font-mono text-base font-extrabold">{formatINR(grandTotal)}</span>
           </div>

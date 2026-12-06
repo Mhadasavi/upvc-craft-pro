@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Invoice, PaymentRecord } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { formatINR, roundCurrency } from '../../utils/calculations';
 import {
   X,
   CreditCard,
@@ -68,7 +68,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     setSelectedInvoiceId(id);
     const inv = pendingInvoices.find((i) => i.id === id);
     if (inv) {
-      setAmount(inv.balanceDue);
+      setAmount(roundCurrency(inv.balanceDue));
     }
     setError(null);
   };
@@ -86,14 +86,16 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
       return;
     }
 
-    if (amount <= 0) {
+    const cleanAmount = roundCurrency(amount);
+    const maxDue = roundCurrency(currentInvoice.balanceDue);
+    if (cleanAmount <= 0) {
       setError('Payment amount must be greater than zero.');
       return;
     }
 
-    if (amount > currentInvoice.balanceDue) {
+    if (cleanAmount > maxDue) {
       setError(
-        `Amount cannot exceed the remaining balance of ${formatINR(currentInvoice.balanceDue)}.`
+        `Amount cannot exceed the remaining balance of ${formatINR(maxDue)}.`
       );
       return;
     }
@@ -101,7 +103,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
     const newPayment: PaymentRecord = {
       id: `pay-${Date.now()}`,
       date,
-      amount: Number(amount),
+      amount: cleanAmount,
       mode,
       refNo: refNo.trim() || `${mode}-${Date.now().toString().slice(-6)}`,
       notes: notes.trim() || undefined,
@@ -220,8 +222,9 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
               </label>
               <input
                 type="number"
-                min="1"
-                step="any"
+                min="0.01"
+                step="0.01"
+                max={currentInvoice ? roundCurrency(currentInvoice.balanceDue) : undefined}
                 value={amount || ''}
                 onChange={(e) => setAmount(Number(e.target.value))}
                 placeholder="Enter received amount"
@@ -231,17 +234,17 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 <div className="flex items-center gap-2 mt-1">
                   <button
                     type="button"
-                    onClick={() => setAmount(currentInvoice.balanceDue)}
+                    onClick={() => setAmount(roundCurrency(currentInvoice.balanceDue))}
                     className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold border border-blue-200 transition-colors"
                   >
-                    Full Balance ({formatINR(currentInvoice.balanceDue)})
+                    Full Balance ({formatINR(roundCurrency(currentInvoice.balanceDue))})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAmount(Math.round(currentInvoice.balanceDue / 2))}
+                    onClick={() => setAmount(roundCurrency(currentInvoice.balanceDue / 2))}
                     className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition-colors"
                   >
-                    50% Split ({formatINR(Math.round(currentInvoice.balanceDue / 2))})
+                    50% Split ({formatINR(roundCurrency(currentInvoice.balanceDue / 2))})
                   </button>
                 </div>
               )}

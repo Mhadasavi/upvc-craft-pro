@@ -29,6 +29,7 @@ interface CustomersViewProps {
   onSelectCustomerForQuote: (customer: Customer) => void;
   onOpenQuote?: (quote: Quotation) => void;
   onOpenInvoice?: (invoice: Invoice) => void;
+  gstRate?: number;
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
@@ -42,6 +43,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onSelectCustomerForQuote,
   onOpenQuote,
   onOpenInvoice,
+  gstRate = 18,
 }) => {
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [isAdding, setIsAdding] = useState(false);
@@ -62,7 +64,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [companyName, setCompanyName] = useState('');
   const [mobile, setMobile] = useState('');
   const [address, setAddress] = useState('');
-  const [city, setCity] = useState('Pune');
+  const [city, setCity] = useState('');
   const [gstin, setGstin] = useState('');
   const [email, setEmail] = useState('');
 
@@ -89,7 +91,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       companyName: companyName.trim() || undefined,
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address',
-      city: city.trim() || 'Pune',
+      city: city.trim(),
       gstin: gstin.trim() || undefined,
       email: email.trim() || undefined,
     });
@@ -410,6 +412,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           onOpenInvoice={(inv) => {
             if (onOpenInvoice) onOpenInvoice(inv);
           }}
+          gstRate={gstRate}
         />
       )}
 

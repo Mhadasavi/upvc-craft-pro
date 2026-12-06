@@ -98,6 +98,7 @@ export interface QuotationItem {
   openingDirection: OpeningDirection;
   profileSeries: string;
   reinforcementThickness: string;
+  hsnCode?: string;
 }
 
 export interface Customer {
@@ -136,6 +137,8 @@ export interface Quotation {
   paymentTerms?: string;
   createdAt?: string;
   extraCharges?: ExtraCharge[];
+  autoRoundOff?: boolean;
+  roundOff?: number;
 }
 
 export interface PaymentRecord {
@@ -154,6 +157,10 @@ export interface Invoice {
   quoteNumber: string;
   date: string;
   dueDate: string;
+  vehicleNumber?: string;
+  placeOfSupply?: string;
+  eWayBillNumber?: string;
+  reverseCharge?: boolean;
   customer: Customer;
   items: QuotationItem[];
   totalAmount: number;
@@ -163,6 +170,7 @@ export interface Invoice {
   payments: PaymentRecord[];
   notes?: string;
   extraCharges?: ExtraCharge[];
+  roundOff?: number;
 }
 
 export interface BusinessProfile {
@@ -226,6 +234,11 @@ export interface PrintOptions {
   showPaymentHistory?: boolean;
   dimensionUnit?: DimensionDisplayMode;
   notes?: string;
+  gstRate?: number;
+  hsnCode?: string;
+  declaration?: string;
+  applyRoundOff?: boolean;
+  roundOff?: number;
 }
 
 export interface QuotationSettings {

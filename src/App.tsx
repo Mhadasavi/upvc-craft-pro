@@ -23,12 +23,15 @@ import {
   INITIAL_RATE_SHEET,
 } from './data/initialData';
 import {
+  computeGstTotals,
+  roundCurrency,
   generateWhatsAppMessage,
   getNextQuotationNumber,
   getNextInvoiceNumber,
   calculateValidUntilDate,
 } from './utils/calculations';
 import { generateQuotationPrintHtml } from './utils/printDocument';
+import { resolvePlaceOfSupply } from './utils/gstLookup';
 import { sharePdfDocumentViaWhatsApp } from './utils/pdfShare';
 import {
   getScopedKey,
@@ -357,6 +360,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   // Active step for quotation builder (Step 1: Customer Details, Step 2: Product CAD Studio, Step 3: Review)
   const [builderStep, setBuilderStep] = useState<1 | 2 | 3>(1);
+  const [activeAutoRoundOff, setActiveAutoRoundOff] = useState<boolean>(true);
+  const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
 
   const handleUpdateAppSettings = (newSettings: AppSettings) => {
     setAppSettings(newSettings);
@@ -408,11 +413,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     targetCustomer: Customer,
     targetItems: QuotationItem[],
     targetExtraCharges: ExtraCharge[],
-    targetNotes?: string
+    targetNotes?: string,
+    applyRoundOff = false,
+    targetRoundOff?: number
   ) => {
     const itemsTotal = targetItems.reduce((acc, i) => acc + i.itemTotal, 0);
     const extraTotal = targetExtraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-    const grandTotal = Math.round((itemsTotal + extraTotal) * 1.18 * 100) / 100;
+    const { grandTotal } = computeGstTotals(itemsTotal + extraTotal, appSettings.invoice.defaultGstRate, applyRoundOff);
     const customerLabel = targetCustomer.companyName
       ? `${targetCustomer.companyName} (${targetCustomer.name})`
       : targetCustomer.name;
@@ -436,7 +443,17 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         businessProfile,
         targetExtraCharges,
         tmpl,
-        { template: tmpl, showCadDiagrams: true, showBankDetails: true, showTerms: true, dimensionUnit: 'in-mm' },
+        {
+          template: tmpl,
+          showCadDiagrams: true,
+          showBankDetails: true,
+          showTerms: true,
+          dimensionUnit: 'in-mm',
+          gstRate: appSettings.invoice.defaultGstRate,
+          hsnCode: appSettings.invoice.hsnCode,
+          applyRoundOff,
+          roundOff: targetRoundOff,
+        },
         targetNotes
       );
       const res = await sharePdfDocumentViaWhatsApp({
@@ -479,7 +496,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       currentCustomer,
       quotationItems,
       activeExtraCharges,
-      appSettings.quotation.defaultNotes
+      appSettings.quotation.defaultNotes,
+      activeAutoRoundOff
     );
   };
 
@@ -491,7 +509,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       quote.customer,
       quote.items,
       quote.extraCharges || [],
-      quote.notes
+      quote.notes,
+      Boolean(quote.autoRoundOff),
+      quote.roundOff
     );
   };
 
@@ -524,8 +544,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     const itemsSubtotal = itemsToUse.reduce((acc, i) => acc + i.itemTotal, 0);
     const extraTotal = extraChargesToUse.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
     const taxableSubtotal = itemsSubtotal + extraTotal;
-    const grandTotal = Math.round(taxableSubtotal * 1.18 * 100) / 100;
-    const invNumber = getNextInvoiceNumber(invoices);
+    const gstRate = appSettings.invoice.defaultGstRate ?? 18;
+    const applyRoundOffToUse = validQuote ? (validQuote.autoRoundOff ?? true) : activeAutoRoundOff;
+    const { roundOff: calcRoundOff, rawGrandTotal } = computeGstTotals(taxableSubtotal, gstRate, applyRoundOffToUse);
+    const roundOffToUse = validQuote?.roundOff !== undefined ? validQuote.roundOff : calcRoundOff;
+    const grandTotal = roundCurrency(rawGrandTotal + roundOffToUse);
+    const invNumber = getNextInvoiceNumber(invoices, appSettings.invoice);
+    const dueDays = appSettings.invoice.defaultDueDays ?? 14;
 
     const newInvoice: Invoice = {
       id: `inv-${Date.now()}`,
@@ -533,11 +558,17 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       quotationId: quoteNumToUse,
       quoteNumber: quoteNumToUse,
       date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      dueDate: new Date(Date.now() + 14 * 86400000).toLocaleDateString('en-GB', {
+      dueDate: new Date(Date.now() + dueDays * 86400000).toLocaleDateString('en-GB', {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
       }),
+      placeOfSupply:
+        resolvePlaceOfSupply(customerToUse.shippingState, customerToUse.gstin) ||
+        resolvePlaceOfSupply(businessProfile.state, businessProfile.gstin) ||
+        undefined,
+      reverseCharge: false,
+      roundOff: roundOffToUse,
       customer: customerToUse,
       items: [...itemsToUse],
       extraCharges: extraChargesToUse.length > 0 ? [...extraChargesToUse] : undefined,
@@ -567,16 +598,18 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           customer: customerToUse,
           items: [...itemsToUse],
           extraCharges: extraChargesToUse.length > 0 ? [...extraChargesToUse] : undefined,
+          autoRoundOff: applyRoundOffToUse,
+          roundOff: roundOffToUse,
           status: 'invoiced',
         };
-        if (useCloud) dbSaveQuotation(user.id, savedQuote);
+        if (useCloud) dbSaveQuotation(user.id, savedQuote, gstRate);
         return [savedQuote, ...prev];
       }
     });
 
     setFocusedInvoiceId(newInvoice.id);
     setActiveTab('invoices');
-    showToast(`Invoice ${invNumber} generated successfully with 18% GST!`);
+    showToast(`Invoice ${invNumber} generated successfully with ${gstRate}% GST!`);
   };
 
   // Direct create invoice handler from CreateInvoiceView
@@ -592,8 +625,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setInvoices((prev) =>
       prev.map((inv) => {
         if (inv.id === invoiceId) {
-          const newReceived = inv.advanceReceived + payment.amount;
-          const newBalance = Math.max(0, inv.totalAmount - newReceived);
+          const newReceived = roundCurrency(inv.advanceReceived + payment.amount);
+          const newBalance = Math.max(0, roundCurrency(inv.totalAmount - newReceived));
           const newStatus = newBalance <= 0 ? 'paid' : 'partially_paid';
           const updated: Invoice = {
             ...inv,
@@ -617,8 +650,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       prev.map((inv) => {
         if (inv.id === invoiceId) {
           const updatedPayments = inv.payments.filter((p) => p.id !== paymentId);
-          const newReceived = updatedPayments.reduce((acc, p) => acc + p.amount, 0);
-          const newBalance = Math.max(0, inv.totalAmount - newReceived);
+          const newReceived = roundCurrency(updatedPayments.reduce((acc, p) => acc + p.amount, 0));
+          const newBalance = Math.max(0, roundCurrency(inv.totalAmount - newReceived));
           const newStatus = newBalance <= 0 ? 'paid' : newReceived > 0 ? 'partially_paid' : 'pending';
           const updated: Invoice = {
             ...inv,
@@ -636,10 +669,19 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     showToast('Payment record removed and balance adjusted.');
   };
 
+  // Open an existing invoice in full-screen Create/Edit Invoice wizard (Step 2)
+  const handleStartEditInvoice = (invoice: Invoice) => {
+    setEditingInvoice(invoice);
+    setActiveTab('create-invoice');
+    showToast(`Editing Invoice ${invoice.invoiceNumber} (Step 2: Items & Charges)`);
+  };
+
   // Update existing invoice
   const handleUpdateInvoice = (updated: Invoice) => {
     setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? updated : inv)));
     if (useCloud) dbSaveInvoice(user.id, updated);
+    setEditingInvoice(null);
+    setActiveTab('invoices');
     showToast(`Invoice ${updated.invoiceNumber} updated successfully!`);
   };
 
@@ -652,7 +694,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   // Duplicate invoice
   const handleDuplicateInvoice = (source: Invoice) => {
-    const newNumber = getNextInvoiceNumber(invoices);
+    const newNumber = getNextInvoiceNumber(invoices, appSettings.invoice);
     const cloned: Invoice = {
       ...source,
       id: `inv-${Date.now()}`,
@@ -677,6 +719,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setCurrentCustomer(quote.customer);
     setQuotationItems([...quote.items]);
     setActiveExtraCharges(quote.extraCharges ? [...quote.extraCharges] : []);
+    setActiveAutoRoundOff(Boolean(quote.autoRoundOff));
     setBuilderStep(2); // Since customer is already attached to this quotation, open studio directly
     setActiveTab('new-quotation');
     showToast(`Loaded ${quote.quoteNumber} in Live CAD Estimator`);
@@ -692,6 +735,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setCurrentCustomer({ id: '', name: '', mobile: '', address: '', city: '' }); // Reset customer for fresh quote
     setQuotationItems([]); // Empty items list by default
     setActiveExtraCharges([]);
+    setActiveAutoRoundOff(true);
     setBuilderStep(1); // Explicitly open Step 1: Ask for customer details!
     setActiveTab('new-quotation');
     showToast(`Started New Quotation #${nextNumber} (Step 1: Customer Details)`);
@@ -739,7 +783,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     status: QuotationStatus = 'draft',
     customDate?: string,
     customValidUntil?: string,
-    extraCharges?: ExtraCharge[]
+    extraCharges?: ExtraCharge[],
+    autoRoundOffArg?: boolean
   ) => {
     hasUserEditedQuotesRef.current = true;
     if (!currentCustomer || !currentCustomer.name || !currentCustomer.name.trim()) {
@@ -757,6 +802,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       activeQuoteValidUntil ||
       calculateValidUntilDate(quoteDateToSave, appSettings.quotation.defaultValidityDays || 30);
     const chargesToSave = extraCharges !== undefined ? extraCharges : activeExtraCharges;
+    const applyRoundOffToSave = autoRoundOffArg !== undefined ? autoRoundOffArg : activeAutoRoundOff;
+    const subtotalToSave =
+      quotationItems.reduce((acc, i) => acc + i.itemTotal, 0) +
+      chargesToSave.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+    const { roundOff: roundOffToSave } = computeGstTotals(
+      subtotalToSave,
+      appSettings.invoice.defaultGstRate,
+      applyRoundOffToSave
+    );
 
     const existingIndex = quotations.findIndex((q) => q.quoteNumber === activeQuoteNumber);
     let updatedQuotes: Quotation[];
@@ -769,12 +823,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         customer: currentCustomer,
         items: [...quotationItems],
         extraCharges: chargesToSave,
+        autoRoundOff: applyRoundOffToSave,
+        roundOff: roundOffToSave,
         status: status || quotations[existingIndex].status,
       };
       updatedQuotes = quotations.map((q, idx) => (idx === existingIndex ? updated : q));
       setQuotations(updatedQuotes);
       if (useCloud) {
-        const ok = await dbSaveQuotation(user.id, updated);
+        const ok = await dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
         if (!ok) {
           showToast('Saved locally, but Supabase failed to sync quotation update.');
         } else {
@@ -793,8 +849,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         customer: currentCustomer,
         items: [...quotationItems],
         extraCharges: chargesToSave,
+        autoRoundOff: applyRoundOffToSave,
+        roundOff: roundOffToSave,
         status: status,
-        notes: appSettings.quotation.defaultNotes || 'Standard fabrication quote with 18% GST.',
+        notes: appSettings.quotation.defaultNotes || `Standard fabrication quote with ${appSettings.invoice.defaultGstRate ?? 18}% GST.`,
         deliveryTimeline: appSettings.quotation.defaultDeliveryTimeline || '10 to 14 Working Days',
         paymentTerms: appSettings.quotation.defaultPaymentTerms || '50% Advance, 40% Dispatch, 10% Handover',
         createdAt: new Date().toISOString(),
@@ -802,7 +860,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       updatedQuotes = [newQuote, ...quotations];
       setQuotations(updatedQuotes);
       if (useCloud) {
-        const ok = await dbSaveQuotation(user.id, newQuote);
+        const ok = await dbSaveQuotation(user.id, newQuote, appSettings.invoice.defaultGstRate);
         if (!ok) {
           showToast('Saved locally, but Supabase failed to save quotation — check console or schema.');
         } else {
@@ -818,6 +876,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setActiveQuoteNumber(nextSeqNumber);
     setQuotationItems([]); // Reset to empty items list for subsequent quote
     setActiveExtraCharges([]);
+    setActiveAutoRoundOff(true);
 
     // Automatically navigate to Quotations Directory so user sees their saved quote
     setActiveTab('quotations');
@@ -843,12 +902,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       createdAt: new Date().toISOString(),
     };
     setQuotations([duplicated, ...quotations]);
-    if (useCloud) dbSaveQuotation(user.id, duplicated);
+    if (useCloud) dbSaveQuotation(user.id, duplicated, appSettings.invoice.defaultGstRate);
     showToast(`Duplicated as new quotation ${nextNumber}!`);
   };
 
   // Safe Navigation Handler that detects if active quote was already saved
   const handleSelectTab = (tab: NavTab) => {
+    setEditingInvoice(null);
     if (tab === 'new-quotation') {
       const alreadySaved = quotations.some((q) => q.quoteNumber === activeQuoteNumber);
       if (alreadySaved) {
@@ -944,6 +1004,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           isSidebarCollapsed={isSidebarCollapsed}
           onToggleSidebar={handleToggleSidebar}
           quotations={quotations}
+          gstRate={appSettings.invoice.defaultGstRate}
           invoices={invoices}
           customers={customers}
           onOpenQuote={handleOpenQuoteFromSearch}
@@ -1001,6 +1062,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               profileBrands={appSettings.product.profileBrands}
               defaultProfileBrand={appSettings.product.defaultProfileBrand}
               defaultColorFoil={appSettings.product.defaultColorFoil}
+              defaultPrintTemplate={appSettings.quotation.defaultTemplate}
+              gstRate={appSettings.invoice.defaultGstRate}
+              hsnCode={appSettings.invoice.hsnCode}
               onAddProfileBrand={(brand) => {
                 const currentBrands =
                   appSettings.product.profileBrands && appSettings.product.profileBrands.length > 0
@@ -1012,6 +1076,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               }}
               initialStep={builderStep}
               initialExtraCharges={activeExtraCharges}
+              initialAutoRoundOff={activeAutoRoundOff}
               onUpdateCustomer={setCurrentCustomer}
               onAddNewCustomer={handleAddNewCustomer}
               onUpdateCustomerRecord={handleUpdateCustomer}
@@ -1028,18 +1093,28 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'create-invoice' && (
             <CreateInvoiceView
+              key={editingInvoice?.id || 'new-invoice'}
+              initialInvoice={editingInvoice}
               customers={customers}
               quotations={quotations}
               invoices={invoices}
+              rateSheet={rateSheet}
+              defaultUnit={appSettings.product.defaultUnit}
               businessProfile={businessProfile}
+              invoiceSettings={appSettings.invoice}
               onCreateInvoice={handleCreateInvoice}
-              onNavigateToInvoices={() => setActiveTab('invoices')}
+              onUpdateInvoice={handleUpdateInvoice}
+              onNavigateToInvoices={() => {
+                setEditingInvoice(null);
+                setActiveTab('invoices');
+              }}
             />
           )}
 
           {activeTab === 'dashboard' && (
             <DashboardView
               quotations={quotations}
+          gstRate={appSettings.invoice.defaultGstRate}
               customers={customers}
               invoices={invoices}
               searchQuery={searchQuery}
@@ -1067,6 +1142,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'quotations' && (
             <QuotationsView
               quotations={quotations}
+          gstRate={appSettings.invoice.defaultGstRate}
               searchQuery={searchQuery}
               onOpenNewQuote={handleStartFreshQuote}
               onEditQuote={handleEditQuoteInBuilder}
@@ -1086,6 +1162,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               customers={customers}
               searchQuery={searchQuery}
               quotations={quotations}
+          gstRate={appSettings.invoice.defaultGstRate}
               invoices={invoices}
               onAddNewCustomer={handleAddNewCustomer}
               onUpdateCustomer={handleUpdateCustomer}
@@ -1125,7 +1202,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onUpdateInvoice={handleUpdateInvoice}
               onDeleteInvoice={handleDeleteInvoice}
               onDuplicateInvoice={handleDuplicateInvoice}
-              onOpenCreateInvoice={() => setActiveTab('create-invoice')}
+              onEditInvoice={handleStartEditInvoice}
+              onOpenCreateInvoice={() => {
+                setEditingInvoice(null);
+                setActiveTab('create-invoice');
+              }}
+              gstRate={appSettings.invoice.defaultGstRate}
+              hsnCode={appSettings.invoice.hsnCode}
+              declaration={appSettings.invoice.declaration}
             />
           )}
 
@@ -1168,6 +1252,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           extraCharges={quoteToPrint.extraCharges}
           profile={businessProfile}
           defaultTemplate={appSettings.quotation.defaultTemplate}
+          gstRate={appSettings.invoice.defaultGstRate}
+          hsnCode={appSettings.invoice.hsnCode}
+          initialAutoRoundOff={Boolean(quoteToPrint.autoRoundOff)}
         />
       )}
     </div>

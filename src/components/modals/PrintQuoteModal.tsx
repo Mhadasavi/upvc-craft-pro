@@ -8,7 +8,7 @@ import {
   QuotationPrintTemplate,
   PrintOptions,
 } from '../../types';
-import { formatINR, generateWhatsAppMessage, getItemDimensionDisplays } from '../../utils/calculations';
+import { computeGstTotals, formatINR, formatRoundOff, generateWhatsAppMessage, getItemDimensionDisplays } from '../../utils/calculations';
 import { ElevationDiagram } from '../../utils/elevationSvg';
 import { parseGstinStructure } from '../../utils/gstLookup';
 import {
@@ -51,6 +51,9 @@ interface PrintQuoteModalProps {
   profile: BusinessProfile;
   extraCharges?: ExtraCharge[];
   defaultTemplate?: QuotationPrintTemplate;
+  gstRate?: number;
+  hsnCode?: string;
+  initialAutoRoundOff?: boolean;
   onConvertToInvoice?: () => void;
 }
 
@@ -97,12 +100,16 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   profile,
   extraCharges = [],
   defaultTemplate = 'architectural',
+  gstRate = 18,
+  hsnCode = '39252000',
+  initialAutoRoundOff = true,
   onConvertToInvoice,
 }) => {
   const [selectedTemplate, setSelectedTemplate] = useState<QuotationPrintTemplate>(defaultTemplate);
   const [showCadDiagrams, setShowCadDiagrams] = useState<boolean>(true);
   const [showBankDetails, setShowBankDetails] = useState<boolean>(true);
   const [showTerms, setShowTerms] = useState<boolean>(true);
+  const [applyRoundOff, setApplyRoundOff] = useState<boolean>(initialAutoRoundOff);
   const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
@@ -111,8 +118,11 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const [readyPdfFile, setReadyPdfFile] = useState<File | null>(null);
 
   useEffect(() => {
-    if (isOpen) preloadPdfEngine();
-  }, [isOpen]);
+    if (isOpen) {
+      preloadPdfEngine();
+      setApplyRoundOff(initialAutoRoundOff);
+    }
+  }, [isOpen, initialAutoRoundOff]);
 
   if (!isOpen) return null;
 
@@ -131,8 +141,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   }, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const taxableSubtotal = materialBaseTotal + siteFittingTotal + extraChargesTotal;
-  const gst = Math.round(taxableSubtotal * 0.18 * 100) / 100;
-  const grandTotal = taxableSubtotal + gst;
+  const { gstAmount: gst, roundOff, grandTotal } = computeGstTotals(taxableSubtotal, gstRate, applyRoundOff);
 
   // Clean shop & customer address formatting (no stale defaults or dangling separators)
   const shopCityState = [profile.city, profile.state]
@@ -162,6 +171,10 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     showBankDetails,
     showTerms,
     dimensionUnit,
+    gstRate,
+    hsnCode,
+    applyRoundOff,
+    roundOff,
   });
 
   const handlePrint = () => {
@@ -406,6 +419,17 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     className="rounded text-blue-600 focus:ring-blue-500"
                   />
                   <span>Terms &amp; Scope</span>
+                </label>
+              )}
+              {selectedTemplate !== 'workshop' && (
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={applyRoundOff}
+                    onChange={(e) => setApplyRoundOff(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Round Off (₹1)</span>
                 </label>
               )}
             </div>
@@ -673,9 +697,15 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     <span className="font-mono font-bold">{formatINR(taxableSubtotal)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>GST (18% Integrated / CGST+SGST):</span>
+                    <span>GST ({gstRate}% Integrated / CGST+SGST):</span>
                     <span className="font-mono">{formatINR(gst)}</span>
                   </div>
+                  {roundOff !== 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>Round Off:</span>
+                      <span className="font-mono">{formatRoundOff(roundOff)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-1 border-t border-slate-300 font-bold text-sm text-blue-900">
                     <span>Grand Total:</span>
                     <span className="font-mono text-base">{formatINR(grandTotal)}</span>
@@ -835,9 +865,15 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">GST (18% Integrated / CGST+SGST):</span>
+                    <span className="text-slate-600">GST ({gstRate}% Integrated / CGST+SGST):</span>
                     <span className="font-mono text-slate-800">{formatINR(gst)}</span>
                   </div>
+                  {roundOff !== 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Round Off:</span>
+                      <span className="font-mono text-slate-700">{formatRoundOff(roundOff)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-2 border-t-2 border-slate-900 font-bold text-base text-blue-900">
                     <span>Grand Total:</span>
                     <span className="font-mono text-lg">{formatINR(grandTotal)}</span>
@@ -1067,9 +1103,15 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <span className="font-mono font-bold text-slate-900">{formatINR(taxableSubtotal)}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">GST (18% - CGST 9% + SGST 9%):</span>
+                      <span className="text-slate-600">GST ({gstRate}% - CGST {gstRate / 2}% + SGST {gstRate / 2}%):</span>
                       <span className="font-mono text-slate-800">{formatINR(gst)}</span>
                     </div>
+                    {roundOff !== 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Round Off:</span>
+                        <span className="font-mono text-slate-700">{formatRoundOff(roundOff)}</span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-3 mt-3 border-t-2 border-slate-900 flex justify-between items-baseline">

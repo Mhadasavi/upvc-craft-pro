@@ -27,6 +27,13 @@ export const INDIAN_GST_STATES: Record<string, { state: string; defaultCity: str
   '08': { state: 'Rajasthan', defaultCity: 'Jaipur', region: 'North' },
   '09': { state: 'Uttar Pradesh', defaultCity: 'Noida', region: 'North' },
   '10': { state: 'Bihar', defaultCity: 'Patna', region: 'East' },
+  '11': { state: 'Sikkim', defaultCity: 'Gangtok', region: 'North East' },
+  '12': { state: 'Arunachal Pradesh', defaultCity: 'Itanagar', region: 'North East' },
+  '13': { state: 'Nagaland', defaultCity: 'Kohima', region: 'North East' },
+  '14': { state: 'Manipur', defaultCity: 'Imphal', region: 'North East' },
+  '15': { state: 'Mizoram', defaultCity: 'Aizawl', region: 'North East' },
+  '16': { state: 'Tripura', defaultCity: 'Agartala', region: 'North East' },
+  '17': { state: 'Meghalaya', defaultCity: 'Shillong', region: 'North East' },
   '18': { state: 'Assam', defaultCity: 'Guwahati', region: 'North East' },
   '19': { state: 'West Bengal', defaultCity: 'Kolkata', region: 'East' },
   '20': { state: 'Jharkhand', defaultCity: 'Ranchi', region: 'East' },
@@ -34,14 +41,29 @@ export const INDIAN_GST_STATES: Record<string, { state: string; defaultCity: str
   '22': { state: 'Chhattisgarh', defaultCity: 'Raipur', region: 'Central' },
   '23': { state: 'Madhya Pradesh', defaultCity: 'Indore', region: 'Central' },
   '24': { state: 'Gujarat', defaultCity: 'Ahmedabad', region: 'West' },
+  '25': { state: 'Daman and Diu', defaultCity: 'Daman', region: 'West' },
+  '26': { state: 'Dadra and Nagar Haveli and Daman and Diu', defaultCity: 'Silvassa', region: 'West' },
   '27': { state: 'Maharashtra', defaultCity: 'Pune', region: 'West' },
   '29': { state: 'Karnataka', defaultCity: 'Bengaluru', region: 'South' },
   '30': { state: 'Goa', defaultCity: 'Panaji', region: 'West' },
+  '31': { state: 'Lakshadweep', defaultCity: 'Kavaratti', region: 'South' },
   '32': { state: 'Kerala', defaultCity: 'Kochi', region: 'South' },
   '33': { state: 'Tamil Nadu', defaultCity: 'Chennai', region: 'South' },
+  '34': { state: 'Puducherry', defaultCity: 'Puducherry', region: 'South' },
+  '35': { state: 'Andaman and Nicobar Islands', defaultCity: 'Port Blair', region: 'South' },
   '36': { state: 'Telangana', defaultCity: 'Hyderabad', region: 'South' },
   '37': { state: 'Andhra Pradesh', defaultCity: 'Visakhapatnam', region: 'South' },
+  '38': { state: 'Ladakh', defaultCity: 'Leh', region: 'North' },
+  '97': { state: 'Other Territory', defaultCity: 'Other', region: 'Other' },
 };
+
+export const PLACE_OF_SUPPLY_OPTIONS = Object.entries(INDIAN_GST_STATES)
+  .map(([code, meta]) => ({
+    code,
+    state: meta.state,
+    label: `${meta.state} (${code})`,
+  }))
+  .sort((a, b) => a.state.localeCompare(b.state));
 
 export const PAN_ENTITY_TYPES: Record<string, string> = {
   C: 'Company (Pvt Ltd / Public Ltd)',
@@ -534,4 +556,49 @@ export function searchGstDatabase(query: string): GstCustomerDetails[] {
       item.city.toLowerCase().includes(cleanQ) ||
       item.name.toLowerCase().includes(cleanQ)
   );
+}
+
+/**
+ * Formats a Place of Supply string as "<State Name> (<2-digit Code>)" using GSTIN or state name lookup.
+ */
+export function resolvePlaceOfSupply(stateName?: string, gstin?: string): string {
+  const cleanGst = (gstin || '').trim().toUpperCase();
+  if (cleanGst.length >= 2) {
+    const code = cleanGst.slice(0, 2);
+    const info = INDIAN_GST_STATES[code];
+    if (info) return `${info.state} (${code})`;
+  }
+
+  const cleanState = (stateName || '').trim();
+  if (!cleanState) return '';
+  if (/\(\d{2}\)\s*$/.test(cleanState)) return cleanState;
+
+  const normalized = cleanState.toLowerCase();
+  const matched = Object.entries(INDIAN_GST_STATES).find(
+    ([, meta]) => meta.state.toLowerCase() === normalized
+  );
+  if (matched) {
+    return `${matched[1].state} (${matched[0]})`;
+  }
+  return cleanState;
+}
+
+/**
+ * Common Indian GST HSN / SAC codes used in uPVC / Aluminium fenestration, glazing, hardware, and site services.
+ */
+export const COMMON_HSN_CODES: { code: string; label: string }[] = [
+  { code: '39252000', label: 'uPVC Doors, Windows & Frames' },
+  { code: '76101000', label: 'Aluminium Doors, Windows & Frames' },
+  { code: '70071900', label: 'Toughened / Safety Glass' },
+  { code: '70080090', label: 'Double Glazed (DGU) Insulating Glass' },
+  { code: '73141990', label: 'SS Wire / Mosquito Mesh' },
+  { code: '83024190', label: 'Hardware, Locks, Hinges & Rollers' },
+  { code: '995461', label: 'Site Installation / Glazing Service (SAC)' },
+];
+
+/**
+ * Validates that an Indian GST E-Way Bill number is an exact 12-digit numeric code.
+ */
+export function isValidEWayBillNumber(value: string): boolean {
+  return /^\d{12}$/.test(value.trim());
 }

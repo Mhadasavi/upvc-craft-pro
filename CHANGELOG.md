@@ -6,6 +6,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-06]
+
+### Added
+- **Indian GST Rule 46 & Rule 138 Tax Invoice Compliance**:
+  - Added **Place of Supply (`<State Name> (<2-digit Code>)`)** dropdown (`PLACE_OF_SUPPLY_OPTIONS`, `resolvePlaceOfSupply()`), **Tax Payable on Reverse Charge (`Yes / No`)**, **12-digit E-Way Bill No.** (`isValidEWayBillNumber()`), mandatory **Vehicle No. & E-Way Bill No.** validation on invoices exceeding ₹50,000, **Amount Chargeable in Words** (`numberToIndianCurrencyWords()` formatted as `Rupees ... Only`), and **Invoice Declaration** text (`appSettings.invoice.declaration`) across [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), [`printDocument.ts`](src/utils/printDocument.ts), [`gstLookup.ts`](src/utils/gstLookup.ts), [`supabaseService.ts`](src/services/supabaseService.ts), and [`supabase_schema.sql`](supabase_schema.sql).
+- **Round Off (Nearest ₹1) Across Quotations & Invoices**:
+  - Updated `computeGstTotals(taxableSubtotal, gstRate, applyRoundOff)` and added `formatRoundOff()` in [`calculations.ts`](src/utils/calculations.ts), `roundOff` / `autoRoundOff` fields in [`src/types/index.ts`](src/types/index.ts), live checkboxes in [`SummaryBar.tsx`](src/components/quotation/SummaryBar.tsx), [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx), [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), and [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), printed **Round Off** rows across quotation/invoice templates in [`printDocument.ts`](src/utils/printDocument.ts), and Supabase JSONB/column persistence while keeping legacy document totals unchanged.
+- **Per-Item HSN / SAC Support for Mixed Invoices**:
+  - Added `hsnCode` to `QuotationItem` ([`src/types/index.ts`](src/types/index.ts)) and exported `COMMON_HSN_CODES` suggestions in [`gstLookup.ts`](src/utils/gstLookup.ts) (`39252000` uPVC, `76101000` Aluminium, `70071900`, `70080090`, `73141990`, `83024190`, `995461` Installation SAC).
+  - Added per-row and quick-add editable **HSN / SAC** inputs in [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx) and [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), plus an **HSN / SAC** table column and `Mixed (...)` consignee header indicator across all 3 invoice templates in [`printDocument.ts`](src/utils/printDocument.ts).
+- **Product Catalog Dropdown & 4-Unit Dimension Entry in Invoices**:
+  - Added a grouped **Select Product** catalog dropdown (`rateSheet` passed from [`App.tsx`](src/App.tsx)) with custom item support and automatic ₹/sq.ft rate fill in Step 2 of [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx).
+  - Added selectable measurement units (**Inches `in`**, **Millimeters `mm`**, **Centimeters `cm`**, **Feet `ft`**) with Width × Height inputs and automatic `Sq.Ft` calculation (plus manual override and inline table editing).
+
+### Changed
+- **Full-Screen 3-Step Create & Edit Invoice Wizard**:
+  - Redesigned [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx) into a clean full-screen 3-step workflow (*Step 1: Buyer & Dispatch*, *Step 2: Items & Freight*, *Step 3: Tax Review & Finalize*) matching `NewQuotationBuilder.tsx`.
+  - Updated **Edit Invoice** in [`App.tsx`](src/App.tsx), [`InvoicesView.tsx`](src/components/views/InvoicesView.tsx), and [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx) to open directly inside [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx) at **Step 2**, preserving locked `invoiceNumber`, recorded `payments`, `advanceReceived`, and original `QuotationItem` specifications while enabling full-screen inline item editing.
+  - Aligned default `appSettings.invoice.hsnCode` in [`initialData.ts`](src/data/initialData.ts) to `39252000` and updated the GST note in [`SettingsView.tsx`](src/components/views/SettingsView.tsx).
+
+### Fixed
+- **Clean Blank Initial Invoice Items & Customer Import Integrity**:
+  - Removed pre-populated sample items and placeholder qty/sq.ft/rate defaults when creating a new invoice in [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx).
+  - Removed hardcoded quick-test GSTIN preset chips and ensured picking an existing customer preserves company name, contact person, address, city, and GSTIN (`preserveExistingDetails` flag in `handleGstChange`).
+- **Duplicate Extra Charge Preset Prevention**:
+  - Prevented duplicate additions of `Transportation / Freight`, `Loading & Unloading`, and `Crane / Hoisting` across [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), and [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), switching added presets to a `✓ ... Added` badge and enabling inline ₹ amount editing.
+
+---
+
 ## [2026-12-05]
 
 ### Added

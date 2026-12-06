@@ -6,6 +6,7 @@ import {
   WorkshopCutItem,
   Quotation,
   Invoice,
+  InvoiceSettings,
   QuotationNumberFormat,
   QuotationSettings,
 } from '../types';
@@ -111,6 +112,122 @@ export function getHardwareCostPerUnit(accessories: {
 }
 
 /**
+ * Rounds any INR currency value cleanly to 2 decimal places (paise precision) to avoid IEEE-754 drift.
+ */
+export function roundCurrency(value: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+const ONES_WORDS = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
+
+const TENS_WORDS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+function twoDigitsToWords(n: number): string {
+  if (n < 20) return ONES_WORDS[n];
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return ones > 0 ? `${TENS_WORDS[tens]} ${ONES_WORDS[ones]}` : TENS_WORDS[tens];
+}
+
+function integerToIndianWords(num: number): string {
+  if (num === 0) return 'Zero';
+  const parts: string[] = [];
+  let rem = Math.floor(num);
+
+  if (rem >= 10000000) {
+    const crores = Math.floor(rem / 10000000);
+    parts.push(`${integerToIndianWords(crores)} Crore`);
+    rem %= 10000000;
+  }
+  if (rem >= 100000) {
+    const lakhs = Math.floor(rem / 100000);
+    parts.push(`${twoDigitsToWords(lakhs)} Lakh`);
+    rem %= 100000;
+  }
+  if (rem >= 1000) {
+    const thousands = Math.floor(rem / 1000);
+    parts.push(`${twoDigitsToWords(thousands)} Thousand`);
+    rem %= 1000;
+  }
+  if (rem >= 100) {
+    const hundreds = Math.floor(rem / 100);
+    parts.push(`${ONES_WORDS[hundreds]} Hundred`);
+    rem %= 100;
+  }
+  if (rem > 0) {
+    parts.push(twoDigitsToWords(rem));
+  }
+  return parts.join(' ').trim();
+}
+
+/**
+ * Converts an INR amount to Indian numbering words (e.g. "Thirty Four Thousand Only").
+ */
+export function numberToIndianCurrencyWords(amount: number): string {
+  const clean = roundCurrency(Math.abs(amount));
+  let rupees = Math.floor(clean);
+  let paise = Math.round((clean - rupees) * 100);
+  if (paise >= 100) {
+    rupees += 1;
+    paise = 0;
+  }
+  const rupeeWords = integerToIndianWords(rupees);
+  if (paise > 0) {
+    const paiseWords = twoDigitsToWords(paise);
+    return `${rupeeWords} and ${paiseWords} Paise Only`;
+  }
+  return `${rupeeWords} Only`;
+}
+
+/**
+ * Computes GST amount, optional nearest-rupee Round Off, and grand total for a taxable subtotal.
+ */
+export function computeGstTotals(
+  taxableSubtotal: number,
+  gstRate = 18,
+  applyRoundOff = false
+): { gstRate: number; gstAmount: number; rawGrandTotal: number; roundOff: number; grandTotal: number } {
+  const safeRate = Number.isFinite(gstRate) && gstRate >= 0 ? gstRate : 18;
+  const gstAmount = roundCurrency(taxableSubtotal * (safeRate / 100));
+  const rawGrandTotal = roundCurrency(taxableSubtotal + gstAmount);
+  const grandTotal = applyRoundOff ? Math.round(rawGrandTotal) : rawGrandTotal;
+  const roundOff = applyRoundOff ? roundCurrency(grandTotal - rawGrandTotal) : 0;
+  return { gstRate: safeRate, gstAmount, rawGrandTotal, roundOff, grandTotal };
+}
+
+/**
+ * Formats a signed round-off adjustment (e.g. "+₹0.27" or "-₹0.35").
+ */
+export function formatRoundOff(roundOff: number): string {
+  const clean = roundCurrency(roundOff);
+  if (clean === 0) return '₹0.00';
+  return clean > 0 ? `+₹${clean.toFixed(2)}` : `-₹${Math.abs(clean).toFixed(2)}`;
+}
+
+/**
  * Calculate pricing for an item
  */
 export function calculateItemCost(
@@ -126,7 +243,8 @@ export function calculateItemCost(
   },
   customFittingCostPerSqFt?: number,
   pricingMode: PricingMode = 'auto',
-  fixedUnitPrice?: number
+  fixedUnitPrice?: number,
+  gstRate = 18
 ): {
   materialBase: number;
   hardwareTotal: number;
@@ -139,8 +257,10 @@ export function calculateItemCost(
   if (pricingMode === 'fixed_unit' && fixedUnitPrice !== undefined && !isNaN(fixedUnitPrice)) {
     const unitPrice = Math.max(0, fixedUnitPrice);
     const subtotal = Math.round(unitPrice * quantity * 100) / 100;
-    const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-    const totalWithGst = Math.round((subtotal + gstAmount) * 100) / 100;
+    const { gstAmount, totalWithGst } = (() => {
+      const res = computeGstTotals(subtotal, gstRate);
+      return { gstAmount: res.gstAmount, totalWithGst: res.grandTotal };
+    })();
     return {
       materialBase: subtotal,
       hardwareTotal: 0,
@@ -170,8 +290,7 @@ export function calculateItemCost(
   const meshTotal = accessories.mosquitoMesh ? totalArea * 35 : 0;
 
   const subtotal = Math.round((materialBase + hardwareTotal + fittingTotal + meshTotal) * 100) / 100;
-  const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-  const totalWithGst = Math.round((subtotal + gstAmount) * 100) / 100;
+  const { gstAmount, grandTotal: totalWithGst } = computeGstTotals(subtotal, gstRate);
 
   return {
     materialBase,
@@ -323,21 +442,22 @@ export function generateInvoiceWhatsAppMessage(
   advanceReceived: number,
   balanceDue: number,
   dueDate: string,
-  upiId?: string
+  upiId?: string,
+  gstRate = 18
 ): string {
   const text =
     `*TAX INVOICE - ${shopName}*\n` +
     `Invoice No: *${invoiceNumber}*\n` +
     `Billed To: ${customerName}\n` +
     `--------------------------------------\n` +
-    `*Invoice Amount (incl. 18% GST):* ₹${totalAmount.toLocaleString('en-IN')}\n` +
+    `*Invoice Amount (incl. ${gstRate}% GST):* ₹${totalAmount.toLocaleString('en-IN')}\n` +
     `*Amount Received / Advance:* ₹${advanceReceived.toLocaleString('en-IN')}\n` +
     `*Outstanding Balance Due:* *₹${balanceDue.toLocaleString('en-IN')}*\n` +
     `*Due Date:* ${dueDate}\n` +
     `--------------------------------------\n` +
     (upiId ? `Pay online via UPI: *${upiId}*\n` : '') +
     `Thank you for your business!\n` +
-    `Shree Balaji UPVC Works Pune`;
+    `${shopName}`;
 
   return encodeURIComponent(text);
 }
@@ -392,26 +512,28 @@ export function normalizeCustomTemplate(template: string): { normalizedTemplate:
 }
 
 /**
- * Formats a quotation sequence number according to the selected format template.
+ * Formats a quotation or invoice sequence number according to the selected format template.
  */
 export function formatQuotationNumber(
   seq: number,
   format: QuotationNumberFormat = 'calendar-year',
   prefix = 'QUO',
   customTemplate?: string,
-  refDate: Date | string = new Date()
+  refDate: Date | string = new Date(),
+  minSeqPad = 0
 ): string {
   const d = typeof refDate === 'string' ? new Date(refDate) : refDate;
   const validDate = isNaN(d.getTime()) ? new Date() : d;
   const currentYear = validDate.getFullYear();
   const { fullFY, shortFY } = getFinancialYearString(validDate);
   const seqStr = String(seq);
+  const paddedSeq = minSeqPad > 0 ? seqStr.padStart(minSeqPad, '0') : seqStr;
 
   switch (format) {
     case 'short-fy':
-      return `${prefix}-${shortFY}-${seqStr}`; // e.g. QUO-25-26-1049
+      return `${prefix}-${shortFY}-${paddedSeq}`; // e.g. QUO-25-26-1049
     case 'full-fy':
-      return `${prefix}-${fullFY}-${seqStr}`; // e.g. QUO-2025-26-1049
+      return `${prefix}-${fullFY}-${paddedSeq}`; // e.g. QUO-2025-26-1049
     case 'custom': {
       const { normalizedTemplate } = normalizeCustomTemplate(customTemplate || '');
       return normalizedTemplate
@@ -422,11 +544,11 @@ export function formatQuotationNumber(
         .replace(/{FY_FULL}/gi, fullFY)
         .replace(/{FY_SHORT}/gi, shortFY)
         .replace(/{SEQ:(\d+)}/gi, (_, pad) => seqStr.padStart(parseInt(pad, 10), '0'))
-        .replace(/{SEQ}/gi, seqStr);
+        .replace(/{SEQ}/gi, paddedSeq);
     }
     case 'calendar-year':
     default:
-      return `${prefix}-${currentYear}-${seqStr}`; // e.g. QUO-2026-1049
+      return `${prefix}-${currentYear}-${paddedSeq}`; // e.g. QUO-2026-1049
   }
 }
 
@@ -500,23 +622,57 @@ export function getNextQuotationNumber(
 
 /**
  * Generates the next sequential invoice reference number.
- * Format: INV-YYYY-NNN (e.g. INV-2025-090).
+ * Honors InvoiceSettings (prefix, startingSequence, numberFormat, customTemplate)
+ * and scopes sequence matching to the active year/FY series so previous-year invoices
+ * (e.g. demo 2025 bills) do not override the current period's Next Sequence #.
  */
-export function getNextInvoiceNumber(invoices: Invoice[], baseNumber = 89): string {
-  const currentYear = new Date().getFullYear();
+export function getNextInvoiceNumber(
+  invoices: Invoice[],
+  settingsOrBase?: InvoiceSettings | number,
+  refDate: Date | string = new Date()
+): string {
+  const settings = typeof settingsOrBase === 'object' ? settingsOrBase : undefined;
+  const format: QuotationNumberFormat = settings?.numberFormat || 'calendar-year';
+  const customTemplate = settings?.customTemplate || '';
+  const { detectedStartSeq } = normalizeCustomTemplate(customTemplate);
+
+  let prefix = (settings?.prefix || 'INV').trim() || 'INV';
+  if (format === 'custom' && customTemplate) {
+    const match = customTemplate.match(/^[A-Za-z0-9]+/);
+    if (match) {
+      prefix = match[0];
+    }
+  }
+
+  let startSeq = 1;
+  if (typeof settingsOrBase === 'number') {
+    startSeq = settingsOrBase + 1;
+  } else if (settings?.startingSequence !== undefined && settings?.startingSequence !== null) {
+    startSeq = Math.max(1, settings.startingSequence);
+  } else if (detectedStartSeq !== undefined) {
+    startSeq = Math.max(1, detectedStartSeq);
+  }
+
+  // Derive active period prefix (everything before the sequence digits) so 2025 invoices
+  // do not override a fresh 2026/FY sequence starting at 1.
+  const sentinelSample = formatQuotationNumber(0, format, prefix, customTemplate, refDate, 3);
+  const seriesPrefix = sentinelSample.replace(/0+$/, '').toUpperCase();
+
   const seqs = invoices
     .map((inv) => {
-      const match = inv.invoiceNumber.match(/INV-(?:\d{4}-)?(\d+)/i);
+      const num = inv?.invoiceNumber?.trim();
+      if (!num || !num.toUpperCase().startsWith(seriesPrefix)) return 0;
+      const suffix = num.slice(seriesPrefix.length);
+      const match = suffix.match(/^(\d+)/);
       return match ? parseInt(match[1], 10) : 0;
     })
     .filter((n) => n > 0);
 
   const normalSeqs = seqs.length < 100 ? seqs.filter((n) => n < 500) : seqs;
-  const maxSeq = normalSeqs.length > 0 ? Math.max(...normalSeqs) : baseNumber;
+  const maxSeq = normalSeqs.length > 0 ? Math.max(...normalSeqs) : 0;
+  const nextSeq = Math.max(startSeq, maxSeq + 1);
 
-  const nextSeq = maxSeq + 1;
-  const padded = String(nextSeq).padStart(3, '0');
-  return `INV-${currentYear}-${padded}`;
+  return formatQuotationNumber(nextSeq, format, prefix, customTemplate, refDate, 3);
 }
 
 /**

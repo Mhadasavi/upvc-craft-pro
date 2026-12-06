@@ -11,12 +11,16 @@ import {
 } from '../../types';
 import {
   formatINR,
+  formatRoundOff,
   generateInvoiceWhatsAppMessage,
   getItemDimensionDisplays,
   dateStringToIso,
   isoToDisplayDate,
+  computeGstTotals,
+  roundCurrency,
+  numberToIndianCurrencyWords,
 } from '../../utils/calculations';
-import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
+import { lookupGstDetails, parseGstinStructure, resolvePlaceOfSupply, isValidEWayBillNumber, PLACE_OF_SUPPLY_OPTIONS, COMMON_HSN_CODES } from '../../utils/gstLookup';
 import {
   buildDocumentFilename,
   printDocument,
@@ -64,7 +68,11 @@ interface InvoiceDetailModalProps {
   onAddPayment: (invoiceId: string, payment: PaymentRecord) => void;
   onDeletePayment: (invoiceId: string, paymentId: string) => void;
   onDuplicateInvoice: (invoice: Invoice) => void;
+  onEditInvoice?: (invoice: Invoice) => void;
   initialEditMode?: boolean;
+  gstRate?: number;
+  hsnCode?: string;
+  declaration?: string;
 }
 
 const INVOICE_TEMPLATES: {
@@ -103,7 +111,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   onAddPayment,
   onDeletePayment,
   onDuplicateInvoice,
+  onEditInvoice,
   initialEditMode = false,
+  gstRate = 18,
+  hsnCode = '39252000',
+  declaration = 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
@@ -118,6 +130,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   // Edit form states
   const [editDate, setEditDate] = useState(invoice.date);
   const [editDueDate, setEditDueDate] = useState(invoice.dueDate);
+  const [editVehicleNumber, setEditVehicleNumber] = useState(invoice.vehicleNumber || '');
+  const [editEWayBillNumber, setEditEWayBillNumber] = useState(invoice.eWayBillNumber || '');
+  const [editPlaceOfSupply, setEditPlaceOfSupply] = useState(invoice.placeOfSupply || '');
+  const [editReverseCharge, setEditReverseCharge] = useState<boolean>(Boolean(invoice.reverseCharge));
+  const [editAutoRoundOff, setEditAutoRoundOff] = useState<boolean>(Boolean(invoice.roundOff && invoice.roundOff !== 0));
   const [editStatus, setEditStatus] = useState(invoice.status);
   const [editNotes, setEditNotes] = useState(invoice.notes || '');
 
@@ -157,6 +174,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   useEffect(() => {
     setEditDate(invoice.date);
     setEditDueDate(invoice.dueDate);
+    setEditVehicleNumber(invoice.vehicleNumber || '');
+    setEditEWayBillNumber(invoice.eWayBillNumber || '');
+    setEditPlaceOfSupply(invoice.placeOfSupply || '');
+    setEditReverseCharge(Boolean(invoice.reverseCharge));
+    setEditAutoRoundOff(Boolean(invoice.roundOff && invoice.roundOff !== 0));
     setEditStatus(invoice.status);
     setEditNotes(invoice.notes || '');
     setCustName(invoice.customer.name);
@@ -182,16 +204,29 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
   // Transportation handlers
   const handleAddExtraCharge = (label: string, amount: number) => {
-    if (!label.trim() || amount <= 0) return;
+    const cleanLabel = label.trim();
+    if (!cleanLabel || amount <= 0) return;
+    if (editExtraCharges.some((c) => c.label.trim().toLowerCase() === cleanLabel.toLowerCase())) {
+      setCustomChargeLabel('');
+      setCustomChargeAmount(0);
+      setShowAddChargeForm(false);
+      return;
+    }
     const newCharge: ExtraCharge = {
       id: `charge-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      label: label.trim(),
+      label: cleanLabel,
       amount: Math.round(amount),
     };
     setEditExtraCharges((prev) => [...prev, newCharge]);
     setCustomChargeLabel('');
     setCustomChargeAmount(0);
     setShowAddChargeForm(false);
+  };
+
+  const handleUpdateExtraChargeAmount = (id: string, amount: number) => {
+    setEditExtraCharges((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, amount: Math.max(0, Math.round(amount || 0)) } : c))
+    );
   };
 
   const handleRemoveExtraCharge = (id: string) => {
@@ -206,22 +241,37 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const currentExtraCharges = isEditing ? editExtraCharges : (invoice.extraCharges || []);
   const currentExtraChargesTotal = currentExtraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const currentSubtotal = currentItemsSubtotal + currentExtraChargesTotal;
-  const currentGst = Math.round(currentSubtotal * 0.18 * 100) / 100;
-  const currentGrandTotal = currentSubtotal + currentGst;
-  const currentReceived = invoice.advanceReceived;
-  const currentBalanceDue = Math.max(0, currentGrandTotal - currentReceived);
+  const { gstAmount: currentGst, roundOff: computedEditRoundOff, rawGrandTotal } = computeGstTotals(
+    currentSubtotal,
+    gstRate,
+    isEditing ? editAutoRoundOff : false
+  );
+  const currentRoundOff = isEditing ? (editAutoRoundOff ? computedEditRoundOff : 0) : (invoice.roundOff ?? 0);
+  const currentGrandTotal = roundCurrency(rawGrandTotal + currentRoundOff);
+  const currentReceived = roundCurrency(invoice.advanceReceived);
+  const currentBalanceDue = Math.max(0, roundCurrency(currentGrandTotal - currentReceived));
 
-  const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2) || '27';
+  const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2);
+  const custGstinStruct = custGstin ? parseGstinStructure(custGstin) : null;
   const custGstinCode = (custGstin || '').trim().slice(0, 2);
-  const buyerState = custCity.toLowerCase().includes('noida') || custGstinCode === '09'
-    ? 'Uttar Pradesh (09)'
-    : custCity.toLowerCase().includes('delhi') || custGstinCode === '07'
-    ? 'Delhi (07)'
+  const shopStateName = (
+    businessProfile.state ||
+    (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
+    ''
+  ).trim().toLowerCase();
+  const customerStateName = (custGstinStruct?.stateName || invoice.customer.shippingState || '').trim().toLowerCase();
+  const buyerState = custGstinStruct
+    ? `${custGstinStruct.stateName} (${custGstinStruct.stateCode})`
+    : invoice.customer.shippingState
+    ? invoice.customer.shippingState
     : custGstinCode
     ? `State Code (${custGstinCode})`
-    : `${custCity || businessProfile.state || 'Local State'}`;
+    : custCity || businessProfile.state || 'Local State';
 
-  const isIntraState = !custGstinCode || custGstinCode === shopStateCode;
+  const isIntraState =
+    shopStateCode && custGstinCode
+      ? custGstinCode === shopStateCode
+      : !shopStateName || !customerStateName || shopStateName === customerStateName;
 
   // Handle line item modifications in edit mode
   const handleUpdateItemField = (idx: number, field: keyof QuotationItem, val: any) => {
@@ -233,7 +283,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         const area = item.totalAreaSqFt || (item.areaPerUnitSqFt * item.quantity);
         item.itemTotal = Math.round(area * item.ratePerSqFt);
         item.subtotal = item.itemTotal;
-        item.gstAmount = Math.round(item.itemTotal * 0.18);
+        item.gstAmount = Math.round(item.itemTotal * (gstRate / 100));
       }
       copy[idx] = item;
       return copy;
@@ -284,6 +334,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       openingDirection: 'slide-left',
       profileSeries: '60mm Multi-Chamber',
       reinforcementThickness: '1.2mm GI',
+      hsnCode,
     };
     setEditItems((prev) => [...prev, newItem]);
   };
@@ -302,11 +353,20 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       alert('An invoice must contain at least one line item.');
       return;
     }
+    const cleanEway = editEWayBillNumber.trim();
+    if (cleanEway && !isValidEWayBillNumber(cleanEway)) {
+      alert('E-Way Bill No. must be an exact 12-digit numeric code (e.g. 181000012345).');
+      return;
+    }
 
     const updated: Invoice = {
       ...invoice,
       date: editDate,
       dueDate: editDueDate,
+      vehicleNumber: editVehicleNumber.trim().toUpperCase() || undefined,
+      eWayBillNumber: cleanEway || undefined,
+      placeOfSupply: editPlaceOfSupply.trim() || undefined,
+      reverseCharge: editReverseCharge,
       status: currentBalanceDue <= 0 ? 'paid' : currentReceived > 0 ? 'partially_paid' : editStatus,
       notes: editNotes.trim() || undefined,
       customer: {
@@ -323,6 +383,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       },
       items: editItems,
       extraCharges: editExtraCharges.length > 0 ? editExtraCharges : undefined,
+      roundOff: currentRoundOff,
       totalAmount: currentGrandTotal,
       advanceReceived: currentReceived,
       balanceDue: currentBalanceDue,
@@ -335,19 +396,21 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   // Submit new payment
   const handleRecordPaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (payAmount <= 0) {
+    const cleanAmount = roundCurrency(payAmount);
+    const maxPayable = roundCurrency(currentBalanceDue);
+    if (cleanAmount <= 0) {
       alert('Please enter a payment amount greater than zero.');
       return;
     }
-    if (payAmount > currentBalanceDue) {
-      alert(`Payment amount (₹${payAmount.toLocaleString('en-IN')}) cannot exceed the remaining balance due (₹${currentBalanceDue.toLocaleString('en-IN')}).`);
+    if (cleanAmount > maxPayable) {
+      alert(`Payment amount (₹${cleanAmount.toLocaleString('en-IN')}) cannot exceed the remaining balance due (₹${maxPayable.toLocaleString('en-IN')}).`);
       return;
     }
 
     const newPayment: PaymentRecord = {
       id: `pay-${Date.now()}`,
       date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      amount: payAmount,
+      amount: cleanAmount,
       mode: payMode,
       refNo: payRef.trim() || `REF-${Math.floor(Math.random() * 90000 + 10000)}`,
       notes: payNotes.trim() || 'Milestone payment received',
@@ -384,7 +447,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         targetInvoice.advanceReceived,
         targetInvoice.balanceDue,
         targetInvoice.dueDate,
-        businessProfile.upiId
+        businessProfile.upiId,
+        gstRate
       );
       const res = await sharePdfDocumentViaWhatsApp({
         htmlContent: html,
@@ -438,6 +502,9 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     showBankDetails,
     showPaymentHistory,
     dimensionUnit,
+    gstRate,
+    hsnCode,
+    declaration,
   });
 
   // Effective invoice incorporating live unsaved edits if in edit mode
@@ -447,6 +514,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       ...invoice,
       date: editDate,
       dueDate: editDueDate,
+      vehicleNumber: editVehicleNumber.trim().toUpperCase() || undefined,
+      eWayBillNumber: editEWayBillNumber.trim().toUpperCase() || undefined,
+      placeOfSupply: editPlaceOfSupply.trim() || undefined,
+      reverseCharge: editReverseCharge,
       status: currentBalanceDue <= 0 ? 'paid' : currentReceived > 0 ? 'partially_paid' : editStatus,
       notes: editNotes.trim() || undefined,
       customer: {
@@ -463,6 +534,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       },
       items: editItems,
       extraCharges: editExtraCharges.length > 0 ? editExtraCharges : undefined,
+      roundOff: currentRoundOff,
       totalAmount: currentGrandTotal,
       advanceReceived: currentReceived,
       balanceDue: currentBalanceDue,
@@ -533,21 +605,28 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
             {!isEditing ? (
               <>
                 <button
-                  onClick={() => setIsEditing(true)}
-                  className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  onClick={() => {
+                    if (onEditInvoice) {
+                      onClose();
+                      onEditInvoice(invoice);
+                    } else {
+                      setIsEditing(true);
+                    }
+                  }}
+                  className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   type="button"
                 >
                   <Edit2 className="w-3.5 h-3.5" />
                   <span>Edit Invoice</span>
                 </button>
 
-                {invoice.balanceDue > 0 && (
+                {roundCurrency(invoice.balanceDue) > 0 && (
                   <button
                     onClick={() => {
-                      setPayAmount(invoice.balanceDue);
-                      setIsRecordingPayment(true);
+                      setPayAmount(roundCurrency(invoice.balanceDue));
+                      setIsRecordingPayment((prev) => !prev);
                     }}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
                     type="button"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
@@ -758,6 +837,97 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
           </div>
         )}
 
+        {/* Quick Record Payment Drawer (always visible at top when opened) */}
+        {isRecordingPayment && (
+          <form
+            onSubmit={handleRecordPaymentSubmit}
+            className="p-4 sm:px-6 bg-emerald-50/95 border-b border-emerald-200 space-y-3 shrink-0 no-print animate-in fade-in"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
+                <CreditCard className="w-4 h-4 text-emerald-700" />
+                <span>Record New Client Payment Entry • Balance Due: {formatINR(roundCurrency(invoice.balanceDue))}</span>
+              </span>
+              <button
+                onClick={() => setIsRecordingPayment(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                type="button"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 block mb-0.5">Amount (₹) *</label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  max={roundCurrency(invoice.balanceDue)}
+                  className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono font-bold bg-white"
+                  value={payAmount || ''}
+                  onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-0.5">Payment Mode</label>
+                <select
+                  className="w-full h-8 px-2 rounded border border-slate-300 bg-white font-bold"
+                  value={payMode}
+                  onChange={(e: any) => setPayMode(e.target.value)}
+                >
+                  <option value="UPI">UPI</option>
+                  <option value="NEFT">NEFT / NetBanking</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Cheque">Cheque</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-0.5">UTR / Cheque Ref</label>
+                <input
+                  type="text"
+                  placeholder="e.g. UPI8291039"
+                  className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono bg-white"
+                  value={payRef}
+                  onChange={(e) => setPayRef(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-0.5">Milestone / Remarks</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 40% On Dispatch"
+                  className="w-full h-8 px-2.5 rounded border border-slate-300 bg-white"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsRecordingPayment(false)}
+                className="h-7 px-3 rounded bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="h-7 px-4 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs flex items-center gap-1 cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                <span>Save Payment</span>
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Scrollable Invoice Sheet Body */}
         <div className="p-6 overflow-y-auto space-y-6 text-slate-800 text-xs">
           {/* Official Tax Invoice Sheet Card */}
@@ -793,10 +963,21 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <div className="flex flex-col text-right text-[11px] text-slate-600 font-mono mt-1 space-y-0.5">
                     <span>Invoice Date: <strong>{invoice.date}</strong></span>
                     <span>Due Date: <strong>{invoice.dueDate}</strong></span>
+                    <span>
+                      Place of Supply:{' '}
+                      <strong>
+                        {invoice.placeOfSupply ||
+                          resolvePlaceOfSupply(invoice.customer.shippingState || businessProfile.state, invoice.customer.gstin || businessProfile.gstin) ||
+                          'N/A'}
+                      </strong>
+                    </span>
+                    {invoice.vehicleNumber && <span>Vehicle No.: <strong>{invoice.vehicleNumber}</strong></span>}
+                    {invoice.eWayBillNumber && <span>E-Way Bill No.: <strong>{invoice.eWayBillNumber}</strong></span>}
+                    <span>Reverse Charge: <strong>{invoice.reverseCharge ? 'Yes' : 'No'}</strong></span>
                     {invoice.quoteNumber && <span>Quote Ref: <strong>{invoice.quoteNumber}</strong></span>}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 mt-2 text-left">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2 text-left">
                     <div>
                       <label className="text-[10px] font-bold text-slate-500 block">Invoice Date</label>
                       <input
@@ -814,6 +995,76 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                         value={dateStringToIso(editDueDate)}
                         onChange={(e) => setEditDueDate(e.target.value)}
                       />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block">Vehicle No.</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. UP16 AB 1234"
+                        className="h-7 px-2 border border-slate-300 rounded font-mono text-[11px] font-bold uppercase w-32 bg-white"
+                        value={editVehicleNumber}
+                        onChange={(e) => setEditVehicleNumber(e.target.value.toUpperCase())}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block">E-Way Bill No.</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        placeholder="12-digit EWB No."
+                        className={`h-7 px-2 border rounded font-mono text-[11px] font-bold w-32 bg-white ${
+                          editEWayBillNumber.trim() && !isValidEWayBillNumber(editEWayBillNumber)
+                            ? 'border-red-500 text-red-700'
+                            : 'border-slate-300'
+                        }`}
+                        value={editEWayBillNumber}
+                        onChange={(e) => setEditEWayBillNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block">Place of Supply</label>
+                      <select
+                        className="h-7 px-2 border border-slate-300 rounded text-[11px] font-semibold w-40 bg-white"
+                        value={
+                          resolvePlaceOfSupply(editPlaceOfSupply) ||
+                          editPlaceOfSupply ||
+                          resolvePlaceOfSupply(
+                            invoice.customer.shippingState || businessProfile.state,
+                            invoice.customer.gstin || businessProfile.gstin
+                          ) ||
+                          ''
+                        }
+                        onChange={(e) => setEditPlaceOfSupply(e.target.value)}
+                      >
+                        <option value="">Select State of Supply...</option>
+                        {Boolean(
+                          (resolvePlaceOfSupply(editPlaceOfSupply) || editPlaceOfSupply) &&
+                            !PLACE_OF_SUPPLY_OPTIONS.some(
+                              (o) => o.label === (resolvePlaceOfSupply(editPlaceOfSupply) || editPlaceOfSupply)
+                            )
+                        ) && (
+                          <option value={resolvePlaceOfSupply(editPlaceOfSupply) || editPlaceOfSupply}>
+                            {resolvePlaceOfSupply(editPlaceOfSupply) || editPlaceOfSupply}
+                          </option>
+                        )}
+                        {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.label}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block">Reverse Charge</label>
+                      <select
+                        className="h-7 px-2 border border-slate-300 rounded text-[11px] font-bold w-32 bg-white"
+                        value={editReverseCharge ? 'yes' : 'no'}
+                        onChange={(e) => setEditReverseCharge(e.target.value === 'yes')}
+                      >
+                        <option value="no">No</option>
+                        <option value="yes">Yes (RCM)</option>
+                      </select>
                     </div>
                   </div>
                 )}
@@ -1034,11 +1285,19 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               </div>
 
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                <datalist id="invoice-detail-hsn-list">
+                  {COMMON_HSN_CODES.map((entry) => (
+                    <option key={entry.code} value={entry.code}>
+                      {entry.code} — {entry.label}
+                    </option>
+                  ))}
+                </datalist>
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-100 text-slate-600 font-semibold uppercase text-[10.5px] border-b border-slate-200">
                       <th className="py-2.5 px-3 w-10 text-center">#</th>
                       <th className="py-2.5 px-3">Description &amp; UPVC Typology</th>
+                      <th className="py-2.5 px-3">HSN / SAC</th>
                       <th className="py-2.5 px-3">Dimensions</th>
                       <th className="py-2.5 px-3 text-center">Qty</th>
                       <th className="py-2.5 px-3 text-right">Area (Sq.Ft)</th>
@@ -1076,6 +1335,29 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                                 onChange={(e) => handleUpdateItemField(idx, 'locationTag', e.target.value)}
                               />
                             </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-xs text-slate-700 whitespace-nowrap">
+                          {!isEditing ? (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[11px]">
+                              {item.hsnCode || hsnCode}
+                            </span>
+                          ) : (
+                            <input
+                              type="text"
+                              list="invoice-detail-hsn-list"
+                              maxLength={8}
+                              placeholder={hsnCode}
+                              className="h-6 w-24 px-1.5 border border-slate-300 rounded font-mono text-[11px] font-bold"
+                              value={item.hsnCode ?? hsnCode}
+                              onChange={(e) =>
+                                handleUpdateItemField(
+                                  idx,
+                                  'hsnCode',
+                                  e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8)
+                                )
+                              }
+                            />
                           )}
                         </td>
                         <td className="py-3 px-3 font-mono font-medium text-slate-700 whitespace-nowrap">
@@ -1166,27 +1448,57 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     <span>Additional Charges &amp; Transportation ({editExtraCharges.length})</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleAddExtraCharge('Transportation / Freight', 1500)}
-                      className="px-2 py-1 rounded bg-white hover:bg-amber-50 text-amber-800 text-[11px] font-semibold border border-amber-300 transition-colors"
-                    >
-                      + Freight (₹1,500)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddExtraCharge('Loading & Unloading', 800)}
-                      className="px-2 py-1 rounded bg-white hover:bg-amber-50 text-amber-800 text-[11px] font-semibold border border-amber-300 transition-colors"
-                    >
-                      + Loading (₹800)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddExtraCharge('Crane / Hoisting Lifting', 2500)}
-                      className="px-2 py-1 rounded bg-white hover:bg-amber-50 text-amber-800 text-[11px] font-semibold border border-amber-300 transition-colors"
-                    >
-                      + Crane (₹2,500)
-                    </button>
+                    {(() => {
+                      const hasFreight = editExtraCharges.some(
+                        (c) => c.label.trim().toLowerCase() === 'transportation / freight'
+                      );
+                      const hasLoading = editExtraCharges.some(
+                        (c) => c.label.trim().toLowerCase() === 'loading & unloading'
+                      );
+                      const hasCrane = editExtraCharges.some(
+                        (c) => c.label.trim().toLowerCase() === 'crane / hoisting lifting'
+                      );
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            disabled={hasFreight}
+                            onClick={() => handleAddExtraCharge('Transportation / Freight', 1500)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                              hasFreight
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                                : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            {hasFreight ? '✓ Freight Added' : '+ Freight (₹1,500)'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={hasLoading}
+                            onClick={() => handleAddExtraCharge('Loading & Unloading', 800)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                              hasLoading
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                                : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            {hasLoading ? '✓ Loading Added' : '+ Loading (₹800)'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={hasCrane}
+                            onClick={() => handleAddExtraCharge('Crane / Hoisting Lifting', 2500)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                              hasCrane
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                                : 'bg-white hover:bg-amber-50 text-amber-800 border-amber-300'
+                            }`}
+                          >
+                            {hasCrane ? '✓ Crane Added' : '+ Crane (₹2,500)'}
+                          </button>
+                        </>
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => setShowAddChargeForm(!showAddChargeForm)}
@@ -1235,9 +1547,16 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                           <span>{charge.label}</span>
                         </span>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-slate-900">
-                            ₹{charge.amount.toLocaleString('en-IN')}
-                          </span>
+                          <div className="flex items-center gap-1 bg-white border border-slate-300 rounded px-1.5 h-6">
+                            <span className="font-mono text-[10px] text-slate-400">₹</span>
+                            <input
+                              type="number"
+                              min="0"
+                              className="w-20 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
+                              value={charge.amount || ''}
+                              onChange={(e) => handleUpdateExtraChargeAmount(charge.id, parseFloat(e.target.value) || 0)}
+                            />
+                          </div>
                           <button
                             type="button"
                             onClick={() => handleRemoveExtraCharge(charge.id)}
@@ -1349,18 +1668,39 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   {isIntraState ? (
                     <>
                       <div className="flex justify-between items-center text-slate-600">
-                        <span>CGST (9.0%):</span>
+                        <span>CGST ({(gstRate / 2).toFixed(1)}%):</span>
                         <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst / 2)}</span>
                       </div>
                       <div className="flex justify-between items-center text-slate-600">
-                        <span>SGST (9.0%):</span>
+                        <span>SGST ({(gstRate / 2).toFixed(1)}%):</span>
                         <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst / 2)}</span>
                       </div>
                     </>
                   ) : (
                     <div className="flex justify-between items-center text-slate-600">
-                      <span>IGST (18.0% Integrated):</span>
+                      <span>IGST ({gstRate.toFixed(1)}% Integrated):</span>
                       <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst)}</span>
+                    </div>
+                  )}
+
+                  {(isEditing || currentRoundOff !== 0) && (
+                    <div className="flex justify-between items-center text-slate-600 pt-1 border-t border-dashed border-slate-200">
+                      {isEditing ? (
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={editAutoRoundOff}
+                            onChange={(e) => setEditAutoRoundOff(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                          />
+                          <span>Round Off (Nearest ₹1):</span>
+                        </label>
+                      ) : (
+                        <span>Round Off:</span>
+                      )}
+                      <span className="font-mono font-semibold text-slate-800">
+                        {isEditing && !editAutoRoundOff ? 'Off' : formatRoundOff(currentRoundOff)}
+                      </span>
                     </div>
                   )}
 
@@ -1386,6 +1726,24 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               </div>
             </div>
 
+            {/* Amount in Words & Statutory GST Declaration */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                <span className="font-bold text-[10.5px] text-slate-500 uppercase tracking-wide block mb-1">
+                  Amount Chargeable (in ₹ / Words)
+                </span>
+                <span className="font-semibold text-slate-900">
+                  {numberToIndianCurrencyWords(currentGrandTotal)}
+                </span>
+              </div>
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                <span className="font-bold text-[10.5px] text-slate-500 uppercase tracking-wide block mb-1">
+                  Declaration
+                </span>
+                <span className="text-slate-700 leading-relaxed">{declaration}</span>
+              </div>
+            </div>
+
             {/* Payments & Milestones Log */}
             <div className="pt-4 border-t border-slate-200">
               <div className="flex items-center justify-between pb-2 mb-2">
@@ -1396,13 +1754,13 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   </h4>
                 </div>
 
-                {invoice.balanceDue > 0 && !isRecordingPayment && (
+                {roundCurrency(invoice.balanceDue) > 0 && !isRecordingPayment && (
                   <button
                     onClick={() => {
-                      setPayAmount(invoice.balanceDue);
+                      setPayAmount(roundCurrency(invoice.balanceDue));
                       setIsRecordingPayment(true);
                     }}
-                    className="h-7 px-2.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1 transition-colors"
+                    className="h-7 px-2.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
                     type="button"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1465,96 +1823,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Quick Record Payment Drawer inside Invoice */}
-            {isRecordingPayment && (
-              <form
-                onSubmit={handleRecordPaymentSubmit}
-                className="p-4 bg-emerald-50/80 rounded-xl border border-emerald-200 space-y-3 animate-in fade-in"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
-                    <CreditCard className="w-4 h-4 text-emerald-700" />
-                    <span>Record New Client Payment Entry</span>
-                  </span>
-                  <button
-                    onClick={() => setIsRecordingPayment(false)}
-                    className="text-slate-400 hover:text-slate-700 p-1"
-                    type="button"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-0.5">Amount (₹) *</label>
-                    <input
-                      type="number"
-                      required
-                      min="1"
-                      max={invoice.balanceDue}
-                      className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono font-bold bg-white"
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-0.5">Payment Mode</label>
-                    <select
-                      className="w-full h-8 px-2 rounded border border-slate-300 bg-white font-bold"
-                      value={payMode}
-                      onChange={(e: any) => setPayMode(e.target.value)}
-                    >
-                      <option value="UPI">UPI</option>
-                      <option value="NEFT">NEFT / NetBanking</option>
-                      <option value="Cash">Cash</option>
-                      <option value="Cheque">Cheque</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-0.5">UTR / Cheque Ref</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. UPI8291039"
-                      className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono bg-white"
-                      value={payRef}
-                      onChange={(e) => setPayRef(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-0.5">Milestone / Remarks</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 40% On Dispatch"
-                      className="w-full h-8 px-2.5 rounded border border-slate-300 bg-white"
-                      value={payNotes}
-                      onChange={(e) => setPayNotes(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setIsRecordingPayment(false)}
-                    className="h-7 px-3 rounded bg-white border border-slate-300 text-slate-700 text-xs font-bold"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="h-7 px-4 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs flex items-center gap-1"
-                  >
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                    <span>Save Payment</span>
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
         </div>
       </div>
