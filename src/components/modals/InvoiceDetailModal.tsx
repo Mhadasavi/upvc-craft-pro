@@ -24,6 +24,12 @@ import {
   generateInvoicePrintHtml,
 } from '../../utils/printDocument';
 import {
+  downloadPdfFile,
+  invokeNativePdfShare,
+  preloadPdfEngine,
+  sharePdfDocumentViaWhatsApp,
+} from '../../utils/pdfShare';
+import {
   X,
   Printer,
   Download,
@@ -45,6 +51,7 @@ import {
   Crown,
   Truck,
   FileText,
+  Loader2,
 } from 'lucide-react';
 
 interface InvoiceDetailModalProps {
@@ -350,23 +357,73 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     setIsRecordingPayment(false);
   };
 
-  // WhatsApp share
-  const handleSendWhatsApp = () => {
-    const cleanPhone = invoice.customer.mobile.replace(/[^0-9]/g, '');
-    const msg = generateInvoiceWhatsAppMessage(
-      businessProfile.shopName,
-      invoice.invoiceNumber,
-      invoice.customer.companyName
-        ? `${invoice.customer.companyName} (${invoice.customer.name})`
-        : invoice.customer.name,
-      invoice.totalAmount,
-      invoice.advanceReceived,
-      invoice.balanceDue,
-      invoice.dueDate,
-      businessProfile.upiId
-    );
-    const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
-    window.open(waUrl, '_blank');
+  // WhatsApp PDF share
+  const [isSharingPdf, setIsSharingPdf] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [readyPdfFile, setReadyPdfFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (isOpen) preloadPdfEngine();
+  }, [isOpen]);
+
+  const handleSendWhatsApp = async () => {
+    if (isSharingPdf) return;
+    setIsSharingPdf(true);
+    setShareFeedback(null);
+    setReadyPdfFile(null);
+    try {
+      const targetInvoice = getEffectiveInvoice();
+      const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
+      const msg = generateInvoiceWhatsAppMessage(
+        businessProfile.shopName,
+        targetInvoice.invoiceNumber,
+        targetInvoice.customer.companyName
+          ? `${targetInvoice.customer.companyName} (${targetInvoice.customer.name})`
+          : targetInvoice.customer.name,
+        targetInvoice.totalAmount,
+        targetInvoice.advanceReceived,
+        targetInvoice.balanceDue,
+        targetInvoice.dueDate,
+        businessProfile.upiId
+      );
+      const res = await sharePdfDocumentViaWhatsApp({
+        htmlContent: html,
+        customerName: targetInvoice.customer.companyName || targetInvoice.customer.name,
+        docNumber: targetInvoice.invoiceNumber,
+        customerPhone: targetInvoice.customer.mobile,
+        encodedWhatsappMessage: msg,
+      });
+      if (res.status === 'needs_gesture' && res.pdfFile) {
+        setReadyPdfFile(res.pdfFile);
+        setShareFeedback(res.message);
+      } else if (res.status !== 'cancelled') {
+        setShareFeedback(res.message);
+        setTimeout(() => setShareFeedback(null), 7000);
+      }
+    } catch (err: any) {
+      setShareFeedback(err?.message || 'Failed to generate invoice PDF.');
+    } finally {
+      setIsSharingPdf(false);
+    }
+  };
+
+  const handleInstantTapShare = async () => {
+    if (!readyPdfFile) return;
+    try {
+      const status = await invokeNativePdfShare(readyPdfFile);
+      if (status === 'shared') {
+        setShareFeedback(`Shared ${readyPdfFile.name} via share sheet.`);
+        setReadyPdfFile(null);
+      } else if (status === 'unsupported') {
+        downloadPdfFile(readyPdfFile, readyPdfFile.name);
+        setShareFeedback(`Downloaded ${readyPdfFile.name} — attach it in WhatsApp.`);
+        setReadyPdfFile(null);
+      }
+    } catch {
+      downloadPdfFile(readyPdfFile, readyPdfFile.name);
+      setShareFeedback(`Downloaded ${readyPdfFile.name} — attach it in WhatsApp.`);
+      setReadyPdfFile(null);
+    }
   };
 
   const [selectedTemplate, setSelectedTemplate] = useState<InvoicePrintTemplate>('standard');
@@ -500,12 +557,17 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
                 <button
                   onClick={handleSendWhatsApp}
-                  className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                  disabled={isSharingPdf}
+                  className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   type="button"
-                  title="Send Invoice Summary via WhatsApp"
+                  title="Generate Invoice PDF and share via WhatsApp"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">WhatsApp</span>
+                  {isSharingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <MessageSquare className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{isSharingPdf ? 'PDF...' : 'WhatsApp PDF'}</span>
                 </button>
 
                 <button
@@ -636,6 +698,33 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 />
                 <span>Payment History</span>
               </label>
+            </div>
+          </div>
+        )}
+
+        {shareFeedback && (
+          <div className="mx-4 sm:mx-6 mt-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 no-print">
+            <span>{shareFeedback}</span>
+            <div className="flex items-center gap-2">
+              {readyPdfFile && (
+                <button
+                  type="button"
+                  onClick={handleInstantTapShare}
+                  className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Send PDF Now
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShareFeedback(null);
+                  setReadyPdfFile(null);
+                }}
+                className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+              >
+                ✕
+              </button>
             </div>
           </div>
         )}

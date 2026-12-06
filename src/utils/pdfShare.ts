@@ -1,0 +1,254 @@
+import { buildDocumentBaseTitle } from './printDocument';
+
+export interface SharePdfWhatsAppParams {
+  htmlContent: string;
+  customerName?: string;
+  docNumber: string;
+  customerPhone?: string;
+  encodedWhatsappMessage: string;
+}
+
+export interface SharePdfWhatsAppResult {
+  status: 'shared' | 'downloaded_and_opened' | 'needs_gesture' | 'cancelled';
+  filename: string;
+  message: string;
+  pdfFile?: File;
+}
+
+/**
+ * Warm up lazy PDF dependencies so the user tap gesture doesn't expire
+ * waiting for module downloads on mobile browsers.
+ */
+export function preloadPdfEngine(): void {
+  void import('html2canvas');
+  void import('jspdf');
+}
+
+function waitForImages(doc: Document): Promise<void> {
+  const images = Array.from(doc.querySelectorAll('img'));
+  if (images.length === 0) return Promise.resolve();
+  return Promise.all(
+    images.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          if (img.complete) {
+            resolve();
+            return;
+          }
+          const done = () => resolve();
+          img.addEventListener('load', done, { once: true });
+          img.addEventListener('error', done, { once: true });
+          setTimeout(done, 2500);
+        })
+    )
+  ).then(() => undefined);
+}
+
+function fixSvgDimensionsForCanvas(doc: Document): void {
+  const svgs = Array.from(doc.querySelectorAll('svg'));
+  svgs.forEach((svg) => {
+    const rect = svg.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      svg.setAttribute('width', `${Math.round(rect.width)}`);
+      svg.setAttribute('height', `${Math.round(rect.height)}`);
+    }
+  });
+}
+
+/**
+ * Render self-contained printable HTML into a clean multi-page A4 PDF File.
+ * Uses an isolated hidden iframe so Tailwind CSS v4 oklch() variables from the
+ * parent app never interfere with html2canvas.
+ */
+export async function generatePdfFileFromHtml(
+  htmlContent: string,
+  customerName: string | undefined,
+  docNumber: string
+): Promise<File> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas'),
+    import('jspdf'),
+  ]);
+
+  const baseTitle = buildDocumentBaseTitle(customerName, docNumber);
+  const pdfFilename = `${baseTitle}.pdf`;
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.left = '-10000px';
+  iframe.style.top = '0';
+  iframe.style.width = '794px';
+  iframe.style.height = '1123px';
+  iframe.style.border = '0';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
+  document.body.appendChild(iframe);
+
+  try {
+    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!iframeDoc) {
+      throw new Error('Could not initialize PDF render frame.');
+    }
+
+    const cleanHtml = htmlContent.replace(
+      '</head>',
+      '<style>.no-print{display:none!important;} body{margin:0;padding:20px 24px;background:#ffffff;width:794px;box-sizing:border-box;}</style></head>'
+    );
+
+    iframeDoc.open();
+    iframeDoc.write(cleanHtml);
+    iframeDoc.close();
+
+    await waitForImages(iframeDoc);
+    await new Promise((r) => setTimeout(r, 80));
+    fixSvgDimensionsForCanvas(iframeDoc);
+
+    const targetHeight = Math.max(iframeDoc.body.scrollHeight, 100);
+    const canvas = await html2canvas(iframeDoc.body, {
+      scale: 2,
+      useCORS: true,
+      allowTaint: true,
+      backgroundColor: '#ffffff',
+      width: 794,
+      height: targetHeight,
+      windowWidth: 794,
+    });
+
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+
+    const pageWidthMm = pdf.internal.pageSize.getWidth();
+    const pageHeightMm = pdf.internal.pageSize.getHeight();
+    const imgWidthMm = pageWidthMm;
+    const totalImgHeightMm = (canvas.height * imgWidthMm) / canvas.width;
+    const imgData = canvas.toDataURL('image/jpeg', 0.94);
+
+    let remainingHeightMm = totalImgHeightMm;
+    let yOffsetMm = 0;
+
+    pdf.addImage(imgData, 'JPEG', 0, yOffsetMm, imgWidthMm, totalImgHeightMm, undefined, 'FAST');
+    remainingHeightMm -= pageHeightMm;
+
+    while (remainingHeightMm > 1) {
+      yOffsetMm -= pageHeightMm;
+      pdf.addPage();
+      pdf.addImage(imgData, 'JPEG', 0, yOffsetMm, imgWidthMm, totalImgHeightMm, undefined, 'FAST');
+      remainingHeightMm -= pageHeightMm;
+    }
+
+    const blob = pdf.output('blob');
+    return new File([blob], pdfFilename, { type: 'application/pdf' });
+  } finally {
+    if (iframe.parentNode) {
+      iframe.parentNode.removeChild(iframe);
+    }
+  }
+}
+
+export function downloadPdfFile(file: Blob, filename: string): void {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+/**
+ * Synchronously invokes navigator.share({ files }) directly inside a user tap handler
+ * so mobile browsers never reject due to expired transient activation.
+ */
+export async function invokeNativePdfShare(pdfFile: File): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  const canShareFiles =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [pdfFile] });
+
+  if (!canShareFiles) return 'unsupported';
+
+  try {
+    await navigator.share({
+      files: [pdfFile],
+      title: pdfFile.name.replace(/\.pdf$/i, ''),
+    });
+    return 'shared';
+  } catch (err: any) {
+    if (err?.name === 'AbortError') return 'cancelled';
+    throw err;
+  }
+}
+
+/**
+ * Generates a real PDF File for the document and shares it via:
+ * 1. Native OS Share Sheet (`navigator.share({ files })`) on HTTPS mobile / supported browsers so WhatsApp receives the PDF attachment directly.
+ * 2. If the browser's user-gesture timer expired during async PDF rendering (`NotAllowedError`), returns `needs_gesture` with `pdfFile` so the UI can show a 1-tap instant Share button.
+ * 3. On HTTP LAN origins or desktop browsers without file-sharing support, downloads `{DocNo}_{Customer}.pdf` and opens WhatsApp chat (`wa.me`).
+ */
+export async function sharePdfDocumentViaWhatsApp(
+  params: SharePdfWhatsAppParams
+): Promise<SharePdfWhatsAppResult> {
+  const { htmlContent, customerName, docNumber, customerPhone, encodedWhatsappMessage } = params;
+  const pdfFile = await generatePdfFileFromHtml(htmlContent, customerName, docNumber);
+
+  const canShareFiles =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    typeof navigator.canShare === 'function' &&
+    navigator.canShare({ files: [pdfFile] });
+
+  if (canShareFiles) {
+    try {
+      await navigator.share({
+        files: [pdfFile],
+        title: pdfFile.name.replace(/\.pdf$/i, ''),
+      });
+      return {
+        status: 'shared',
+        filename: pdfFile.name,
+        message: `Shared ${pdfFile.name} via share sheet.`,
+      };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return {
+          status: 'cancelled',
+          filename: pdfFile.name,
+          message: 'Share cancelled.',
+        };
+      }
+      if (err?.name === 'NotAllowedError') {
+        return {
+          status: 'needs_gesture',
+          filename: pdfFile.name,
+          pdfFile,
+          message: `PDF "${pdfFile.name}" is ready — tap "Send PDF Now" below to attach it in WhatsApp.`,
+        };
+      }
+    }
+  }
+
+  downloadPdfFile(pdfFile, pdfFile.name);
+
+  const cleanPhone = (customerPhone || '').replace(/[^0-9]/g, '');
+  const waUrl =
+    cleanPhone.length >= 10
+      ? `https://wa.me/${cleanPhone}?text=${encodedWhatsappMessage}`
+      : `https://wa.me/?text=${encodedWhatsappMessage}`;
+  window.open(waUrl, '_blank');
+
+  const isInsecureOrigin = typeof window !== 'undefined' && !window.isSecureContext;
+  return {
+    status: 'downloaded_and_opened',
+    filename: pdfFile.name,
+    pdfFile,
+    message: isInsecureOrigin
+      ? `PDF "${pdfFile.name}" downloaded. Direct file sharing on mobile requires HTTPS (open via https:// or attach the downloaded PDF in WhatsApp).`
+      : `PDF "${pdfFile.name}" downloaded — attach or drag it into the opened WhatsApp chat.`,
+  };
+}
