@@ -1013,7 +1013,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-blue-900 text-[11px]">
-                <strong>Note:</strong> Under GST laws in India, uPVC and Aluminium windows &amp; doors are classified under <strong>HSN 7610</strong> and standard GST is 18% (9% CGST + 9% SGST for intra-state, or 18% IGST for inter-state transactions).
+                <strong>Note:</strong> Under Indian GST rules, <strong>uPVC windows &amp; doors</strong> use <strong>HSN 39252000</strong> and <strong>Aluminium windows &amp; doors</strong> use <strong>HSN 76101000</strong> (both 18% GST). You can also customize individual item HSN/SAC codes directly on mixed-item invoices.
               </div>
             </div>
           </div>

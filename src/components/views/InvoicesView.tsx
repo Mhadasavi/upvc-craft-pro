@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BusinessProfile, Invoice, PaymentRecord } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { formatINR, roundCurrency } from '../../utils/calculations';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
 import {
   buildDocumentFilename,
@@ -38,7 +38,11 @@ interface InvoicesViewProps {
   onUpdateInvoice: (invoice: Invoice) => void;
   onDeleteInvoice: (invoiceId: string) => void;
   onDuplicateInvoice: (invoice: Invoice) => void;
+  onEditInvoice?: (invoice: Invoice) => void;
   onOpenCreateInvoice?: () => void;
+  gstRate?: number;
+  hsnCode?: string;
+  declaration?: string;
 }
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
@@ -52,7 +56,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   onUpdateInvoice,
   onDeleteInvoice,
   onDuplicateInvoice,
+  onEditInvoice,
   onOpenCreateInvoice,
+  gstRate = 18,
+  hsnCode = '39252000',
+  declaration,
 }) => {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [openInEditMode, setOpenInEditMode] = useState<boolean>(false);
@@ -115,19 +123,22 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const handleOpenRecordPayment = (inv: Invoice, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setQuickPayInvoice(inv);
-    setPayAmount(inv.balanceDue);
+    setPayAmount(roundCurrency(inv.balanceDue));
     setPayRef('');
     setPayNotes('');
   };
 
   const handleSubmitQuickPayment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickPayInvoice || payAmount <= 0) return;
+    if (!quickPayInvoice) return;
+    const cleanAmount = roundCurrency(payAmount);
+    const maxPayable = roundCurrency(quickPayInvoice.balanceDue);
+    if (cleanAmount <= 0 || cleanAmount > maxPayable) return;
 
     const newPay: PaymentRecord = {
       id: `pay-${Date.now()}`,
       date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      amount: payAmount,
+      amount: cleanAmount,
       mode: payMode,
       refNo: payRef || `REF-${Math.floor(Math.random() * 90000 + 10000)}`,
       notes: payNotes || 'Payment received against invoice',
@@ -139,7 +150,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
   const handleQuickPrint = (inv: Invoice, e: React.MouseEvent) => {
     e.stopPropagation();
-    const html = generateInvoicePrintHtml(inv, businessProfile);
+    const html = generateInvoicePrintHtml(inv, businessProfile, undefined, { gstRate, hsnCode, declaration });
     printDocument(
       html,
       buildDocumentFilename(inv.customer.companyName || inv.customer.name, inv.invoiceNumber)
@@ -351,9 +362,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
                         {/* Edit Invoice Button */}
                         <button
-                          onClick={() => {
-                            setSelectedInvoice(inv);
-                            setOpenInEditMode(true);
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onEditInvoice) {
+                              onEditInvoice(inv);
+                            } else {
+                              setSelectedInvoice(inv);
+                              setOpenInEditMode(true);
+                            }
                           }}
                           className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                           type="button"
@@ -458,7 +474,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           onAddPayment={onAddPayment}
           onDeletePayment={onDeletePayment}
           onDuplicateInvoice={onDuplicateInvoice}
+          onEditInvoice={
+            onEditInvoice
+              ? (inv) => {
+                  setSelectedInvoice(null);
+                  setOpenInEditMode(false);
+                  onEditInvoice(inv);
+                }
+              : undefined
+          }
           initialEditMode={openInEditMode}
+          gstRate={gstRate}
+          hsnCode={hsnCode}
+          declaration={declaration}
         />
       )}
 
@@ -529,7 +557,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               <div className="p-3 bg-blue-50/70 rounded-xl border border-blue-200/60 flex justify-between items-center">
                 <span className="text-slate-700 font-medium">Outstanding Balance Due:</span>
                 <span className="font-mono text-base font-bold text-amber-800">
-                  {formatINR(quickPayInvoice.balanceDue)}
+                  {formatINR(roundCurrency(quickPayInvoice.balanceDue))}
                 </span>
               </div>
 
@@ -538,10 +566,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 <input
                   type="number"
                   required
-                  min="1"
-                  max={quickPayInvoice.balanceDue}
+                  min="0.01"
+                  step="0.01"
+                  max={roundCurrency(quickPayInvoice.balanceDue)}
                   className="w-full h-10 px-3 rounded-lg border border-slate-300 font-mono text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  value={payAmount}
+                  value={payAmount || ''}
                   onChange={(e) => setPayAmount(parseFloat(e.target.value) || 0)}
                 />
               </div>

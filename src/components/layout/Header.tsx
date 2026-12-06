@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { NavTab } from './Sidebar';
 import { Customer, Invoice, Quotation } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR } from '../../utils/calculations';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
 import { getScopedKey } from '../../utils/storage';
@@ -57,6 +57,7 @@ interface HeaderProps {
   userEmail?: string;
   userRole?: 'super_admin' | 'user';
   onSignOut?: () => void;
+  gstRate?: number;
 }
 
 interface NotificationItem {
@@ -96,6 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
   userEmail,
   userRole,
   onSignOut,
+  gstRate = 18,
 }) => {
   const [showRateInfoModal, setShowRateInfoModal] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -151,7 +153,7 @@ export const Header: React.FC<HeaderProps> = ({
       .slice(0, 4)
       .forEach((q) => {
         const sub = q.items.reduce((s, i) => s + i.itemTotal, 0);
-        const grand = sub * 1.18;
+        const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff));
         list.push({
           id: `quote-${q.id}`,
           category: 'quote',
@@ -433,7 +435,7 @@ export const Header: React.FC<HeaderProps> = ({
                           </span>
                           {matchedQuotes.map((q) => {
                             const subtotal = q.items.reduce((acc, i) => acc + i.itemTotal, 0);
-                            const grand = subtotal * 1.18;
+                            const { grandTotal: grand } = computeGstTotals(subtotal, gstRate, Boolean(q.autoRoundOff));
                             return (
                               <button
                                 key={q.id}

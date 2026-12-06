@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Customer, Invoice, Quotation } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR } from '../../utils/calculations';
 import {
   X,
   Building,
@@ -35,6 +35,7 @@ interface CustomerDetailModalProps {
   onStartQuoteForCustomer?: (customer: Customer) => void;
   onOpenQuote?: (quote: Quotation) => void;
   onOpenInvoice?: (invoice: Invoice) => void;
+  gstRate?: number;
 }
 
 export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
@@ -49,6 +50,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   onStartQuoteForCustomer,
   onOpenQuote,
   onOpenInvoice,
+  gstRate = 18,
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [activeTab, setActiveTab] = useState<'overview' | 'quotations' | 'invoices'>('overview');
@@ -105,7 +107,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   // Financial statistics
   const totalQuotedValue = customerQuotes.reduce((acc, q) => {
     const sub = q.items.reduce((s, i) => s + i.itemTotal, 0);
-    return acc + sub * 1.18;
+    return acc + computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff)).grandTotal;
   }, 0);
 
   const totalInvoicedValue = customerInvoices.reduce((acc, inv) => acc + inv.totalAmount, 0);
@@ -132,7 +134,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       companyName: companyName.trim() || undefined,
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address',
-      city: city.trim() || 'Pune',
+      city: city.trim(),
       gstin: gstin.trim() || undefined,
       email: email.trim() || undefined,
       shippingAddress: sameAsBilling ? address.trim() : (shippingAddress.trim() || address.trim()),
@@ -618,7 +620,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                         <tbody className="divide-y divide-slate-100 font-medium">
                           {customerQuotes.map((q) => {
                             const sub = q.items.reduce((s, i) => s + i.itemTotal, 0);
-                            const grand = sub * 1.18;
+                            const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(q.autoRoundOff));
                             return (
                               <tr key={q.id} className="hover:bg-slate-50 transition-colors">
                                 <td className="py-2.5 px-3 font-mono font-bold text-blue-700">{q.quoteNumber}</td>

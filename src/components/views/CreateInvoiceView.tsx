@@ -1,17 +1,37 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BusinessProfile,
   Customer,
   ExtraCharge,
   Invoice,
+  InvoiceSettings,
+  MeasurementUnit,
   PaymentRecord,
+  ProductCategory,
+  ProductTypologyId,
   Quotation,
   QuotationItem,
+  RateSheetItem,
 } from '../../types';
-import { formatINR, getNextInvoiceNumber, dateStringToIso, isoToDisplayDate } from '../../utils/calculations';
+import { INITIAL_RATE_SHEET } from '../../data/initialData';
+import {
+  formatINR,
+  formatRoundOff,
+  getNextInvoiceNumber,
+  dateStringToIso,
+  isoToDisplayDate,
+  computeGstTotals,
+  roundCurrency,
+  calculateAreaSqFt,
+  numberToIndianCurrencyWords,
+} from '../../utils/calculations';
 import {
   lookupGstDetails,
   parseGstinStructure,
+  resolvePlaceOfSupply,
+  isValidEWayBillNumber,
+  PLACE_OF_SUPPLY_OPTIONS,
+  COMMON_HSN_CODES,
   saveCustomGstDetails,
   KNOWN_GST_DATABASE,
 } from '../../utils/gstLookup';
@@ -25,130 +45,236 @@ import {
   Printer,
   Sparkles,
   ArrowRight,
+  ArrowLeft,
   ShieldCheck,
   CreditCard,
   FileCheck,
   Truck,
   FileText,
+  Calendar,
+  Clock,
+  Lock,
+  Send,
+  MapPin,
+  Phone,
+  Package,
 } from 'lucide-react';
 
+type InvoiceDimensionUnit = 'in' | 'mm' | 'cm' | 'ft';
+
+function dimToInches(value: number, unit: InvoiceDimensionUnit): number {
+  if (isNaN(value) || value <= 0) return 0;
+  switch (unit) {
+    case 'in':
+      return value;
+    case 'mm':
+      return Math.round((value / 25.4) * 100) / 100;
+    case 'cm':
+      return Math.round((value / 2.54) * 100) / 100;
+    case 'ft':
+      return Math.round(value * 12 * 100) / 100;
+  }
+}
+
+function formatInvoiceDimensionText(width: number, height: number, unit: InvoiceDimensionUnit): string {
+  switch (unit) {
+    case 'in':
+      return `${width}" × ${height}"`;
+    case 'mm':
+      return `${width} × ${height} mm`;
+    case 'cm':
+      return `${width} × ${height} cm`;
+    case 'ft':
+      return `${width} × ${height} ft`;
+  }
+}
+
 interface CreateInvoiceViewProps {
+  initialInvoice?: Invoice | null;
   customers: Customer[];
   quotations: Quotation[];
   invoices?: Invoice[];
+  rateSheet?: RateSheetItem[];
+  defaultUnit?: MeasurementUnit;
   businessProfile: BusinessProfile;
+  invoiceSettings?: InvoiceSettings;
   onCreateInvoice: (invoice: Invoice) => void;
+  onUpdateInvoice?: (invoice: Invoice) => void;
   onNavigateToInvoices: () => void;
 }
 
 export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
+  initialInvoice,
   customers,
   quotations,
   invoices = [],
+  rateSheet = INITIAL_RATE_SHEET,
+  defaultUnit = 'in',
   businessProfile,
+  invoiceSettings,
   onCreateInvoice,
+  onUpdateInvoice,
   onNavigateToInvoices,
 }) => {
+  const isEditMode = Boolean(initialInvoice);
+  const gstRate = invoiceSettings?.defaultGstRate ?? 18;
+  const hsnCode = (invoiceSettings?.hsnCode || '39252000').trim();
+  const defaultDueDays = invoiceSettings?.defaultDueDays ?? 14;
+  const profileDefaultState = (
+    businessProfile.state ||
+    (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
+    ''
+  ).trim();
+
+  // Step Wizard Navigation (Step 1: Buyer & Dispatch, Step 2: Items & Freight, Step 3: Tax & Finalize)
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(() => (initialInvoice ? 2 : 1));
+  const topInvoiceDateRef = useRef<HTMLInputElement>(null);
+  const topDueDateRef = useRef<HTMLInputElement>(null);
+
   // Invoice Header
-  const [invoiceNumber] = useState<string>(
-    () => getNextInvoiceNumber(invoices)
+  const [invoiceNumber, setInvoiceNumber] = useState<string>(
+    () => initialInvoice?.invoiceNumber || getNextInvoiceNumber(invoices, invoiceSettings)
   );
-  const [invoiceDate, setInvoiceDate] = useState<string>(() =>
-    new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  useEffect(() => {
+    if (isEditMode) return;
+    setInvoiceNumber(getNextInvoiceNumber(invoices, invoiceSettings));
+  }, [invoices, invoiceSettings, isEditMode]);
+  const [invoiceDate, setInvoiceDate] = useState<string>(
+    () =>
+      initialInvoice?.date ||
+      new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
   );
   const [dueDate, setDueDate] = useState<string>(() => {
-    const d = new Date(Date.now() + 14 * 86400000);
+    if (initialInvoice?.dueDate) return initialInvoice.dueDate;
+    const d = new Date(Date.now() + defaultDueDays * 86400000);
     return d.toISOString().split('T')[0];
   });
+  const [vehicleNumber, setVehicleNumber] = useState<string>(initialInvoice?.vehicleNumber || '');
+  const [eWayBillNumber, setEWayBillNumber] = useState<string>(initialInvoice?.eWayBillNumber || '');
+  const [placeOfSupply, setPlaceOfSupply] = useState<string>(initialInvoice?.placeOfSupply || '');
+  const [reverseCharge, setReverseCharge] = useState<boolean>(Boolean(initialInvoice?.reverseCharge));
+  const [autoRoundOff, setAutoRoundOff] = useState<boolean>(() =>
+    initialInvoice ? Boolean(initialInvoice.roundOff && initialInvoice.roundOff !== 0) : true
+  );
 
   // Customer & GST Auto-fill states
-  const [gstinInput, setGstinInput] = useState('');
+  const [gstinInput, setGstinInput] = useState(initialInvoice?.customer.gstin || '');
   const [gstVerifiedMessage, setGstVerifiedMessage] = useState<string | null>(null);
   const [gstStructure, setGstStructure] = useState<{
     stateCode: string;
     stateName: string;
     pan: string;
     entityTypeDesc: string;
-  } | null>(null);
+  } | null>(() => {
+    const clean = (initialInvoice?.customer.gstin || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const parsed = clean.length >= 2 ? parseGstinStructure(clean) : null;
+    return parsed
+      ? {
+          stateCode: parsed.stateCode,
+          stateName: parsed.stateName,
+          pan: parsed.pan,
+          entityTypeDesc: parsed.entityTypeDesc,
+        }
+      : null;
+  });
 
-  const [customerName, setCustomerName] = useState('Amit Sharma');
-  const [companyName, setCompanyName] = useState('Sharma Residency');
-  const [customerMobile, setCustomerMobile] = useState('+91 98201 44521');
-  const [customerAddress, setCustomerAddress] = useState(
-    'Flat 402, Sharma Residency, Near Balewadi High Street, Baner'
-  );
-  const [customerCity, setCustomerCity] = useState('Pune');
-  const [customerState, setCustomerState] = useState('Maharashtra');
+  const [customerName, setCustomerName] = useState(initialInvoice?.customer.name || '');
+  const [companyName, setCompanyName] = useState(initialInvoice?.customer.companyName || '');
+  const [customerMobile, setCustomerMobile] = useState(initialInvoice?.customer.mobile || '');
+  const [customerAddress, setCustomerAddress] = useState(initialInvoice?.customer.address || '');
+  const [customerCity, setCustomerCity] = useState(initialInvoice?.customer.city || '');
+  const [customerState, setCustomerState] = useState(() => {
+    if (!initialInvoice) return '';
+    return (
+      initialInvoice.customer.shippingState ||
+      (initialInvoice.customer.gstin ? parseGstinStructure(initialInvoice.customer.gstin)?.stateName : '') ||
+      profileDefaultState
+    );
+  });
 
   // Shipping details state
-  const [sameAsBilling, setSameAsBilling] = useState<boolean>(true);
+  const [sameAsBilling, setSameAsBilling] = useState<boolean>(() => {
+    if (!initialInvoice) return true;
+    return initialInvoice.customer.sameAsBilling !== undefined
+      ? initialInvoice.customer.sameAsBilling
+      : !initialInvoice.customer.shippingAddress ||
+          initialInvoice.customer.shippingAddress === initialInvoice.customer.address;
+  });
   const [shippingAddress, setShippingAddress] = useState<string>(
-    'Flat 402, Sharma Residency, Near Balewadi High Street, Baner'
+    initialInvoice?.customer.shippingAddress || initialInvoice?.customer.address || ''
   );
-  const [shippingCity, setShippingCity] = useState<string>('Pune');
-  const [shippingState, setShippingState] = useState<string>('Maharashtra');
+  const [shippingCity, setShippingCity] = useState<string>(
+    initialInvoice?.customer.shippingCity || initialInvoice?.customer.city || ''
+  );
+  const [shippingState, setShippingState] = useState<string>(initialInvoice?.customer.shippingState || '');
 
   // Source selection: From Quotation or Custom
-  const [selectedQuoteId, setSelectedQuoteId] = useState<string>('');
+  const [selectedQuoteId, setSelectedQuoteId] = useState<string>(() =>
+    initialInvoice?.quoteNumber && initialInvoice.quoteNumber !== 'DIRECT-ORDER'
+      ? initialInvoice.quoteNumber
+      : ''
+  );
 
   // Invoice Items
   const [invoiceItems, setInvoiceItems] = useState<
     {
       id: string;
       description: string;
+      hsnCode: string;
       dimensions: string;
       quantity: number;
       areaSqFt: number;
       ratePerSqFt: number;
       amount: number;
+      sourceItem?: QuotationItem;
     }[]
-  >([
-    {
-      id: 'inv-item-1',
-      description: '2-Track Sliding Window (Living Room Balcony) • Kommerling White 60mm • 5mm Toughened',
-      dimensions: '48" × 60"',
-      quantity: 2,
-      areaSqFt: 40.0,
-      ratePerSqFt: 420.0,
-      amount: 19600.0,
-    },
-    {
-      id: 'inv-item-2',
-      description: 'Casement Openable Window (Master Bedroom) • Kommerling White • 5mm Toughened',
-      dimensions: '36" × 48"',
-      quantity: 1,
-      areaSqFt: 12.0,
-      ratePerSqFt: 480.0,
-      amount: 6240.0,
-    },
-    {
-      id: 'inv-item-3',
-      description: 'UPVC Louvered Ventilator • 4mm Frosted Glass • Exhaust Fan Ring Provision',
-      dimensions: '24" × 24"',
-      quantity: 2,
-      areaSqFt: 8.0,
-      ratePerSqFt: 350.0,
-      amount: 3200.0,
-    },
-  ]);
+  >(() =>
+    initialInvoice
+      ? initialInvoice.items.map((i) => ({
+          id: i.id,
+          description: i.name,
+          hsnCode: i.hsnCode || hsnCode,
+          dimensions:
+            i.unit === 'mm'
+              ? `${i.rawWidth}×${i.rawHeight} mm`
+              : i.unit === 'ft'
+              ? `${i.rawWidth}×${i.rawHeight} ft`
+              : `${i.widthInInches}" × ${i.heightInInches}"`,
+          quantity: i.quantity,
+          areaSqFt: i.totalAreaSqFt,
+          ratePerSqFt: i.ratePerSqFt,
+          amount: i.itemTotal,
+          sourceItem: i,
+        }))
+      : []
+  );
 
   // Extra charges state (Transportation, Crane, Loading/Unloading, Custom)
-  const [extraCharges, setExtraCharges] = useState<ExtraCharge[]>([]);
+  const [extraCharges, setExtraCharges] = useState<ExtraCharge[]>(() =>
+    initialInvoice?.extraCharges ? [...initialInvoice.extraCharges] : []
+  );
   const [customChargeLabel, setCustomChargeLabel] = useState('');
   const [customChargeAmount, setCustomChargeAmount] = useState<number>(0);
   const [showAddChargeForm, setShowAddChargeForm] = useState(false);
 
   // Notes / Special Terms state
-  const [invoiceNotes, setInvoiceNotes] = useState<string>('');
+  const [invoiceNotes, setInvoiceNotes] = useState<string>(initialInvoice?.notes || '');
 
   // Validation Error State
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleAddExtraCharge = (label: string, amount: number) => {
-    if (!label.trim() || amount <= 0) return;
+    const cleanLabel = label.trim();
+    if (!cleanLabel || amount <= 0) return;
+    if (extraCharges.some((c) => c.label.trim().toLowerCase() === cleanLabel.toLowerCase())) {
+      setCustomChargeLabel('');
+      setCustomChargeAmount(0);
+      setShowAddChargeForm(false);
+      return;
+    }
     const newCharge: ExtraCharge = {
       id: `charge-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      label: label.trim(),
+      label: cleanLabel,
       amount: Math.round(amount),
     };
     setExtraCharges((prev) => [...prev, newCharge]);
@@ -157,44 +283,101 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     setShowAddChargeForm(false);
   };
 
+  const handleUpdateExtraChargeAmount = (id: string, amount: number) => {
+    setExtraCharges((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, amount: Math.max(0, Math.round(amount || 0)) } : c))
+    );
+  };
+
   const handleRemoveExtraCharge = (id: string) => {
     setExtraCharges((prev) => prev.filter((c) => c.id !== id));
   };
 
   // Payment states
-  const [advanceAmount, setAdvanceAmount] = useState<number>(15000);
+  const [advanceAmount, setAdvanceAmount] = useState<number>(0);
   const [paymentMode, setPaymentMode] = useState<'UPI' | 'NEFT' | 'Cash' | 'Cheque'>('UPI');
-  const [transactionRef, setTransactionRef] = useState('UPI9823104928');
+  const [transactionRef, setTransactionRef] = useState('');
 
   // New Custom item temporary inputs
+  const [selectedProductId, setSelectedProductId] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
-  const [newItemDims, setNewItemDims] = useState('');
-  const [newItemQty, setNewItemQty] = useState(1);
-  const [newItemArea, setNewItemArea] = useState(12);
-  const [newItemRate, setNewItemRate] = useState(450);
+  const [newItemHsn, setNewItemHsn] = useState(hsnCode);
+  const [newItemUnit, setNewItemUnit] = useState<InvoiceDimensionUnit>(defaultUnit || 'in');
+  const [newItemWidth, setNewItemWidth] = useState('');
+  const [newItemHeight, setNewItemHeight] = useState('');
+  const [newItemQty, setNewItemQty] = useState('');
+  const [newItemArea, setNewItemArea] = useState('');
+  const [newItemRate, setNewItemRate] = useState('');
+  const [isManualAreaOverride, setIsManualAreaOverride] = useState(false);
 
-  // Auto-Fill when GSTIN changes
-  const handleGstChange = (enteredGstin: string) => {
+  const recalcNewItemArea = (
+    wStr: string,
+    hStr: string,
+    u: InvoiceDimensionUnit,
+    qStr: string
+  ) => {
+    const w = parseFloat(wStr);
+    const h = parseFloat(hStr);
+    if (!isNaN(w) && w > 0 && !isNaN(h) && h > 0) {
+      const qty = Math.max(1, parseInt(qStr, 10) || 1);
+      const area = roundCurrency(calculateAreaSqFt(dimToInches(w, u), dimToInches(h, u)) * qty);
+      setNewItemArea(String(area));
+      setIsManualAreaOverride(false);
+    }
+  };
+
+  const handleSelectCatalogProduct = (typologyOrCustom: string) => {
+    setSelectedProductId(typologyOrCustom);
+    if (!typologyOrCustom) {
+      setNewItemDesc('');
+      setNewItemRate('');
+      return;
+    }
+    if (typologyOrCustom === '__custom__') {
+      setNewItemDesc('');
+      return;
+    }
+    const found = rateSheet.find((r) => r.typologyId === typologyOrCustom);
+    if (found) {
+      setNewItemDesc(found.name);
+      setNewItemRate(String(found.baseRatePerSqFt));
+    }
+  };
+
+  // Auto-Fill when GSTIN changes (set preserveExistingDetails=true when loading an existing customer/quote)
+  const handleGstChange = (enteredGstin: string, preserveExistingDetails = false) => {
     const clean = enteredGstin.toUpperCase().replace(/[^A-Z0-9]/g, '');
     setGstinInput(clean);
+    setPlaceOfSupply('');
 
-    if (clean.length >= 2) {
-      const struct = parseGstinStructure(clean);
-      if (struct) {
-        setGstStructure({
-          stateCode: struct.stateCode,
-          stateName: struct.stateName,
-          pan: struct.pan,
-          entityTypeDesc: struct.entityTypeDesc,
-        });
+    const struct = clean.length >= 2 ? parseGstinStructure(clean) : null;
+    if (struct) {
+      setGstStructure({
+        stateCode: struct.stateCode,
+        stateName: struct.stateName,
+        pan: struct.pan,
+        entityTypeDesc: struct.entityTypeDesc,
+      });
+      if (!preserveExistingDetails) {
         setCustomerState(struct.stateName);
+        if (sameAsBilling) setShippingState(struct.stateName);
       }
     } else {
       setGstStructure(null);
     }
 
+    if (preserveExistingDetails) {
+      if (struct && clean.length === 15) {
+        setGstVerifiedMessage(`✓ GSTIN Verified (${struct.stateName} - ${struct.stateCode}) • Saved client details preserved`);
+      } else {
+        setGstVerifiedMessage(null);
+      }
+      return;
+    }
+
     const details = lookupGstDetails(clean);
-    if (details) {
+    const isRealDatabaseMatch = Boolean(details && (details.isCustomSaved || KNOWN_GST_DATABASE[clean]));
+    if (details && isRealDatabaseMatch) {
       setCompanyName(details.companyName);
       setCustomerName(details.name);
       setCustomerAddress(details.address);
@@ -207,15 +390,23 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         setShippingState(details.state);
       }
       setGstVerifiedMessage(`✓ Verified: Auto-populated ${details.companyName} (${details.city}, ${details.state})`);
+    } else if (details) {
+      // Only fill blank fields for unfamiliar GSTINs so user-typed details are never overwritten
+      if (!companyName.trim()) setCompanyName(details.companyName);
+      if (!customerName.trim()) setCustomerName(details.name);
+      if (!customerAddress.trim()) setCustomerAddress(details.address);
+      if (!customerCity.trim()) setCustomerCity(details.city);
+      if (!customerMobile.trim()) setCustomerMobile(details.mobile);
+      if (sameAsBilling) {
+        if (!shippingAddress.trim()) setShippingAddress(details.address);
+        if (!shippingCity.trim()) setShippingCity(details.city);
+      }
+      setGstVerifiedMessage(`✓ Valid 15-digit GST format verified (${details.state} - ${details.stateCode}). Verify buyer details below.`);
     } else if (clean.length === 15) {
       setGstVerifiedMessage(`✓ Valid 15-digit GST format verified. Enter actual company & site details below.`);
     } else {
       setGstVerifiedMessage(null);
     }
-  };
-
-  const handleApplyPresetGstin = (code: string) => {
-    handleGstChange(code);
   };
 
   // Import from existing Quotation
@@ -233,12 +424,24 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       const isSame =
         quote.customer.sameAsBilling !== false &&
         (!quote.customer.shippingAddress || quote.customer.shippingAddress === quote.customer.address);
+      const quoteState =
+        quote.customer.shippingState ||
+        (quote.customer.gstin ? parseGstinStructure(quote.customer.gstin)?.stateName : '') ||
+        shopStateName ||
+        '';
       setSameAsBilling(isSame);
       setShippingAddress(quote.customer.shippingAddress || quote.customer.address);
       setShippingCity(quote.customer.shippingCity || quote.customer.city);
-      setShippingState(quote.customer.shippingState || 'Maharashtra');
+      setShippingState(quoteState);
+      setPlaceOfSupply('');
       if (quote.customer.gstin) {
-        handleGstChange(quote.customer.gstin);
+        handleGstChange(quote.customer.gstin, true);
+        setCustomerState(quoteState);
+      } else {
+        setGstinInput('');
+        setGstStructure(null);
+        setGstVerifiedMessage(null);
+        setCustomerState(quoteState);
       }
 
       // Populate extra charges if any
@@ -254,11 +457,13 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         quote.items.map((i) => ({
           id: i.id,
           description: `${i.name} (${i.locationTag || 'General'}) • ${i.profileBrand} • ${i.glassPackage}`,
+          hsnCode: i.hsnCode || hsnCode,
           dimensions: `${i.widthInInches}" × ${i.heightInInches}"`,
           quantity: i.quantity,
           areaSqFt: i.totalAreaSqFt,
           ratePerSqFt: i.ratePerSqFt,
           amount: i.itemTotal,
+          sourceItem: i,
         }))
       );
     }
@@ -266,24 +471,120 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // Add custom line item
   const handleAddCustomItem = () => {
-    if (!newItemDesc) return;
-    const itemAmount = newItemArea * newItemRate;
+    if (!newItemDesc.trim()) return;
+    const qty = Math.max(1, parseInt(newItemQty, 10) || 1);
+    const wVal = parseFloat(newItemWidth) || 0;
+    const hVal = parseFloat(newItemHeight) || 0;
+    const wIn = wVal > 0 ? dimToInches(wVal, newItemUnit) : 48;
+    const hIn = hVal > 0 ? dimToInches(hVal, newItemUnit) : 60;
+    const computedArea =
+      wVal > 0 && hVal > 0 ? roundCurrency(calculateAreaSqFt(wIn, hIn) * qty) : 0;
+    const area =
+      isManualAreaOverride || computedArea <= 0
+        ? Math.max(0, parseFloat(newItemArea) || computedArea)
+        : computedArea;
+    const rate = Math.max(0, parseFloat(newItemRate) || 0);
+    const itemAmount = roundCurrency(area * rate);
+    const dimsLabel =
+      wVal > 0 && hVal > 0 ? formatInvoiceDimensionText(wVal, hVal, newItemUnit) : 'Custom';
+    const matchedCatalog =
+      selectedProductId && selectedProductId !== '__custom__'
+        ? rateSheet.find((r) => r.typologyId === selectedProductId)
+        : undefined;
+    const itemUnit: MeasurementUnit = newItemUnit === 'cm' ? 'mm' : newItemUnit;
+    const rawW = wVal > 0 ? (newItemUnit === 'cm' ? Math.round(wVal * 10) : wVal) : 48;
+    const rawH = hVal > 0 ? (newItemUnit === 'cm' ? Math.round(hVal * 10) : hVal) : 60;
+
+    const builtSource: QuotationItem = {
+      id: `custom-item-${Date.now()}`,
+      itemNumber: invoiceItems.length + 1,
+      name: newItemDesc.trim(),
+      locationTag: 'Site Billing',
+      typologyId: (matchedCatalog?.typologyId || '2track-sliding-win') as ProductTypologyId,
+      category: (matchedCatalog?.category || 'windows') as ProductCategory,
+      unit: itemUnit,
+      rawWidth: rawW,
+      rawHeight: rawH,
+      widthInInches: wIn,
+      heightInInches: hIn,
+      quantity: qty,
+      areaPerUnitSqFt: qty > 0 ? area / qty : area,
+      totalAreaSqFt: area,
+      glassPackage: 'Standard Spec',
+      profileBrand: 'Class A UPVC',
+      colorFoil: 'white',
+      accessories: {
+        heavyDutyRollers: true,
+        crescentLock: true,
+        mosquitoMesh: false,
+        siteFitting: true,
+        steelReinforcement: true,
+        georgianBars: false,
+        exhaustFanCutout: false,
+      },
+      ratePerSqFt: rate,
+      hardwareCostPerUnit: 0,
+      fittingCostPerSqFt: 0,
+      meshCostPerSqFt: 0,
+      subtotal: itemAmount,
+      gstAmount: Math.round(itemAmount * (gstRate / 100) * 100) / 100,
+      itemTotal: itemAmount,
+      trackCount: 2,
+      panelCount: 2,
+      openingDirection: 'slide-left',
+      profileSeries: '60mm Series',
+      reinforcementThickness: '1.2mm GI',
+      hsnCode: newItemHsn.trim() || hsnCode,
+    };
+
     setInvoiceItems((prev) => [
       ...prev,
       {
-        id: `custom-item-${Date.now()}`,
-        description: newItemDesc,
-        dimensions: newItemDims || 'Custom',
-        quantity: newItemQty,
-        areaSqFt: newItemArea,
-        ratePerSqFt: newItemRate,
+        id: builtSource.id,
+        description: builtSource.name,
+        hsnCode: builtSource.hsnCode || hsnCode,
+        dimensions: dimsLabel,
+        quantity: qty,
+        areaSqFt: area,
+        ratePerSqFt: rate,
         amount: itemAmount,
+        sourceItem: builtSource,
       },
     ]);
+    setSelectedProductId('');
     setNewItemDesc('');
-    setNewItemDims('');
-    setNewItemQty(1);
-    setNewItemArea(12);
+    setNewItemHsn(hsnCode);
+    setNewItemWidth('');
+    setNewItemHeight('');
+    setNewItemQty('');
+    setNewItemArea('');
+    setNewItemRate('');
+    setIsManualAreaOverride(false);
+  };
+
+  const handleUpdateItemField = (
+    id: string,
+    field: 'description' | 'hsnCode' | 'dimensions' | 'quantity' | 'areaSqFt' | 'ratePerSqFt',
+    value: string | number
+  ) => {
+    setInvoiceItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item };
+        if (field === 'description') next.description = String(value);
+        else if (field === 'hsnCode') next.hsnCode = String(value).replace(/[^0-9A-Za-z]/g, '').slice(0, 8);
+        else if (field === 'dimensions') next.dimensions = String(value);
+        else if (field === 'quantity') next.quantity = Math.max(1, Number(value) || 1);
+        else if (field === 'areaSqFt') {
+          next.areaSqFt = Math.max(0, Number(value) || 0);
+          next.amount = roundCurrency(next.areaSqFt * next.ratePerSqFt);
+        } else if (field === 'ratePerSqFt') {
+          next.ratePerSqFt = Math.max(0, Number(value) || 0);
+          next.amount = roundCurrency(next.areaSqFt * next.ratePerSqFt);
+        }
+        return next;
+      })
+    );
   };
 
   const handleDeleteItem = (id: string) => {
@@ -294,17 +595,54 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const itemsSubtotal = invoiceItems.reduce((acc, i) => acc + i.amount, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const subtotal = itemsSubtotal + extraChargesTotal;
-  const shopState = (businessProfile.state || 'Maharashtra').trim().toLowerCase();
+  const shopStateName = (
+    businessProfile.state ||
+    (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
+    ''
+  ).trim();
+  const shopState = shopStateName.toLowerCase();
   const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2);
   const custStateCode = (gstinInput || '').trim().slice(0, 2);
+  const selectedPosCodeMatch = (placeOfSupply || '').match(/\((\d{2})\)\s*$/);
+  const effectiveCustStateCode =
+    custStateCode.length === 2 ? custStateCode : selectedPosCodeMatch ? selectedPosCodeMatch[1] : '';
+  const effectiveCustStateName = (
+    customerState || (placeOfSupply ? placeOfSupply.replace(/\s*\(\d{2}\)\s*$/, '') : '')
+  )
+    .trim()
+    .toLowerCase();
   const isInterState = Boolean(
-    (shopStateCode && custStateCode.length === 2 && custStateCode !== shopStateCode) ||
-    (!custStateCode && customerState && customerState.trim().toLowerCase() !== shopState)
+    (shopStateCode && effectiveCustStateCode && effectiveCustStateCode !== shopStateCode) ||
+    (!effectiveCustStateCode && shopState && effectiveCustStateName && effectiveCustStateName !== shopState)
   );
-  const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-  const grandTotal = subtotal + gstAmount;
-  const balanceDue = Math.max(0, grandTotal - advanceAmount);
-  const isInvoiceValid = customerName.trim().length > 0 && customerMobile.trim().length > 0 && invoiceItems.length > 0;
+  const { gstAmount, roundOff, grandTotal } = computeGstTotals(subtotal, gstRate, autoRoundOff);
+  const existingPaidAmount = initialInvoice ? roundCurrency(initialInvoice.advanceReceived) : 0;
+  const effectivePaidAmount = isEditMode ? existingPaidAmount : advanceAmount;
+  const balanceDue = Math.max(0, roundCurrency(grandTotal - effectivePaidAmount));
+  const resolvedPlaceOfSupply =
+    placeOfSupply.trim() ||
+    resolvePlaceOfSupply(sameAsBilling ? customerState : shippingState || customerState, gstinInput) ||
+    resolvePlaceOfSupply(shopStateName, businessProfile.gstin) ||
+    '';
+  const isCustomerReady = customerName.trim().length > 0 && customerMobile.trim().length > 0;
+  const hasItems = invoiceItems.length > 0;
+  const cleanEway = eWayBillNumber.trim();
+  const isEwayFormatInvalid = Boolean(cleanEway && !isValidEWayBillNumber(cleanEway));
+  const requiresEwayAndVehicle = grandTotal > 50000;
+  const isMissingDispatchDocs =
+    requiresEwayAndVehicle && (!vehicleNumber.trim() || !cleanEway);
+  const canAccessStep2 = isCustomerReady;
+  const canAccessStep3 = isCustomerReady && hasItems;
+  const isInvoiceValid = isCustomerReady && hasItems && !isMissingDispatchDocs && !isEwayFormatInvalid;
+  const totalUnits = invoiceItems.reduce((acc, i) => acc + i.quantity, 0);
+  const totalAreaSqFt = invoiceItems.reduce((acc, i) => acc + i.areaSqFt, 0);
+  const uniqueItemHsns = Array.from(
+    new Set(invoiceItems.map((i) => (i.hsnCode || hsnCode).trim()).filter(Boolean))
+  );
+  const hsnSummaryLabel =
+    uniqueItemHsns.length > 1
+      ? `Mixed (${uniqueItemHsns.join(', ')})`
+      : uniqueItemHsns[0] || hsnCode;
 
   // Submit and create official invoice
   const handleGenerateInvoice = () => {
@@ -323,7 +661,25 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       alert('Please add at least one line item before creating the invoice.');
       return;
     }
-    if (advanceAmount > grandTotal) {
+    if (requiresEwayAndVehicle && !vehicleNumber.trim()) {
+      const msg = 'Vehicle No. is required for invoices above ₹50,000 (GST E-Way Bill rules).';
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (requiresEwayAndVehicle && !cleanEway) {
+      const msg = 'E-Way Bill No. is required for invoices above ₹50,000 (CGST Rule 138).';
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (cleanEway && !isValidEWayBillNumber(cleanEway)) {
+      const msg = 'E-Way Bill No. must be an exact 12-digit number (e.g. 181000012345).';
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (!isEditMode && advanceAmount > grandTotal) {
       setFormError(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
       alert(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
       return;
@@ -353,7 +709,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     }
 
     const cust: Customer = {
-      id: `cust-${Date.now()}`,
+      id: initialInvoice?.customer.id || `cust-${Date.now()}`,
       name: customerName,
       companyName: companyName || undefined,
       mobile: customerMobile,
@@ -365,6 +721,95 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
       sameAsBilling,
     };
+
+    const builtItems: QuotationItem[] = invoiceItems.map((item, idx) => {
+      const base: QuotationItem = item.sourceItem
+        ? { ...item.sourceItem }
+        : {
+            id: item.id,
+            itemNumber: idx + 1,
+            name: item.description,
+            locationTag: 'Site Billing',
+            typologyId: '2track-sliding-win',
+            category: 'windows',
+            unit: 'in',
+            rawWidth: 48,
+            rawHeight: 60,
+            widthInInches: 48,
+            heightInInches: 60,
+            quantity: item.quantity,
+            areaPerUnitSqFt: item.quantity > 0 ? item.areaSqFt / item.quantity : item.areaSqFt,
+            totalAreaSqFt: item.areaSqFt,
+            glassPackage: 'Standard Spec',
+            profileBrand: 'Class A UPVC',
+            colorFoil: 'white',
+            accessories: {
+              heavyDutyRollers: true,
+              crescentLock: true,
+              mosquitoMesh: false,
+              siteFitting: true,
+              steelReinforcement: true,
+              georgianBars: false,
+              exhaustFanCutout: false,
+            },
+            ratePerSqFt: item.ratePerSqFt,
+            hardwareCostPerUnit: 0,
+            fittingCostPerSqFt: 0,
+            meshCostPerSqFt: 0,
+            subtotal: item.amount,
+            gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+            itemTotal: item.amount,
+            trackCount: 2,
+            panelCount: 2,
+            openingDirection: 'slide-left',
+            profileSeries: '60mm Series',
+            reinforcementThickness: '1.2mm GI',
+          };
+      return {
+        ...base,
+        id: item.id,
+        itemNumber: idx + 1,
+        name: item.description,
+        quantity: item.quantity,
+        areaPerUnitSqFt: item.quantity > 0 ? item.areaSqFt / item.quantity : item.areaSqFt,
+        totalAreaSqFt: item.areaSqFt,
+        ratePerSqFt: item.ratePerSqFt,
+        subtotal: item.amount,
+        gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+        itemTotal: item.amount,
+        hsnCode: item.hsnCode.trim() || hsnCode,
+      };
+    });
+
+    if (isEditMode && initialInvoice && onUpdateInvoice) {
+      const updatedInvoice: Invoice = {
+        ...initialInvoice,
+        date: invoiceDate,
+        dueDate: dueDate || invoiceDate,
+        customer: cust,
+        items: builtItems,
+        extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
+        notes: invoiceNotes.trim() || undefined,
+        vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
+        placeOfSupply: resolvedPlaceOfSupply || undefined,
+        eWayBillNumber: eWayBillNumber.trim().toUpperCase() || undefined,
+        reverseCharge,
+        roundOff,
+        totalAmount: grandTotal,
+        advanceReceived: existingPaidAmount,
+        balanceDue,
+        status:
+          balanceDue <= 0
+            ? 'paid'
+            : existingPaidAmount > 0
+            ? 'partially_paid'
+            : initialInvoice.status === 'paid'
+            ? 'pending'
+            : initialInvoice.status,
+      };
+      onUpdateInvoice(updatedInvoice);
+      return;
+    }
 
     const initialPayments: PaymentRecord[] = [];
     if (advanceAmount > 0) {
@@ -386,48 +831,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       date: invoiceDate,
       dueDate: dueDate || invoiceDate,
       customer: cust,
-      items: invoiceItems.map((item, idx) => ({
-        id: item.id,
-        itemNumber: idx + 1,
-        name: item.description,
-        locationTag: 'Site Billing',
-        typologyId: '2track-sliding-win',
-        category: 'windows',
-        unit: 'in',
-        rawWidth: 48,
-        rawHeight: 60,
-        widthInInches: 48,
-        heightInInches: 60,
-        quantity: item.quantity,
-        areaPerUnitSqFt: item.areaSqFt / item.quantity,
-        totalAreaSqFt: item.areaSqFt,
-        glassPackage: 'Standard Spec',
-        profileBrand: 'Class A UPVC',
-        colorFoil: 'white',
-        accessories: {
-          heavyDutyRollers: true,
-          crescentLock: true,
-          mosquitoMesh: false,
-          siteFitting: true,
-          steelReinforcement: true,
-          georgianBars: false,
-          exhaustFanCutout: false,
-        },
-        ratePerSqFt: item.ratePerSqFt,
-        hardwareCostPerUnit: 0,
-        fittingCostPerSqFt: 0,
-        meshCostPerSqFt: 0,
-        subtotal: item.amount,
-        gstAmount: item.amount * 0.18,
-        itemTotal: item.amount,
-        trackCount: 2,
-        panelCount: 2,
-        openingDirection: 'slide-left',
-        profileSeries: '60mm Series',
-        reinforcementThickness: '1.2mm GI',
-      })),
+      items: builtItems,
       extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
       notes: invoiceNotes.trim() || undefined,
+      vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
+      placeOfSupply: resolvedPlaceOfSupply || undefined,
+      eWayBillNumber: eWayBillNumber.trim().toUpperCase() || undefined,
+      reverseCharge,
+      roundOff,
       totalAmount: grandTotal,
       advanceReceived: advanceAmount,
       balanceDue,
@@ -438,536 +849,1279 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     onCreateInvoice(createdInvoice);
   };
 
+  const activePosValue = placeOfSupply || resolvedPlaceOfSupply;
+  const hasCustomPosOption = Boolean(
+    activePosValue && !PLACE_OF_SUPPLY_OPTIONS.some((o) => o.label === activePosValue)
+  );
+
   return (
-    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+    <div className="flex flex-col w-full pb-10">
+      {/* Top Action & Status Ribbon (matches Quotation Builder) */}
+      <div className="bg-slate-900 text-white px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">Create Tax Invoice &amp; Billing</h2>
-            <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-              GST Tax Invoice
+            {isEditMode && (
+              <span className="font-mono text-[10px] text-amber-300 font-bold bg-amber-950/90 px-2 py-0.5 rounded border border-amber-700 uppercase tracking-wider">
+                Editing
+              </span>
+            )}
+            <span className="font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800">
+              {invoiceNumber}
+            </span>
+            <span className="text-slate-300 font-medium hidden sm:inline">
+              Buyer:{' '}
+              <strong className={isCustomerReady ? 'text-white' : 'text-amber-400 italic'}>
+                {isCustomerReady ? companyName || customerName : 'Not Entered (Step 1 Required)'}
+              </strong>
             </span>
           </div>
-          <p className="text-xs text-slate-500 font-medium">
-            Generate GST invoice with automatic customer lookup via GSTIN, itemized fenestration billing, and advance receipt
-          </p>
+
+          <span className="text-slate-600 hidden sm:inline">•</span>
+
+          {/* Interactive Invoice Date Picker */}
+          <div
+            onClick={() => {
+              try {
+                topInvoiceDateRef.current?.showPicker();
+              } catch {}
+            }}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700/80 px-2.5 py-1 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+            title="Select invoice date"
+          >
+            <Calendar className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">Date:</span>
+            <input
+              ref={topInvoiceDateRef}
+              type="date"
+              value={dateStringToIso(invoiceDate)}
+              onChange={(e) => setInvoiceDate(isoToDisplayDate(e.target.value))}
+              onClick={(e) => {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.showPicker();
+                } catch {}
+              }}
+              style={{ colorScheme: 'dark' }}
+              className="bg-transparent text-white font-mono font-bold text-xs cursor-pointer focus:outline-none"
+            />
+          </div>
+
+          {/* Interactive Due Date Picker */}
+          <div
+            onClick={() => {
+              try {
+                topDueDateRef.current?.showPicker();
+              } catch {}
+            }}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700/80 px-2.5 py-1 rounded-lg border border-slate-700 transition-colors cursor-pointer"
+            title="Select payment due date"
+          >
+            <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="text-slate-400 text-[10px] uppercase font-bold">Due:</span>
+            <input
+              ref={topDueDateRef}
+              type="date"
+              value={dateStringToIso(dueDate)}
+              onChange={(e) => setDueDate(e.target.value)}
+              onClick={(e) => {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.showPicker();
+                } catch {}
+              }}
+              style={{ colorScheme: 'dark' }}
+              className="bg-transparent text-amber-300 font-mono font-bold text-xs cursor-pointer focus:outline-none"
+            />
+          </div>
+
+          <span className="text-slate-600 hidden lg:inline">•</span>
+          <span className="text-slate-400 font-mono hidden lg:inline">
+            {invoiceItems.length} Items ({totalUnits} Units • {totalAreaSqFt.toFixed(1)} Sq.Ft)
+          </span>
+          <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/70 hidden md:inline">
+            {formatINR(grandTotal)}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={onNavigateToInvoices}
-            className="h-10 px-4 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors"
+            className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             type="button"
           >
-            Cancel &amp; View All Invoices
+            <span>{isEditMode ? 'Cancel Edit' : 'All Invoices'}</span>
           </button>
           <button
             onClick={handleGenerateInvoice}
             disabled={!isInvoiceValid}
-            className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors shadow-md ${
+            className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
               isInvoiceValid
-                ? 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'
-                : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
             }`}
             type="button"
           >
-            <FileCheck className="w-4 h-4 stroke-[2.5]" />
-            <span>Generate &amp; Lock Invoice</span>
+            <FileCheck className="w-3.5 h-3.5" />
+            <span>{isEditMode ? 'Save Changes' : 'Generate Invoice'}</span>
           </button>
         </div>
       </div>
 
-      {/* Validation Error Banner */}
-      {formError && (
-        <div className="p-3.5 bg-red-50 rounded-xl border border-red-300 text-red-800 text-xs font-semibold flex items-center justify-between gap-2">
-          <span>⚠️ {formError}</span>
-          <button
-            type="button"
-            onClick={() => setFormError(null)}
-            className="text-red-600 hover:text-red-900 font-bold text-xs cursor-pointer"
-          >
-            Dismiss
-          </button>
+      {/* 3-Step Workflow Stepper Strip */}
+      <div className="px-6 pt-5 pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
+        <div className="max-w-[1520px] w-full mx-auto flex flex-col gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Step 1: Buyer & Dispatch Details */}
+            <button
+              type="button"
+              onClick={() => setCurrentStep(1)}
+              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all cursor-pointer ${
+                currentStep === 1
+                  ? 'bg-blue-50/70 border-2 border-blue-600 shadow-md ring-2 ring-blue-100'
+                  : isCustomerReady
+                  ? 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50'
+                  : 'bg-amber-50/60 border border-amber-300 hover:bg-amber-100/60'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
+                    isCustomerReady
+                      ? 'bg-emerald-600 text-white'
+                      : currentStep === 1
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-amber-600 text-white'
+                  }`}
+                >
+                  {isCustomerReady ? <CheckCircle2 className="w-5 h-5 stroke-[2.5]" /> : '1'}
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <span
+                    className={`text-[11px] font-bold uppercase tracking-wide ${
+                      isCustomerReady
+                        ? 'text-emerald-800'
+                        : currentStep === 1
+                        ? 'text-blue-700'
+                        : 'text-amber-800'
+                    }`}
+                  >
+                    Step 1 {currentStep === 1 ? '(Active: Buyer & Dispatch)' : isCustomerReady ? '(Completed)' : '(Required)'}
+                  </span>
+                  <span className="text-sm font-bold text-slate-900 truncate">
+                    {isCustomerReady ? companyName || customerName : 'Buyer, GSTIN & Dispatch'}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 truncate">
+                    {isCustomerReady
+                      ? `${customerMobile} • ${activePosValue || customerCity || 'Billing Ready'}`
+                      : 'Select quote/client or enter GSTIN'}
+                  </span>
+                </div>
+              </div>
+
+              {isCustomerReady ? (
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                  {currentStep === 1 ? 'Ready ✓' : 'Edit'}
+                </span>
+              ) : (
+                <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300 shrink-0">
+                  Required *
+                </span>
+              )}
+            </button>
+
+            {/* Step 2: Invoice Items & Freight */}
+            <button
+              type="button"
+              disabled={!canAccessStep2}
+              onClick={() => {
+                if (!canAccessStep2) {
+                  alert('Please enter customer name & mobile (or select a client/quote) in Step 1 first.');
+                  return;
+                }
+                setCurrentStep(2);
+              }}
+              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
+                !canAccessStep2
+                  ? 'bg-slate-50 border border-slate-200 text-slate-400 opacity-60 cursor-not-allowed select-none'
+                  : currentStep === 2
+                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100 cursor-pointer'
+                  : currentStep > 2
+                  ? 'bg-emerald-50/50 border border-emerald-300 hover:bg-emerald-50 cursor-pointer'
+                  : 'bg-slate-50/80 border border-slate-200 hover:bg-slate-100 cursor-pointer'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
+                    !canAccessStep2
+                      ? 'bg-slate-200 text-slate-400'
+                      : currentStep === 2
+                      ? 'bg-blue-600 text-white'
+                      : hasItems
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {!canAccessStep2 ? (
+                    <Lock className="w-4 h-4 text-slate-400" />
+                  ) : hasItems && currentStep > 2 ? (
+                    <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                  ) : (
+                    '2'
+                  )}
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <span
+                    className={`text-[11px] uppercase font-bold tracking-wide ${
+                      !canAccessStep2
+                        ? 'text-slate-400'
+                        : currentStep === 2
+                        ? 'text-blue-700'
+                        : hasItems
+                        ? 'text-emerald-800'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Step 2 {currentStep === 2 ? '(Active: Items)' : ''}
+                  </span>
+                  <span className="text-sm font-bold text-slate-900 truncate">
+                    Line Items &amp; Extra Charges
+                  </span>
+                  <span className="text-xs text-slate-500 truncate">
+                    {!canAccessStep2
+                      ? 'Requires Step 1: Buyer details'
+                      : `${invoiceItems.length} Items • ${formatINR(subtotal)} Taxable`}
+                  </span>
+                </div>
+              </div>
+
+              {!canAccessStep2 ? (
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
+                  <Lock className="w-3 h-3" /> Locked
+                </span>
+              ) : currentStep === 2 ? (
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
+              ) : hasItems ? (
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                  {invoiceItems.length} Items ✓
+                </span>
+              ) : null}
+            </button>
+
+            {/* Step 3: Tax Review, Advance & Finalize */}
+            <button
+              type="button"
+              disabled={!canAccessStep3}
+              onClick={() => {
+                if (!isCustomerReady) {
+                  alert('Please complete buyer details in Step 1 first.');
+                  return;
+                }
+                if (!hasItems) {
+                  alert('Please add at least one line item in Step 2 first.');
+                  return;
+                }
+                setCurrentStep(3);
+              }}
+              className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
+                !canAccessStep3
+                  ? 'bg-slate-50 border border-slate-200 text-slate-400 opacity-60 cursor-not-allowed select-none'
+                  : currentStep === 3
+                  ? 'bg-white border-2 border-blue-600 shadow-md ring-2 ring-blue-100 cursor-pointer'
+                  : 'bg-slate-50/70 border border-slate-200 hover:bg-slate-100 cursor-pointer'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-xs font-mono text-sm font-bold ${
+                    !canAccessStep3
+                      ? 'bg-slate-200 text-slate-400'
+                      : currentStep === 3
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {!canAccessStep3 ? <Lock className="w-4 h-4 text-slate-400" /> : '3'}
+                </div>
+                <div className="flex flex-col min-w-0">
+                  <span
+                    className={`text-[11px] uppercase font-bold tracking-wide ${
+                      !canAccessStep3
+                        ? 'text-slate-400'
+                        : currentStep === 3
+                        ? 'text-blue-700'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Step 3 {currentStep === 3 ? '(Active: Finalize)' : ''}
+                  </span>
+                  <span className="text-sm font-bold text-slate-900 truncate">
+                    GST Tax, Advance &amp; Issue Bill
+                  </span>
+                  <span className="text-xs text-slate-500 truncate">
+                    {!isCustomerReady
+                      ? 'Requires Step 1: Buyer details'
+                      : !hasItems
+                      ? 'Requires at least 1 item in Step 2'
+                      : `${gstRate}% GST • ${isInterState ? 'IGST' : 'CGST+SGST'} • ${formatINR(grandTotal)}`}
+                  </span>
+                </div>
+              </div>
+
+              {!canAccessStep3 ? (
+                <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
+                  <Lock className="w-3 h-3" /> Locked
+                </span>
+              ) : currentStep === 3 ? (
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
+              ) : (
+                <Send className="w-5 h-5 text-slate-400 shrink-0" />
+              )}
+            </button>
+          </div>
+
+          {formError && (
+            <div className="p-3 bg-red-50 rounded-xl border border-red-300 text-red-800 text-xs font-semibold flex items-center justify-between gap-2">
+              <span>⚠️ {formError}</span>
+              <button
+                type="button"
+                onClick={() => setFormError(null)}
+                className="text-red-600 hover:text-red-900 font-bold text-xs cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Customer & GSTIN Auto-fill Engine (5 cols) */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          {/* GSTIN Automatic Auto-Fill Card */}
-          <div className="bg-white rounded-xl shadow-md border-2 border-blue-500/80 p-5 flex flex-col gap-3.5 relative overflow-hidden">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+      {/* ========================================================================= */}
+      {/* STEP 1: BUYER DETAILS, QUOTATION IMPORT & DISPATCH METADATA              */}
+      {/* ========================================================================= */}
+      {currentStep === 1 && (
+        <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6 animate-in fade-in">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center">
-                  <Building className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Customer &amp; GSTIN Auto-Fill</h3>
-                  <span className="text-[11px] text-blue-700 font-semibold">Enter GST number to auto-populate all details</span>
-                </div>
+                <h2 className="text-xl font-bold text-slate-900">Step 1: Buyer Details, GSTIN &amp; Dispatch Setup</h2>
+                <span className="font-mono text-[11px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                  {invoiceNumber}
+                </span>
               </div>
-              <Sparkles className="w-4 h-4 text-emerald-600" />
+              <p className="text-xs text-slate-500 mt-1">
+                Import an approved quotation, pick an existing client, or enter a 15-digit GSTIN and statutory dispatch details.
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!canAccessStep2) {
+                  alert('Please enter Contact Person Name and Mobile Number (or select a client/quotation) first.');
+                  return;
+                }
+                setCurrentStep(2);
+              }}
+              className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-sm ${
+                canAccessStep2
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+              }`}
+            >
+              <span>Proceed to Step 2: Items &amp; Freight</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
 
-            {/* Quick Pick Existing Customer Account */}
-            {customers && customers.length > 0 && (
-              <div className="flex flex-col gap-1 pb-1">
-                <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                  <span>Or Pick Existing Customer Record</span>
-                  <span className="text-[10px] text-blue-600 font-semibold">{customers.length} clients</span>
-                </label>
-                <select
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  onChange={(e) => {
-                    const custId = e.target.value;
-                    if (!custId) return;
-                    const c = customers.find((x) => x.id === custId);
-                    if (c) {
-                      setCustomerName(c.name);
-                      setCompanyName(c.companyName || '');
-                      setCustomerMobile(c.mobile);
-                      setCustomerAddress(c.address);
-                      setCustomerCity(c.city || 'Pune');
-                      if (c.shippingAddress) setShippingAddress(c.shippingAddress);
-                      if (c.shippingCity) setShippingCity(c.shippingCity);
-                      setSameAsBilling(c.sameAsBilling !== false);
-                      if (c.gstin) {
-                        handleGstChange(c.gstin);
-                      }
-                    }
-                  }}
-                  defaultValue=""
-                >
-                  <option value="">-- Select Existing Customer to Auto-Fill --</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.companyName ? `(${c.companyName})` : ''} • {c.mobile}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* GSTIN Input Field */}
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                <span>Enter GSTIN (GST Number)</span>
-                <span className="font-mono text-[10px] text-slate-400">15-digit alphanumeric</span>
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  maxLength={15}
-                  placeholder="e.g. 27AABCS1429B1Z"
-                  className="w-full h-11 pl-3 pr-20 rounded-lg bg-slate-50 border-2 border-blue-400 font-mono text-sm font-bold uppercase text-blue-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                  value={gstinInput}
-                  onChange={(e) => handleGstChange(e.target.value)}
-                />
-                <button
-                  type="button"
-                  onClick={() => handleGstChange(gstinInput)}
-                  className="absolute right-1.5 top-1.5 h-8 px-2.5 rounded bg-blue-600 text-white font-bold text-[11px] hover:bg-blue-700"
-                >
-                  Verify
-                </button>
-              </div>
-            </div>
-
-            {/* Structured GST Breakdown Badge */}
-            {gstStructure && (
-              <div className="grid grid-cols-3 gap-1.5 pt-1">
-                <div className="bg-slate-50 p-1.5 rounded border border-blue-200">
-                  <span className="text-[9.5px] text-slate-400 uppercase font-semibold block">State Jurisdiction</span>
-                  <span className="font-bold text-slate-800 text-[11px] truncate block">
-                    {gstStructure.stateName} ({gstStructure.stateCode})
-                  </span>
-                </div>
-                <div className="bg-slate-50 p-1.5 rounded border border-blue-200">
-                  <span className="text-[9.5px] text-slate-400 uppercase font-semibold block">Entity Category</span>
-                  <span className="font-bold text-slate-800 text-[11px] truncate block">
-                    {gstStructure.entityTypeDesc.split(' ')[0]}
-                  </span>
-                </div>
-                <div className="bg-slate-50 p-1.5 rounded border border-blue-200">
-                  <span className="text-[9.5px] text-slate-400 uppercase font-semibold block">Decoded PAN</span>
-                  <span className="font-mono font-bold text-blue-700 text-[11px] block">{gstStructure.pan}</span>
-                </div>
-              </div>
-            )}
-
-            {/* Quick Demo Test Buttons */}
-            <div className="flex flex-col gap-1 pt-0.5">
-              <span className="text-[10.5px] text-slate-500 font-semibold">Real Noida &amp; NCR test presets:</span>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleApplyPresetGstin('09AAACL2718E1ZE')}
-                  className="font-mono text-[10px] bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 px-2 py-1 rounded border border-slate-200 transition-colors font-medium"
-                >
-                  Supertech Noida (09)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleApplyPresetGstin('09AABCG3124C1ZQ')}
-                  className="font-mono text-[10px] bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 px-2 py-1 rounded border border-slate-200 transition-colors font-medium"
-                >
-                  Gaursons Noida (09)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleApplyPresetGstin('09AAACF3412K1Z8')}
-                  className="font-mono text-[10px] bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 px-2 py-1 rounded border border-slate-200 transition-colors font-medium"
-                >
-                  Fenesta Gr. Noida (09)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleApplyPresetGstin('27AABCS1429B1Z')}
-                  className="font-mono text-[10px] bg-slate-100 hover:bg-blue-100 hover:text-blue-800 text-slate-700 px-2 py-1 rounded border border-slate-200 transition-colors font-medium"
-                >
-                  Sharma Residency Pune (27)
-                </button>
-              </div>
-            </div>
-
-            {/* Verification Success Feedback */}
-            {gstVerifiedMessage && (
-              <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800 font-medium animate-in fade-in">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{gstVerifiedMessage}</span>
-              </div>
-            )}
-
-            {/* Populated Customer Details Inputs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1 border-t border-slate-100">
-              <div className="sm:col-span-2">
-                <label className="font-bold text-slate-700 block mb-0.5">Registered Company / Project Name</label>
-                <input
-                  type="text"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-0.5">Contact Person Name</label>
-                <input
-                  type="text"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-0.5">Mobile Number</label>
-                <input
-                  type="text"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
-                  value={customerMobile}
-                  onChange={(e) => setCustomerMobile(e.target.value)}
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="font-bold text-slate-700 block mb-0.5">Billing Address (Registered Site)</label>
-                <textarea
-                  rows={2}
-                  className="w-full p-2 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white text-xs"
-                  value={customerAddress}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCustomerAddress(val);
-                    if (sameAsBilling) setShippingAddress(val);
-                  }}
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-0.5">Billing City</label>
-                <input
-                  type="text"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
-                  value={customerCity}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCustomerCity(val);
-                    if (sameAsBilling) setShippingCity(val);
-                  }}
-                />
-              </div>
-
-              <div>
-                <label className="font-bold text-slate-700 block mb-0.5">Billing State (GST State Code)</label>
-                <input
-                  type="text"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-white"
-                  value={customerState}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setCustomerState(val);
-                    if (sameAsBilling) setShippingState(val);
-                  }}
-                />
-              </div>
-
-              {/* Shipping Address Option */}
-              <div className="sm:col-span-2 pt-2.5 mt-1 border-t border-slate-200">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                    <Truck className="w-4 h-4 text-blue-700" />
-                    <span>Shipping Address (Place of Delivery)</span>
-                  </span>
-                  <label className="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md border border-blue-200 select-none transition-colors">
-                    <input
-                      type="checkbox"
-                      checked={sameAsBilling}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setSameAsBilling(checked);
-                        if (checked) {
-                          setShippingAddress(customerAddress);
-                          setShippingCity(customerCity);
-                          setShippingState(customerState);
-                        }
-                      }}
-                      className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
-                    />
-                    <span>Same as billing address</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left 8 Cols: Import + Buyer & Shipping Form */}
+            <div className="lg:col-span-8 flex flex-col gap-5">
+              {/* Quick Import Bar: From Quotation or Existing Client */}
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                    <span>Import From Existing Quotation</span>
+                    <span className="text-[10px] text-emerald-700 font-semibold">{quotations.length} quotes</span>
                   </label>
+                  <select
+                    value={selectedQuoteId}
+                    onChange={(e) => handleSelectQuotation(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="">-- Direct Invoice / Select Quotation --</option>
+                    {quotations.map((q) => (
+                      <option key={q.id} value={q.quoteNumber}>
+                        {q.quoteNumber} • {q.customer.companyName || q.customer.name} (₹
+                        {q.items.reduce((s, i) => s + i.itemTotal, 0).toLocaleString('en-IN')})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {!sameAsBilling ? (
-                  <div className="space-y-2 pt-1 animate-in fade-in">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                    <span>Pick Existing Customer Record</span>
+                    <span className="text-[10px] text-blue-600 font-semibold">{customers.length} clients</span>
+                  </label>
+                  <select
+                    className="w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
+                    onChange={(e) => {
+                      const custId = e.target.value;
+                      if (!custId) return;
+                      const c = customers.find((x) => x.id === custId);
+                      if (c) {
+                        setCustomerName(c.name);
+                        setCompanyName(c.companyName || '');
+                        setCustomerMobile(c.mobile);
+                        setCustomerAddress(c.address);
+                        setCustomerCity(c.city || '');
+                        if (c.shippingAddress) setShippingAddress(c.shippingAddress);
+                        if (c.shippingCity) setShippingCity(c.shippingCity);
+                        setShippingState(c.shippingState || '');
+                        setSameAsBilling(c.sameAsBilling !== false);
+                        setPlaceOfSupply('');
+                        if (c.gstin) {
+                          handleGstChange(c.gstin, true);
+                          setCustomerState(c.shippingState || parseGstinStructure(c.gstin)?.stateName || '');
+                        } else {
+                          setGstinInput('');
+                          setGstStructure(null);
+                          setGstVerifiedMessage(null);
+                          setCustomerState(c.shippingState || '');
+                        }
+                      }
+                    }}
+                    defaultValue=""
+                  >
+                    <option value="">-- Select Existing Customer to Auto-Fill --</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.companyName ? `(${c.companyName})` : ''} • {c.mobile}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Customer & GSTIN Auto-Fill Card */}
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
+                      <ShieldCheck className="w-4 h-4" />
+                    </div>
                     <div>
-                      <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">
-                        Site / Delivery Address
+                      <h3 className="text-sm font-bold text-slate-900">Buyer &amp; GSTIN Auto-Fill</h3>
+                      <span className="text-[11px] text-blue-700 font-semibold">
+                        Enter GSTIN to auto-populate state, PAN &amp; billing address (optional for B2C retail)
+                      </span>
+                    </div>
+                  </div>
+                  <Sparkles className="w-4 h-4 text-emerald-600" />
+                </div>
+
+                {/* GSTIN Input Field */}
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                    <span>GSTIN (15-digit alphanumeric)</span>
+                    <span className="font-mono text-[10px] text-slate-400">Optional for B2C retail</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      maxLength={15}
+                      placeholder="e.g. 09AAACL2718E1ZE"
+                      className="w-full h-10 pl-3 pr-20 rounded-lg bg-slate-50 border-2 border-blue-400 font-mono text-sm font-bold uppercase text-blue-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
+                      value={gstinInput}
+                      onChange={(e) => handleGstChange(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleGstChange(gstinInput)}
+                      className="absolute right-1.5 top-1 h-8 px-2.5 rounded bg-blue-600 text-white font-bold text-[11px] hover:bg-blue-700 cursor-pointer"
+                    >
+                      Verify
+                    </button>
+                  </div>
+                </div>
+
+                {gstStructure && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-slate-50 p-2 rounded-lg border border-blue-200">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">State Jurisdiction</span>
+                      <span className="font-bold text-slate-800 text-xs truncate block">
+                        {gstStructure.stateName} ({gstStructure.stateCode})
+                      </span>
+                    </div>
+                    <div className="bg-slate-50 p-2 rounded-lg border border-blue-200">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">Entity Category</span>
+                      <span className="font-bold text-slate-800 text-xs truncate block">
+                        {gstStructure.entityTypeDesc.split(' ')[0]}
+                      </span>
+                    </div>
+                    <div className="bg-slate-50 p-2 rounded-lg border border-blue-200">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">Decoded PAN</span>
+                      <span className="font-mono font-bold text-blue-700 text-xs block">{gstStructure.pan}</span>
+                    </div>
+                  </div>
+                )}
+
+                {gstVerifiedMessage && (
+                  <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200 flex items-center gap-2 text-xs text-emerald-800 font-medium">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{gstVerifiedMessage}</span>
+                  </div>
+                )}
+
+                {/* Buyer Fields Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-slate-100">
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">Registered Company / Project Name</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Apex Infra Pvt Ltd"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={companyName}
+                      onChange={(e) => setCompanyName(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Contact Person Name <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Full customer name"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Mobile Number <span className="text-red-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="+91 98XXXXXXXX"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={customerMobile}
+                      onChange={(e) => setCustomerMobile(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="font-bold text-slate-700 block mb-1">Billing Address (Registered Site)</label>
+                    <input
+                      type="text"
+                      placeholder="Street, Tower / Sector, Landmark..."
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white text-xs"
+                      value={customerAddress}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerAddress(val);
+                        if (sameAsBilling) setShippingAddress(val);
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">Billing City</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Noida"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={customerCity}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerCity(val);
+                        if (sameAsBilling) setShippingCity(val);
+                      }}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="font-bold text-slate-700 block mb-1">Billing State</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Uttar Pradesh"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={customerState}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomerState(val);
+                        if (sameAsBilling) setShippingState(val);
+                      }}
+                    />
+                  </div>
+
+                  {/* Shipping Address Section */}
+                  <div className="sm:col-span-3 pt-3 mt-1 border-t border-slate-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                        <Truck className="w-4 h-4 text-blue-700" />
+                        <span>Shipping Address (Consignee / Delivery Site)</span>
+                      </span>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md border border-blue-200 select-none transition-colors">
+                        <input
+                          type="checkbox"
+                          checked={sameAsBilling}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSameAsBilling(checked);
+                            if (checked) {
+                              setShippingAddress(customerAddress);
+                              setShippingCity(customerCity);
+                              setShippingState(customerState);
+                            }
+                          }}
+                          className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+                        />
+                        <span>Same as billing address</span>
                       </label>
-                      <textarea
-                        rows={2}
-                        placeholder="Enter physical site delivery / installation address"
-                        className="w-full p-2 rounded-lg border border-blue-300 bg-blue-50/20 text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 text-xs"
-                        value={shippingAddress}
-                        onChange={(e) => setShippingAddress(e.target.value)}
-                      />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">Shipping City</label>
-                        <input
-                          type="text"
-                          placeholder="Delivery City"
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-slate-900 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-600"
-                          value={shippingCity}
-                          onChange={(e) => setShippingCity(e.target.value)}
-                        />
+
+                    {!sameAsBilling ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 animate-in fade-in">
+                        <div className="sm:col-span-3">
+                          <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">
+                            Site / Delivery Address
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Enter physical site delivery / installation address"
+                            className="w-full h-9 px-3 rounded-lg border border-blue-300 bg-blue-50/20 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 text-xs"
+                            value={shippingAddress}
+                            onChange={(e) => setShippingAddress(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">Shipping City</label>
+                          <input
+                            type="text"
+                            placeholder="Delivery City"
+                            className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            value={shippingCity}
+                            onChange={(e) => setShippingCity(e.target.value)}
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">Shipping State</label>
+                          <input
+                            type="text"
+                            placeholder="Delivery State"
+                            className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            value={shippingState}
+                            onChange={(e) => setShippingState(e.target.value)}
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">Shipping State</label>
-                        <input
-                          type="text"
-                          placeholder="Delivery State"
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-slate-900 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-blue-600"
-                          value={shippingState}
-                          onChange={(e) => setShippingState(e.target.value)}
-                        />
+                    ) : (
+                      <div className="p-2.5 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-slate-600 text-xs flex items-center justify-between">
+                        <span className="truncate">
+                          Delivery Site:{' '}
+                          <strong className="text-slate-800">
+                            {[customerAddress || 'Billing Address', customerCity, customerState].filter(Boolean).join(', ')}
+                          </strong>
+                        </span>
+                        <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded shrink-0 ml-2">
+                          Same as Billing
+                        </span>
                       </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right 4 Cols: Dispatch & Statutory Compliance Card + Proceed CTA */}
+            <div className="lg:col-span-4 flex flex-col gap-5">
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-3.5 text-xs">
+                <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-blue-700" />
+                    <h3 className="text-sm font-bold text-slate-900">Invoice &amp; GST Dispatch Info</h3>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                    HSN {hsnCode}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Tax Invoice No.</span>
+                    <div className="h-9 px-3 rounded-lg bg-blue-50 border border-blue-200 flex items-center font-mono text-xs font-bold text-blue-800">
+                      {invoiceNumber}
                     </div>
                   </div>
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Reverse Charge</label>
+                    <select
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      value={reverseCharge ? 'yes' : 'no'}
+                      onChange={(e) => setReverseCharge(e.target.value === 'yes')}
+                    >
+                      <option value="no">No</option>
+                      <option value="yes">Yes (RCM)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Invoice Date</label>
+                    <input
+                      type="date"
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-slate-800 bg-white"
+                      value={dateStringToIso(invoiceDate)}
+                      onChange={(e) => setInvoiceDate(isoToDisplayDate(e.target.value))}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Due Date</label>
+                    <input
+                      type="date"
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-slate-800 bg-white"
+                      value={dateStringToIso(dueDate)}
+                      onChange={(e) => setDueDate(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">
+                    Place of Supply (State &amp; Code)
+                  </label>
+                  <select
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={activePosValue}
+                    onChange={(e) => setPlaceOfSupply(e.target.value)}
+                  >
+                    <option value="">Select State of Supply...</option>
+                    {hasCustomPosOption && <option value={activePosValue}>{activePosValue}</option>}
+                    {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.label}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">
+                      Vehicle No. {requiresEwayAndVehicle && <span className="text-red-500">*</span>}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. UP16 AB 1234"
+                      className={`w-full h-9 px-2.5 rounded-lg border font-mono text-xs font-bold uppercase text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                        requiresEwayAndVehicle && !vehicleNumber.trim() ? 'border-amber-400 bg-amber-50/40' : 'border-slate-300'
+                      }`}
+                      value={vehicleNumber}
+                      onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">
+                      E-Way Bill {requiresEwayAndVehicle && <span className="text-red-500">* (50k+)</span>}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={12}
+                      placeholder="12-digit EWB"
+                      className={`w-full h-9 px-2.5 rounded-lg border font-mono text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 ${
+                        isEwayFormatInvalid
+                          ? 'border-red-500 bg-red-50/40 focus:ring-red-500'
+                          : requiresEwayAndVehicle && !cleanEway
+                          ? 'border-amber-400 bg-amber-50/40 focus:ring-blue-500'
+                          : 'border-slate-300 focus:ring-blue-500'
+                      }`}
+                      value={eWayBillNumber}
+                      onChange={(e) => setEWayBillNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                    />
+                    {isEwayFormatInvalid && (
+                      <span className="text-[10px] font-bold text-red-600 block mt-0.5">
+                        Must be 12 digits ({cleanEway.length}/12)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-[11px]">
+                  <span className="text-slate-600 font-semibold">Applicable Tax Regime:</span>
+                  <span className={`font-bold ${isInterState ? 'text-purple-700' : 'text-emerald-700'}`}>
+                    {isInterState
+                      ? `Inter-State (IGST ${gstRate}%)`
+                      : `Intra-State (CGST ${gstRate / 2}% + SGST ${gstRate / 2}%)`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Step 1 Continue CTA Card */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3">
+                {canAccessStep2 ? (
+                  <>
+                    <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Buyer details verified. Ready for Step 2!</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCurrentStep(2)}
+                      className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+                    >
+                      <span>Proceed to Step 2: Items &amp; Freight</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </>
                 ) : (
-                  <div className="p-2.5 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-slate-600 text-xs flex items-center justify-between">
-                    <span className="truncate">
-                      Destination: <strong className="text-slate-800">{customerAddress || 'Billing Address'}, {customerCity}</strong>
-                    </span>
-                    <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded shrink-0 ml-2">
-                      Same as Billing
-                    </span>
-                  </div>
+                  <>
+                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 font-medium">
+                      Enter <strong>Contact Person Name</strong> and <strong>Mobile Number</strong> (or pick a quote/client) to unlock Step 2 &amp; Step 3.
+                    </p>
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full h-11 rounded-xl bg-slate-200 text-slate-400 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed"
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>Enter Buyer Name &amp; Mobile First</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
           </div>
-
-          {/* Import from Quotation Card */}
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-4 flex flex-col gap-2.5">
-            <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Import From Existing Quotation
-            </span>
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedQuoteId}
-                onChange={(e) => handleSelectQuotation(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:bg-white"
-              >
-                <option value="">-- Direct Invoice / No Quotation --</option>
-                {quotations.map((q) => (
-                  <option key={q.id} value={q.quoteNumber}>
-                    {q.quoteNumber} • {q.customer.companyName || q.customer.name} (₹{q.items.reduce((s, i) => s + i.itemTotal, 0).toLocaleString('en-IN')})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
         </div>
+      )}
 
-        {/* Right Column: Invoice Items & GST Settlement Matrix (7 cols) */}
-        <div className="lg:col-span-7 flex flex-col gap-4">
-          {/* Invoice Metadata Strip */}
-          <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 text-xs">
+      {/* ========================================================================= */}
+      {/* STEP 2: LINE ITEMS, CUSTOM ADDITIONS & FREIGHT / EXTRA CHARGES           */}
+      {/* ========================================================================= */}
+      {currentStep === 2 && (
+        <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6 animate-in fade-in">
+          {/* Step 2 Header Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <span className="text-[11px] text-slate-500 uppercase font-bold block">Tax Invoice No.</span>
-              <span className="font-mono text-sm font-bold text-blue-700">{invoiceNumber}</span>
+              <h2 className="text-xl font-bold text-slate-900">Step 2: Invoice Fabrication Items &amp; Extra Charges</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Review imported quotation items, add custom windows/doors or accessories, and include freight or hoisting charges.
+              </p>
             </div>
-            <div>
-              <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Invoice Date</label>
-              <input
-                type="date"
-                className="h-8 px-2 rounded border border-slate-300 font-mono text-xs text-slate-800 bg-white"
-                value={dateStringToIso(invoiceDate)}
-                onChange={(e) => setInvoiceDate(isoToDisplayDate(e.target.value))}
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Payment Due Date</label>
-              <input
-                type="date"
-                className="h-8 px-2 rounded border border-slate-300 font-mono text-xs text-slate-800 bg-white"
-                value={dateStringToIso(dueDate)}
-                onChange={(e) => setDueDate(e.target.value)}
-              />
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 uppercase font-bold block">HSN / SAC Code</span>
-              <span className="font-mono text-xs font-bold text-slate-900">3925 2000 (UPVC)</span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCurrentStep(1)}
+                className="h-10 px-4 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Step 1</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!hasItems) {
+                    alert('Please add at least one line item before proceeding to Step 3.');
+                    return;
+                  }
+                  setCurrentStep(3);
+                }}
+                className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all ${
+                  hasItems
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                    : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                }`}
+              >
+                <span>Proceed to Step 3: Tax &amp; Finalize</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
-          {/* Line Items Table */}
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden flex flex-col">
-            <div className="p-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                Invoice Fabrication Items ({invoiceItems.length})
-              </span>
-              <span className="text-xs text-slate-500 font-mono">
-                Total Area: {invoiceItems.reduce((acc, i) => acc + i.areaSqFt, 0).toFixed(1)} Sq.Ft
-              </span>
+          {/* Full-Width Line Items Table */}
+          <div className="bg-white rounded-2xl shadow-xs border border-slate-200 overflow-hidden flex flex-col">
+            <div className="p-4 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Package className="w-4 h-4 text-blue-700" />
+                <span className="text-sm font-bold text-slate-900">
+                  Invoice Fabrication Items ({invoiceItems.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-mono">
+                <span className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700 font-bold">
+                  {totalUnits} Units
+                </span>
+                <span className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700 font-bold">
+                  {totalAreaSqFt.toFixed(1)} Sq.Ft
+                </span>
+                <span className="px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-blue-800 font-bold">
+                  Items Total: {formatINR(itemsSubtotal)}
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[10.5px] border-b border-slate-200">
-                    <th className="py-2.5 px-3">Description &amp; Typology</th>
-                    <th className="py-2.5 px-2">Size</th>
-                    <th className="py-2.5 px-2 text-center">Qty</th>
-                    <th className="py-2.5 px-2 text-right">Area (Sq.Ft)</th>
-                    <th className="py-2.5 px-2 text-right">Rate (₹)</th>
-                    <th className="py-2.5 px-3 text-right">Amount (₹)</th>
-                    <th className="py-2.5 px-2 w-10"></th>
+                  <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
+                    <th className="py-3 px-4 w-10 text-center">#</th>
+                    <th className="py-3 px-4">Description &amp; Typology</th>
+                    <th className="py-3 px-3 w-28">HSN / SAC</th>
+                    <th className="py-3 px-3">Dimensions</th>
+                    <th className="py-3 px-3 text-center">Qty</th>
+                    <th className="py-3 px-3 text-right">Area (Sq.Ft)</th>
+                    <th className="py-3 px-3 text-right">Rate (₹)</th>
+                    <th className="py-3 px-4 text-right">Amount (₹)</th>
+                    <th className="py-3 px-3 w-12 text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {invoiceItems.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/60">
-                      <td className="py-2.5 px-3 font-medium text-slate-900">{item.description}</td>
-                      <td className="py-2.5 px-2 font-mono text-slate-700">{item.dimensions}</td>
-                      <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-800">{item.quantity}</td>
-                      <td className="py-2.5 px-2 text-right font-mono text-slate-800">{item.areaSqFt.toFixed(1)}</td>
-                      <td className="py-2.5 px-2 text-right font-mono text-slate-600">₹{item.ratePerSqFt}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-700">
-                        {formatINR(item.amount)}
-                      </td>
-                      <td className="py-2.5 px-2 text-center">
-                        <button
-                          onClick={() => handleDeleteItem(item.id)}
-                          className="p-1 text-slate-400 hover:text-red-600 rounded"
-                          type="button"
-                          title="Remove Item"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                  {invoiceItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-slate-400 text-xs">
+                        No invoice items added yet. Use the form below to add a custom window/door item or import a quotation in Step 1.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    invoiceItems.map((item, idx) => (
+                      <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-2.5 px-4 text-center font-mono text-slate-400 font-bold">{idx + 1}</td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="text"
+                            className="w-full min-w-[200px] h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-semibold text-xs text-slate-900 focus:outline-none"
+                            value={item.description}
+                            onChange={(e) => handleUpdateItemField(item.id, 'description', e.target.value)}
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="text"
+                            list="invoice-hsn-suggestions"
+                            maxLength={8}
+                            placeholder={hsnCode}
+                            className="w-24 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            value={item.hsnCode}
+                            onChange={(e) => handleUpdateItemField(item.id, 'hsnCode', e.target.value)}
+                            title="Edit HSN/SAC code for this item"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <input
+                            type="text"
+                            className="w-32 h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-700 focus:outline-none"
+                            value={item.dimensions}
+                            onChange={(e) => handleUpdateItemField(item.id, 'dimensions', e.target.value)}
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 text-center">
+                          <input
+                            type="number"
+                            min="1"
+                            className="w-14 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs font-bold text-slate-800 text-center focus:outline-none"
+                            value={item.quantity}
+                            onChange={(e) => handleUpdateItemField(item.id, 'quantity', e.target.value)}
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            className="w-20 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
+                            value={item.areaSqFt}
+                            onChange={(e) => handleUpdateItemField(item.id, 'areaSqFt', e.target.value)}
+                          />
+                        </td>
+                        <td className="py-2.5 px-2 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            className="w-20 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
+                            value={item.ratePerSqFt}
+                            onChange={(e) => handleUpdateItemField(item.id, 'ratePerSqFt', e.target.value)}
+                          />
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-blue-700">
+                          {formatINR(item.amount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <button
+                            onClick={() => handleDeleteItem(item.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors"
+                            type="button"
+                            title="Remove Item"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
 
-            {/* Quick Add Custom Line Item Form */}
-            <div className="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center gap-2 text-xs">
-              <input
-                type="text"
-                placeholder="Item name / Custom window..."
-                className="flex-1 min-w-36 h-8 px-2.5 rounded border border-slate-300 text-slate-900"
-                value={newItemDesc}
-                onChange={(e) => setNewItemDesc(e.target.value)}
-              />
-              <input
-                type="text"
-                placeholder="48&quot; × 60&quot;"
-                className="w-24 h-8 px-2 rounded border border-slate-300 font-mono text-slate-900"
-                value={newItemDims}
-                onChange={(e) => setNewItemDims(e.target.value)}
-              />
-              <input
-                type="number"
-                placeholder="Sq.Ft"
-                className="w-16 h-8 px-2 rounded border border-slate-300 font-mono text-slate-900"
-                value={newItemArea}
-                onChange={(e) => setNewItemArea(parseFloat(e.target.value) || 0)}
-              />
-              <input
-                type="number"
-                placeholder="Rate"
-                className="w-20 h-8 px-2 rounded border border-slate-300 font-mono text-slate-900"
-                value={newItemRate}
-                onChange={(e) => setNewItemRate(parseFloat(e.target.value) || 0)}
-              />
-              <button
-                type="button"
-                onClick={handleAddCustomItem}
-                className="h-8 px-3 rounded bg-blue-600 text-white font-bold text-xs hover:bg-blue-700"
-              >
-                + Add
-              </button>
+            <datalist id="invoice-hsn-suggestions">
+              {COMMON_HSN_CODES.map((entry) => (
+                <option key={entry.code} value={entry.code}>
+                  {entry.code} — {entry.label}
+                </option>
+              ))}
+            </datalist>
+
+            {/* Structured Add Line Item Panel (Product Dropdown + 4-Unit Dimensions) */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-col gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-4">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
+                    Select Product (From Product Catalog)
+                  </label>
+                  <select
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={selectedProductId}
+                    onChange={(e) => handleSelectCatalogProduct(e.target.value)}
+                  >
+                    <option value="">-- Select Product or Custom --</option>
+                    {(['windows', 'doors', 'ventilators', 'custom'] as ProductCategory[]).map((cat) => {
+                      const catItems = rateSheet.filter((r) => r.category === cat);
+                      if (catItems.length === 0) return null;
+                      const catLabels: Record<ProductCategory, string> = {
+                        windows: 'Windows',
+                        doors: 'Doors',
+                        ventilators: 'Ventilators',
+                        custom: 'Partitions & Custom',
+                      };
+                      return (
+                        <optgroup key={cat} label={catLabels[cat]}>
+                          {catItems.map((prod) => (
+                            <option key={prod.id} value={prod.typologyId}>
+                              {prod.name} (₹{prod.baseRatePerSqFt}/sq.ft)
+                            </option>
+                          ))}
+                        </optgroup>
+                      );
+                    })}
+                    <option value="__custom__">✎ Custom / Manual Item</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-6">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
+                    Item Name / Specification
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Select product above or type custom specification..."
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={newItemDesc}
+                    onChange={(e) => setNewItemDesc(e.target.value)}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">HSN / SAC</label>
+                  <input
+                    type="text"
+                    list="invoice-hsn-suggestions"
+                    maxLength={8}
+                    placeholder={hsnCode}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={newItemHsn}
+                    onChange={(e) => setNewItemHsn(e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8))}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-3 items-end">
+                <div className="sm:col-span-2">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">Unit</label>
+                  <select
+                    className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={newItemUnit}
+                    onChange={(e) => {
+                      const nextUnit = e.target.value as InvoiceDimensionUnit;
+                      setNewItemUnit(nextUnit);
+                      if (!isManualAreaOverride) {
+                        recalcNewItemArea(newItemWidth, newItemHeight, nextUnit, newItemQty);
+                      }
+                    }}
+                  >
+                    <option value="in">Inches (in)</option>
+                    <option value="mm">Millimeters (mm)</option>
+                    <option value="cm">Centimeters (cm)</option>
+                    <option value="ft">Feet (ft)</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
+                    Width × Height ({newItemUnit})
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step={newItemUnit === 'mm' ? '1' : '0.1'}
+                      min="0"
+                      placeholder="Width"
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                      value={newItemWidth}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewItemWidth(val);
+                        recalcNewItemArea(val, newItemHeight, newItemUnit, newItemQty);
+                      }}
+                    />
+                    <span className="text-slate-400 font-bold">×</span>
+                    <input
+                      type="number"
+                      step={newItemUnit === 'mm' ? '1' : '0.1'}
+                      min="0"
+                      placeholder="Height"
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                      value={newItemHeight}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewItemHeight(val);
+                        recalcNewItemArea(newItemWidth, val, newItemUnit, newItemQty);
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-1">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">Qty</label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Qty"
+                    className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                    value={newItemQty}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewItemQty(val);
+                      if (!isManualAreaOverride) {
+                        recalcNewItemArea(newItemWidth, newItemHeight, newItemUnit, val);
+                      }
+                    }}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
+                    Total Sq.Ft
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="Auto Sq.Ft"
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                    value={newItemArea}
+                    onChange={(e) => {
+                      setIsManualAreaOverride(true);
+                      setNewItemArea(e.target.value);
+                    }}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">Rate (₹/sq.ft)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Rate (₹)"
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                    value={newItemRate}
+                    onChange={(e) => setNewItemRate(e.target.value)}
+                  />
+                </div>
+
+                <div className="col-span-2 sm:col-span-2">
+                  <button
+                    type="button"
+                    onClick={handleAddCustomItem}
+                    disabled={!newItemDesc.trim()}
+                    className={`w-full h-9 px-3 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap transition-colors ${
+                      newItemDesc.trim()
+                        ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span>Add Item</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Additional Charges & Freight Card */}
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-4 flex flex-col gap-3">
+          {/* Full-Width Additional Charges & Freight Card */}
+          <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
                 <Truck className="w-4 h-4 text-amber-600" />
                 Additional Charges &amp; Transportation ({extraCharges.length})
               </span>
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => handleAddExtraCharge('Transportation / Freight', 1500)}
-                  className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
-                >
-                  + Transport (₹1,500)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddExtraCharge('Loading & Unloading', 800)}
-                  className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
-                >
-                  + Loading (₹800)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAddExtraCharge('Crane / Hoisting Lifting', 2500)}
-                  className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
-                >
-                  + Hoisting (₹2,500)
-                </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(() => {
+                  const hasTransport = extraCharges.some(
+                    (c) => c.label.trim().toLowerCase() === 'transportation / freight'
+                  );
+                  const hasLoading = extraCharges.some(
+                    (c) => c.label.trim().toLowerCase() === 'loading & unloading'
+                  );
+                  const hasCrane = extraCharges.some(
+                    (c) => c.label.trim().toLowerCase() === 'crane / hoisting lifting'
+                  );
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={hasTransport}
+                        onClick={() => handleAddExtraCharge('Transportation / Freight', 1500)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                          hasTransport
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 cursor-pointer'
+                        }`}
+                      >
+                        {hasTransport ? '✓ Transport Added' : '+ Transport (₹1,500)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={hasLoading}
+                        onClick={() => handleAddExtraCharge('Loading & Unloading', 800)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                          hasLoading
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 cursor-pointer'
+                        }`}
+                      >
+                        {hasLoading ? '✓ Loading Added' : '+ Loading (₹800)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={hasCrane}
+                        onClick={() => handleAddExtraCharge('Crane / Hoisting Lifting', 2500)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors ${
+                          hasCrane
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 cursor-pointer'
+                        }`}
+                      >
+                        {hasCrane ? '✓ Hoisting Added' : '+ Hoisting (₹2,500)'}
+                      </button>
+                    </>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => setShowAddChargeForm(!showAddChargeForm)}
-                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
                 >
                   {showAddChargeForm ? 'Cancel' : '+ Custom Fee'}
                 </button>
@@ -975,21 +2129,21 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             </div>
 
             {showAddChargeForm && (
-              <div className="p-2.5 bg-amber-50/60 rounded-lg border border-amber-200 flex flex-wrap items-center gap-2 text-xs">
+              <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 flex flex-wrap items-center gap-2.5 text-xs">
                 <input
                   type="text"
                   placeholder="Charge description (e.g. Scaffolding, Wall Chipping)..."
-                  className="flex-1 min-w-40 h-8 px-2.5 rounded border border-amber-300 bg-white text-slate-900"
+                  className="flex-1 min-w-44 h-9 px-3 rounded-lg border border-amber-300 bg-white text-slate-900"
                   value={customChargeLabel}
                   onChange={(e) => setCustomChargeLabel(e.target.value)}
                 />
                 <div className="relative">
-                  <span className="absolute left-2.5 top-1.5 text-slate-400 font-bold">₹</span>
+                  <span className="absolute left-2.5 top-2 text-slate-400 font-bold">₹</span>
                   <input
                     type="number"
                     min="0"
                     placeholder="Amount"
-                    className="w-28 h-8 pl-6 pr-2 rounded border border-amber-300 bg-white font-mono font-bold text-slate-900"
+                    className="w-32 h-9 pl-6 pr-2.5 rounded-lg border border-amber-300 bg-white font-mono font-bold text-slate-900"
                     value={customChargeAmount || ''}
                     onChange={(e) => setCustomChargeAmount(parseFloat(e.target.value) || 0)}
                   />
@@ -997,7 +2151,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleAddExtraCharge(customChargeLabel, customChargeAmount)}
-                  className="h-8 px-3 rounded bg-amber-600 text-white font-bold text-xs hover:bg-amber-700 transition-colors cursor-pointer"
+                  className="h-9 px-4 rounded-lg bg-amber-600 text-white font-bold text-xs hover:bg-amber-700 transition-colors cursor-pointer"
                 >
                   Add Charge
                 </button>
@@ -1005,15 +2159,24 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             )}
 
             {extraCharges.length > 0 ? (
-              <div className="divide-y divide-slate-100 border border-slate-100 rounded-lg overflow-hidden">
+              <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
                 {extraCharges.map((charge) => (
-                  <div key={charge.id} className="py-2 px-3 bg-slate-50/60 flex items-center justify-between text-xs">
+                  <div key={charge.id} className="py-2.5 px-3.5 bg-slate-50/60 flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-800 flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                       {charge.label}
                     </span>
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono font-bold text-slate-900">₹{charge.amount.toLocaleString('en-IN')}</span>
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 h-7">
+                        <span className="font-mono text-[11px] text-slate-400">₹</span>
+                        <input
+                          type="number"
+                          min="0"
+                          className="w-20 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
+                          value={charge.amount || ''}
+                          onChange={(e) => handleUpdateExtraChargeAmount(charge.id, parseFloat(e.target.value) || 0)}
+                        />
+                      </div>
                       <button
                         type="button"
                         onClick={() => handleRemoveExtraCharge(charge.id)}
@@ -1033,146 +2196,413 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             )}
           </div>
 
-          {/* Invoice Notes & Special Terms Card */}
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-4 flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-blue-600" />
-                Invoice Notes &amp; Special Terms
-              </span>
-              <span className="text-[11px] text-slate-400">Printed on official Tax Invoice &amp; Customer records</span>
-            </div>
-            <textarea
-              rows={2}
-              placeholder="Enter special warranty, site installation terms, glass delivery notes, or payment instructions..."
-              className="w-full text-xs font-mono rounded-lg border border-slate-200 p-2.5 bg-slate-50/50 text-slate-900 focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors placeholder:text-slate-400 font-normal resize-y"
-              value={invoiceNotes}
-              onChange={(e) => setInvoiceNotes(e.target.value)}
-            />
-          </div>
+          {/* Step 2 Bottom Navigation Footer */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setCurrentStep(1)}
+              className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Step 1: Buyer &amp; Dispatch</span>
+            </button>
 
-          {/* GST Calculation & Advance Ledger Card */}
-          <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 flex flex-col gap-4 text-xs font-mono">
-            <div className="flex justify-between items-center text-slate-700">
-              <span className="font-sans font-semibold">Material &amp; Fabrication Subtotal:</span>
-              <span className="font-bold text-slate-900">{formatINR(itemsSubtotal)}</span>
-            </div>
-
-            {extraCharges.length > 0 && (
-              <div className="space-y-1 py-1 border-t border-dashed border-slate-200">
-                {extraCharges.map((c) => (
-                  <div key={c.id} className="flex justify-between items-center text-slate-600">
-                    <span className="font-sans text-[11px] text-amber-800">+ {c.label}:</span>
-                    <span className="font-bold text-amber-900">₹{(Number(c.amount) || 0).toLocaleString('en-IN')}</span>
-                  </div>
-                ))}
-                <div className="flex justify-between items-center text-slate-700 pt-1 font-semibold">
-                  <span className="font-sans">Taxable Value (Subtotal):</span>
-                  <span className="font-bold text-slate-900">{formatINR(subtotal)}</span>
-                </div>
+            <div className="flex items-center gap-4">
+              <div className="text-right hidden sm:block">
+                <span className="text-[10.5px] text-slate-500 uppercase font-bold block">Taxable Subtotal</span>
+                <span className="font-mono text-sm font-bold text-slate-900">{formatINR(subtotal)}</span>
               </div>
-            )}
-
-            {!isInterState ? (
-              <>
-                <div className="flex justify-between items-center text-slate-600">
-                  <span className="font-sans">CGST (9.0% Central Tax):</span>
-                  <span>{formatINR(gstAmount / 2)}</span>
-                </div>
-                <div className="flex justify-between items-center text-slate-600">
-                  <span className="font-sans">SGST (9.0% Maharashtra State Tax):</span>
-                  <span>{formatINR(gstAmount / 2)}</span>
-                </div>
-              </>
-            ) : (
-              <div className="flex justify-between items-center text-slate-600">
-                <span className="font-sans">IGST (18.0% Integrated Interstate Tax):</span>
-                <span>{formatINR(gstAmount)}</span>
-              </div>
-            )}
-
-            <div className="flex justify-between items-center py-2 px-3 bg-slate-900 text-white rounded-lg text-sm font-bold">
-              <span className="font-sans">GRAND TOTAL (INCL. 18% GST):</span>
-              <span className="text-emerald-400">{formatINR(grandTotal)}</span>
-            </div>
-
-            {/* Advance Recording Strip */}
-            <div className="p-3.5 bg-blue-50/70 rounded-xl border border-blue-200 flex flex-col gap-3 font-sans">
-              <span className="text-xs font-bold text-blue-900 uppercase tracking-wide flex items-center gap-1.5">
-                <CreditCard className="w-4 h-4 text-blue-700" />
-                Record Advance Payment with Invoice
-              </span>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Advance Amount (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max={grandTotal}
-                    className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono text-sm font-bold text-slate-900 bg-white"
-                    value={advanceAmount}
-                    onChange={(e) => setAdvanceAmount(parseFloat(e.target.value) || 0)}
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Payment Mode</label>
-                  <select
-                    className="w-full h-8 px-2 rounded border border-slate-300 text-xs font-bold text-slate-800 bg-white"
-                    value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value as any)}
-                  >
-                    <option value="UPI">UPI Transfer</option>
-                    <option value="NEFT">NEFT / RTGS</option>
-                    <option value="Cash">Cash at Workshop</option>
-                    <option value="Cheque">Bank Cheque</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700 block mb-0.5">UTR / Cheque Ref</label>
-                  <input
-                    type="text"
-                    className="w-full h-8 px-2.5 rounded border border-slate-300 font-mono text-xs text-slate-800 bg-white"
-                    value={transactionRef}
-                    onChange={(e) => setTransactionRef(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center pt-2 border-t border-blue-200/60 font-mono text-xs">
-                <span className="text-slate-700 font-medium font-sans">Remaining Balance Due:</span>
-                <span className="text-base font-bold text-amber-800">{formatINR(balanceDue)}</span>
-              </div>
-            </div>
-
-            {/* Final Action CTA */}
-            <div className="pt-2 flex justify-end gap-3 font-sans">
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="h-11 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors"
-              >
-                <Printer className="w-4 h-4 text-slate-600" />
-                <span>Print Spec Sheet</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleGenerateInvoice}
-                disabled={!isInvoiceValid}
-                className={`h-11 px-6 rounded-xl font-bold text-sm flex items-center gap-2 transition-all shadow-md ${
-                  isInvoiceValid
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20 active:scale-95 cursor-pointer'
-                    : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                onClick={() => {
+                  if (!hasItems) {
+                    alert('Please add at least one line item before proceeding to Step 3.');
+                    return;
+                  }
+                  setCurrentStep(3);
+                }}
+                className={`h-11 px-6 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all ${
+                  hasItems
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                    : 'bg-slate-200 text-slate-400 cursor-not-allowed'
                 }`}
               >
-                <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
-                <span>Generate Official Tax Invoice</span>
+                <span>Proceed to Step 3: GST Review &amp; Issue Bill</span>
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* STEP 3: REVIEW, GST SUMMARY, ADVANCE RECEIPT & FINALIZATION              */}
+      {/* ========================================================================= */}
+      {currentStep === 3 && (
+        <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6 animate-in fade-in">
+          {/* Step 3 Header */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Step 3: Review GST Tax, Advance Payment &amp; Finalize</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Verify Place of Supply, statutory declaration, amount in words, and advance receipt before issuing the official Tax Invoice.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCurrentStep(2)}
+              className="h-10 px-4 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Step 2: Items</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left 7 Cols: Compliance Review, Dispatch Snapshot & Notes */}
+            <div className="lg:col-span-7 flex flex-col gap-5">
+              {/* Buyer & Statutory Dispatch Snapshot */}
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-4 text-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Building className="w-4 h-4 text-blue-700" />
+                    <h3 className="text-sm font-bold text-slate-900">Buyer &amp; Statutory Dispatch Summary</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep(1)}
+                    className="text-xs font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                  >
+                    Edit Details →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">Billed To / Buyer</span>
+                    <div className="font-bold text-sm text-slate-900">{companyName || customerName}</div>
+                    {companyName && <div className="text-slate-600 font-medium">Attn: {customerName}</div>}
+                    <div className="font-mono text-slate-600 flex items-center gap-1">
+                      <Phone className="w-3 h-3 text-emerald-600" />
+                      <span>{customerMobile}</span>
+                    </div>
+                    <div className="text-slate-600 flex items-start gap-1">
+                      <MapPin className="w-3 h-3 text-slate-400 mt-0.5 shrink-0" />
+                      <span>{[customerAddress, customerCity, customerState].filter(Boolean).join(', ')}</span>
+                    </div>
+                    <div className="font-mono font-bold text-blue-800 pt-1">
+                      GSTIN: {gstinInput || 'Unregistered Consumer'}
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 font-mono">
+                    <span className="text-[10px] font-sans font-bold uppercase text-slate-400 block">
+                      GST Compliance &amp; Dispatch
+                    </span>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">Tax Invoice No.:</span>
+                      <strong className="text-blue-700">{invoiceNumber}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">Invoice / Due:</span>
+                      <strong className="text-slate-900">{invoiceDate} • {dueDate}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">Place of Supply:</span>
+                      <strong className="text-slate-900">{resolvedPlaceOfSupply || 'N/A'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">Vehicle No.:</span>
+                      <strong className="text-slate-900">{vehicleNumber || '—'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">E-Way Bill No.:</span>
+                      <strong className="text-slate-900">{eWayBillNumber || '—'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">Reverse Charge:</span>
+                      <strong className="text-slate-900">{reverseCharge ? 'Yes (RCM)' : 'No'}</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500">HSN / SAC:</span>
+                      <strong className="text-slate-900 text-right">{hsnSummaryLabel}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Compact Items Summary Strip */}
+                <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">
+                    Fabrication Schedule: <strong>{invoiceItems.length} Line Items</strong> ({totalUnits} Units •{' '}
+                    {totalAreaSqFt.toFixed(1)} Sq.Ft)
+                    {extraCharges.length > 0 && ` + ${extraCharges.length} Extra Charge(s)`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCurrentStep(2)}
+                    className="text-xs font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    Edit Items →
+                  </button>
+                </div>
+              </div>
+
+              {/* Invoice Notes & Special Terms Card */}
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-blue-600" />
+                    Invoice Notes &amp; Special Terms
+                  </span>
+                  <span className="text-[11px] text-slate-400">Printed on official Tax Invoice &amp; Customer records</span>
+                </div>
+                <textarea
+                  rows={3}
+                  placeholder="Enter special warranty, site installation terms, glass delivery notes, or payment instructions..."
+                  className="w-full text-xs font-mono rounded-xl border border-slate-200 p-3 bg-slate-50/50 text-slate-900 focus:bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors placeholder:text-slate-400 font-normal resize-y"
+                  value={invoiceNotes}
+                  onChange={(e) => setInvoiceNotes(e.target.value)}
+                />
+              </div>
+
+              {/* Statutory Declaration Card */}
+              {invoiceSettings?.declaration && (
+                <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 text-xs text-slate-600">
+                  <span className="font-bold text-[11px] uppercase text-slate-500 block mb-1">
+                    Statutory Invoice Declaration
+                  </span>
+                  <p className="text-slate-700 leading-relaxed">{invoiceSettings.declaration}</p>
+                </div>
+              )}
+            </div>
+
+            {/* Right 5 Cols: GST Tax Card + Advance Payment + Finalize Buttons */}
+            <div className="lg:col-span-5 flex flex-col gap-5">
+              <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-4 text-xs font-mono">
+                <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 font-sans">
+                  <Receipt className="w-4 h-4 text-emerald-700" />
+                  <h3 className="text-sm font-bold text-slate-900">GST Tax &amp; Settlement Ledger</h3>
+                </div>
+
+                <div className="flex justify-between items-center text-slate-700">
+                  <span className="font-sans font-semibold">Material &amp; Fabrication Subtotal:</span>
+                  <span className="font-bold text-slate-900">{formatINR(itemsSubtotal)}</span>
+                </div>
+
+                {extraCharges.length > 0 && (
+                  <div className="space-y-1 py-1.5 border-t border-dashed border-slate-200">
+                    {extraCharges.map((c) => (
+                      <div key={c.id} className="flex justify-between items-center text-slate-600">
+                        <span className="font-sans text-[11px] text-amber-800">+ {c.label}:</span>
+                        <span className="font-bold text-amber-900">₹{(Number(c.amount) || 0).toLocaleString('en-IN')}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between items-center text-slate-700 pt-1 font-semibold">
+                      <span className="font-sans">Taxable Value (Subtotal):</span>
+                      <span className="font-bold text-slate-900">{formatINR(subtotal)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {!isInterState ? (
+                  <>
+                    <div className="flex justify-between items-center text-slate-600">
+                      <span className="font-sans">CGST ({(gstRate / 2).toFixed(1)}% Central Tax):</span>
+                      <span>{formatINR(gstAmount / 2)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-slate-600">
+                      <span className="font-sans">SGST ({(gstRate / 2).toFixed(1)}% State Tax):</span>
+                      <span>{formatINR(gstAmount / 2)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between items-center text-slate-600">
+                    <span className="font-sans">IGST ({gstRate.toFixed(1)}% Integrated Interstate Tax):</span>
+                    <span>{formatINR(gstAmount)}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-2 border-t border-dashed border-slate-200 text-xs">
+                  <label className="flex items-center gap-2 font-sans text-slate-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoRoundOff}
+                      onChange={(e) => setAutoRoundOff(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                    />
+                    <span>Round Off (Nearest ₹1)</span>
+                  </label>
+                  <span className="font-mono font-semibold text-slate-700">
+                    {autoRoundOff ? formatRoundOff(roundOff) : 'Off'}
+                  </span>
+                </div>
+
+                <div className="flex justify-between items-center py-2.5 px-3.5 bg-slate-900 text-white rounded-xl text-sm font-bold">
+                  <span className="font-sans">GRAND TOTAL (INCL. {gstRate}% GST):</span>
+                  <span className="text-emerald-400 text-base">{formatINR(grandTotal)}</span>
+                </div>
+
+                <div className="px-3 py-2.5 bg-slate-50 rounded-xl border border-slate-200 font-sans text-[11px] text-slate-700">
+                  <span className="font-bold uppercase text-slate-500 block mb-0.5">Amount Chargeable (in ₹ / Words):</span>
+                  <span className="font-semibold text-slate-900">{numberToIndianCurrencyWords(grandTotal)}</span>
+                </div>
+
+                {/* Payment Summary / Advance Recording Strip */}
+                {isEditMode ? (
+                  <div className="p-3.5 bg-emerald-50/70 rounded-xl border border-emerald-200 flex flex-col gap-2 font-sans text-xs">
+                    <span className="font-bold text-emerald-900 uppercase tracking-wide flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-emerald-700" />
+                      Recorded Payments Preserved ({initialInvoice?.payments.length || 0})
+                    </span>
+                    <div className="flex justify-between items-center text-slate-700">
+                      <span>Advance / Payments Received:</span>
+                      <span className="font-mono font-bold text-emerald-800">-{formatINR(existingPaidAmount)}</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-1.5 border-t border-emerald-200/80 font-mono">
+                      <span className="font-sans font-semibold text-slate-800">Updated Balance Due:</span>
+                      <span className="text-base font-bold text-amber-800">{formatINR(balanceDue)}</span>
+                    </div>
+                    <span className="text-[11px] text-emerald-800/80">
+                      Existing milestone payments stay intact. Use + Record Pay from Invoices to add/remove payments.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="p-3.5 bg-blue-50/70 rounded-xl border border-blue-200 flex flex-col gap-3 font-sans">
+                    <span className="text-xs font-bold text-blue-900 uppercase tracking-wide flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-blue-700" />
+                      Record Advance Payment with Invoice
+                    </span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Advance Amount (₹)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          max={grandTotal}
+                          className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-sm font-bold text-slate-900 bg-white"
+                          value={advanceAmount || ''}
+                          placeholder="0.00"
+                          onChange={(e) => setAdvanceAmount(parseFloat(e.target.value) || 0)}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Payment Mode</label>
+                        <select
+                          className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-bold text-slate-800 bg-white"
+                          value={paymentMode}
+                          onChange={(e) => setPaymentMode(e.target.value as any)}
+                        >
+                          <option value="UPI">UPI Transfer</option>
+                          <option value="NEFT">NEFT / RTGS</option>
+                          <option value="Cash">Cash at Workshop</option>
+                          <option value="Cheque">Bank Cheque</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 block mb-0.5">UTR / Cheque Ref</label>
+                        <input
+                          type="text"
+                          placeholder="Optional Ref #"
+                          className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-xs text-slate-800 bg-white"
+                          value={transactionRef}
+                          onChange={(e) => setTransactionRef(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-between items-center pt-2 border-t border-blue-200/60 font-mono text-xs">
+                      <span className="text-slate-700 font-medium font-sans">Remaining Balance Due:</span>
+                      <span className="text-base font-bold text-amber-800">{formatINR(balanceDue)}</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Statutory > ₹50,000 Dispatch & 12-Digit EWB Validation Prompt */}
+                {(isMissingDispatchDocs || isEwayFormatInvalid) && (
+                  <div
+                    className={`p-3.5 rounded-xl border flex flex-col gap-2.5 font-sans ${
+                      isEwayFormatInvalid
+                        ? 'bg-red-50 border-red-300'
+                        : 'bg-amber-50 border-amber-300'
+                    }`}
+                  >
+                    <div className={`text-xs font-bold ${isEwayFormatInvalid ? 'text-red-900' : 'text-amber-900'}`}>
+                      {isMissingDispatchDocs
+                        ? '⚠️ Invoice exceeds ₹50,000 — Vehicle No. & valid 12-digit E-Way Bill No. are required (CGST Rule 138):'
+                        : '⚠️ Invalid E-Way Bill No. — must be an exact 12-digit numeric code:'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-800 block mb-0.5">
+                          Vehicle No. {requiresEwayAndVehicle && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. UP16 AB 1234"
+                          className="w-full h-9 px-2.5 rounded-lg border border-amber-400 font-mono text-xs font-bold uppercase text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          value={vehicleNumber}
+                          onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-800 block mb-0.5">
+                          E-Way Bill No. {requiresEwayAndVehicle && <span className="text-red-600">*</span>}
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={12}
+                          placeholder="12-digit EWB No."
+                          className={`w-full h-9 px-2.5 rounded-lg border font-mono text-xs font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 ${
+                            isEwayFormatInvalid
+                              ? 'border-red-500 focus:ring-red-500'
+                              : 'border-amber-400 focus:ring-amber-500'
+                          }`}
+                          value={eWayBillNumber}
+                          onChange={(e) => setEWayBillNumber(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                        />
+                        {isEwayFormatInvalid && (
+                          <span className="text-[10px] font-bold text-red-600 block mt-0.5">
+                            Must be 12 digits ({cleanEway.length}/12)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Final Action CTA */}
+                <div className="pt-1 flex flex-wrap justify-between items-center gap-2.5 font-sans">
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="h-11 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 text-slate-600" />
+                    <span>Print Page</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleGenerateInvoice}
+                    disabled={!isInvoiceValid}
+                    className={`flex-1 h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-md ${
+                      isInvoiceValid
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20 active:scale-95 cursor-pointer'
+                        : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
+                    <span>{isEditMode ? 'Save & Update Tax Invoice' : 'Generate Official Tax Invoice'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

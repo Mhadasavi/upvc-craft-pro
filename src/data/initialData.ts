@@ -649,7 +649,7 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
     startingSequence: 90,
     defaultDueDays: 14,
     defaultGstRate: 18,
-    hsnCode: '76101000',
+    hsnCode: '39252000',
     declaration: 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
     defaultTemplate: 'standard',
   },

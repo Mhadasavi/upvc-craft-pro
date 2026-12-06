@@ -69,7 +69,7 @@ import {
   Edit2,
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
-import { formatINR } from '../../utils/calculations';
+import { computeGstTotals, formatINR } from '../../utils/calculations';
 
 interface NewQuotationBuilderProps {
   quoteNumber: string;
@@ -83,9 +83,13 @@ interface NewQuotationBuilderProps {
   profileBrands?: ProfileBrandOption[];
   defaultProfileBrand?: string;
   defaultColorFoil?: ProfileFoilColor;
+  defaultPrintTemplate?: import('../../types').QuotationPrintTemplate;
+  gstRate?: number;
+  hsnCode?: string;
   onAddProfileBrand?: (brand: ProfileBrandOption) => void;
   initialStep?: 1 | 2 | 3;
   initialExtraCharges?: ExtraCharge[];
+  initialAutoRoundOff?: boolean;
   onUpdateCustomer: (customer: Customer) => void;
   onAddNewCustomer: (customer: Customer) => void;
   onUpdateCustomerRecord?: (customer: Customer) => void;
@@ -94,7 +98,7 @@ interface NewQuotationBuilderProps {
   onUpdateExtraCharges?: (charges: ExtraCharge[]) => void;
   onUpdateQuoteDate?: (date: string) => void;
   onUpdateValidUntil?: (validUntil: string) => void;
-  onSaveQuotation?: (status?: QuotationStatus, customDate?: string, customValidUntil?: string, extraCharges?: ExtraCharge[]) => void;
+  onSaveQuotation?: (status?: QuotationStatus, customDate?: string, customValidUntil?: string, extraCharges?: ExtraCharge[], autoRoundOff?: boolean) => void;
   onSendWhatsApp: () => void;
   onFinalizeInvoice: (targetQuote?: Quotation) => void;
 }
@@ -111,9 +115,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   profileBrands,
   defaultProfileBrand,
   defaultColorFoil,
+  defaultPrintTemplate,
+  gstRate = 18,
+  hsnCode = '39252000',
   onAddProfileBrand,
   initialStep = 1,
   initialExtraCharges = [],
+  initialAutoRoundOff = true,
   onUpdateCustomer,
   onAddNewCustomer,
   onUpdateCustomerRecord,
@@ -177,7 +185,12 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
   // Extra charges state (Transportation, Crane, Scaffolding, Custom line items)
   const [extraCharges, setExtraCharges] = useState<ExtraCharge[]>(() => initialExtraCharges || []);
+  const [autoRoundOff, setAutoRoundOff] = useState<boolean>(() => initialAutoRoundOff);
   const [fittingRatePerSqFt, setFittingRatePerSqFt] = useState<number>(40);
+
+  useEffect(() => {
+    setAutoRoundOff(initialAutoRoundOff);
+  }, [initialAutoRoundOff]);
 
   // Directly construct full quotation and trigger GST invoice conversion
   const handleFinalizeFromSummary = () => {
@@ -193,6 +206,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       customer,
       items,
       extraCharges,
+      autoRoundOff,
       status: 'invoiced',
     };
     onFinalizeInvoice(currentQuoteObj);
@@ -294,11 +308,17 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     0
   );
   const subtotal = Math.round((materialBaseTotal + siteFittingTotal + extraChargesTotal) * 100) / 100;
-  const gstAmount = Math.round(subtotal * 0.18 * 100) / 100;
-  const grandTotal = Math.round((subtotal + gstAmount) * 100) / 100;
+  const { gstAmount, grandTotal } = computeGstTotals(subtotal, gstRate, autoRoundOff);
 
   // Extra charges helpers
   const handleAddExtraCharge = (label = '', amount = 0) => {
+    const cleanLabel = label.trim();
+    if (
+      cleanLabel &&
+      extraCharges.some((c) => c.label.trim().toLowerCase() === cleanLabel.toLowerCase())
+    ) {
+      return;
+    }
     const newCharge: ExtraCharge = {
       id: `charge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       label,
@@ -866,7 +886,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   alert('Please add at least one window or door configuration in Step 2 before saving the quotation.');
                   return;
                 }
-                onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges);
+                onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff);
               }}
               className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
                 isCustomerSelected && hasItems
@@ -1691,33 +1711,63 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               </div>
             </div>
 
-            {/* Quick Presets (Always visible so users can add multiple charges quickly) */}
+            {/* Quick Presets (Single-toggle presets to prevent accidental duplicates) */}
             <div className="flex flex-wrap items-center gap-2 py-1">
               <span className="text-[11px] text-slate-400 font-medium mr-1">Quick presets:</span>
-              <button
-                type="button"
-                onClick={() => handleAddExtraCharge('Transportation & Freight', 1500)}
-                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-amber-50 hover:border-amber-300 border border-slate-200 text-slate-700 hover:text-amber-900 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <Truck className="w-3 h-3 text-amber-600" />
-                <span>+ Transportation (₹1,500)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddExtraCharge('Loading & Unloading Charges', 800)}
-                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border border-slate-200 text-slate-700 hover:text-blue-900 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <Package className="w-3 h-3 text-blue-600" />
-                <span>+ Loading &amp; Unloading (₹800)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddExtraCharge('Crane / High-Rise Hoisting Charges', 2500)}
-                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-purple-50 hover:border-purple-300 border border-slate-200 text-slate-700 hover:text-purple-900 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <ArrowUpCircle className="w-3 h-3 text-purple-600" />
-                <span>+ Crane / Hoisting (₹2,500)</span>
-              </button>
+              {(() => {
+                const hasTransport = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'transportation & freight'
+                );
+                const hasLoading = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'loading & unloading charges'
+                );
+                const hasCrane = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'crane / high-rise hoisting charges'
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={hasTransport}
+                      onClick={() => handleAddExtraCharge('Transportation & Freight', 1500)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasTransport
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-amber-50 hover:border-amber-300 border-slate-200 text-slate-700 hover:text-amber-900 cursor-pointer'
+                      }`}
+                    >
+                      <Truck className="w-3 h-3 text-amber-600" />
+                      <span>{hasTransport ? '✓ Transportation Added' : '+ Transportation (₹1,500)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={hasLoading}
+                      onClick={() => handleAddExtraCharge('Loading & Unloading Charges', 800)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasLoading
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border-slate-200 text-slate-700 hover:text-blue-900 cursor-pointer'
+                      }`}
+                    >
+                      <Package className="w-3 h-3 text-blue-600" />
+                      <span>{hasLoading ? '✓ Loading Added' : '+ Loading & Unloading (₹800)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={hasCrane}
+                      onClick={() => handleAddExtraCharge('Crane / High-Rise Hoisting Charges', 2500)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasCrane
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-purple-50 hover:border-purple-300 border-slate-200 text-slate-700 hover:text-purple-900 cursor-pointer'
+                      }`}
+                    >
+                      <ArrowUpCircle className="w-3 h-3 text-purple-600" />
+                      <span>{hasCrane ? '✓ Crane / Hoisting Added' : '+ Crane / Hoisting (₹2,500)'}</span>
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => handleAddExtraCharge('', 0)}
@@ -1817,8 +1867,11 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             customerName={customer.name}
             validUntilDate={currentValidUntil}
             extraCharges={extraCharges}
+            gstRate={gstRate}
+            autoRoundOff={autoRoundOff}
+            onToggleRoundOff={setAutoRoundOff}
             onToggleWaiveFitting={handleToggleWaiveAllFitting}
-            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges)}
+            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff)}
             onSavePdf={() => setIsPrintQuoteOpen(true)}
             onSendWhatsApp={onSendWhatsApp}
             onFinalizeInvoice={handleFinalizeFromSummary}
@@ -2015,8 +2068,11 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             customerName={customer.name}
             validUntilDate={currentValidUntil}
             extraCharges={extraCharges}
+            gstRate={gstRate}
+            autoRoundOff={autoRoundOff}
+            onToggleRoundOff={setAutoRoundOff}
             onToggleWaiveFitting={handleToggleWaiveAllFitting}
-            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges)}
+            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff)}
             onSavePdf={() => setIsPrintQuoteOpen(true)}
             onSendWhatsApp={onSendWhatsApp}
             onFinalizeInvoice={handleFinalizeFromSummary}
@@ -2097,6 +2153,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         items={items}
         profile={profile}
         extraCharges={extraCharges}
+        defaultTemplate={defaultPrintTemplate}
+        gstRate={gstRate}
+        hsnCode={hsnCode}
+        initialAutoRoundOff={autoRoundOff}
         onConvertToInvoice={handleFinalizeFromSummary}
       />
     </div>
