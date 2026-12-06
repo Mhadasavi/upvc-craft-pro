@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-05]
+
+### Added
+- **Multi-Tenant Authentication & Cloud Sync (Phase 1 & Phase 2)**:
+  - Added [`AuthContext.tsx`](src/context/AuthContext.tsx), [`AuthScreen.tsx`](src/components/auth/AuthScreen.tsx), and [`AccountStatusScreen.tsx`](src/components/auth/AccountStatusScreen.tsx) supporting Supabase Cloud Auth as well as Local Multi-Account Mode and Demo Shop fallback.
+  - Added `emailRedirectTo` origin forwarding on signup and an inline **Resend verification email** button on `AuthScreen` when login reports unconfirmed email.
+  - Added [`supabase_schema.sql`](supabase_schema.sql) and [`supabaseService.ts`](src/services/supabaseService.ts) with tenant-isolated tables, RLS policies, schema grants, `is_super_admin()` helper, `protect_profile_role_status()` role/status tamper-guard trigger, and `admin_get_user_stats()` aggregate RPC.
+  - Added **Admin Console** ([`AdminPanelView.tsx`](src/components/views/AdminPanelView.tsx)) accessible exclusively to `super_admin` users (`Sidebar` + `Header` routing) to search/filter workshops, approve pending accounts, suspend/activate access, toggle roles, view aggregate tenant counts (`customers`, `quotations`, `invoices`), and copy Supabase signup-mode SQL helpers.
+- **First-Login Workshop Onboarding Checklist**:
+  - Added a dismissible 4-step **Complete Your Workshop Setup** card in [`DashboardView.tsx`](src/components/views/DashboardView.tsx) tracking Shop Address & Phone, GSTIN Registration, Bank & UPI Details, and Company Logo with direct navigation to the Shop Identity settings tab.
+- **Custom uPVC Profile Brands & Foil Series Manager**:
+  - Added `ProfileBrandOption` ([`src/types/index.ts`](src/types/index.ts)) and `DEFAULT_PROFILE_BRANDS` ([`src/data/initialData.ts`](src/data/initialData.ts)) persisted under `app_settings`.
+  - Enabled adding and removing custom supplier profile brands (with automatic White / Wooden Foil / Anthracite Grey CAD mapping) across [`ProductsRatesView.tsx`](src/components/views/ProductsRatesView.tsx), [`SettingsView.tsx`](src/components/views/SettingsView.tsx), and inline (`+ Add Brand`) inside [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx).
+- **Flexible Item Pricing Modes**:
+  - Added `PricingMode` (`auto` from rate sheet, `custom_sqft` rate override, and `fixed_unit` lump-sum price per unit) in [`LivePricingCard.tsx`](src/components/quotation/LivePricingCard.tsx), [`QuotationTable.tsx`](src/components/quotation/QuotationTable.tsx), [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), and Supabase persistence (`__pricingMode` / `__fixedUnitPrice` inside `quotation_items.accessories` JSONB).
+- **Selectable Print Dimension Units & Smart PDF Filenames**:
+  - Added `DimensionDisplayMode` (`in-mm`, `all`, `in`, `mm`, `ft`) selector to both [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx) and [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), backed by shared lossless helper `getItemDimensionDisplays` in [`calculations.ts`](src/utils/calculations.ts) and wired across all preview and printable HTML templates in [`printDocument.ts`](src/utils/printDocument.ts).
+  - Added `buildDocumentBaseTitle` / `buildDocumentFilename` in [`printDocument.ts`](src/utils/printDocument.ts) and temporary `document.title` binding during `window.print()` so **Print / Save as PDF** and **Download Document** default to `{Quotation/Invoice Number}_{Customer Name}` (e.g., `QUO-2026-100_Dwarka Infocom Private Limited.pdf`).
+- **Shop City, State, PIN & Email Inputs**:
+  - Added **City**, **State**, **PIN Code**, and **Shop Email Address** inputs inside **Settings → Shop Identity** ([`SettingsView.tsx`](src/components/views/SettingsView.tsx)) with automatic state detection from GSTIN prefix.
+
+### Changed
+- Renamed `Site Fitting & Silicone Sealing` / `Site Fitting & Weather Seal` labels to **Installation Charges** across printouts ([`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx), [`printDocument.ts`](src/utils/printDocument.ts)) and builder/settings UI ([`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx), [`SummaryBar.tsx`](src/components/quotation/SummaryBar.tsx), [`LivePricingCard.tsx`](src/components/quotation/LivePricingCard.tsx), [`SettingsView.tsx`](src/components/views/SettingsView.tsx)).
+- Removed `Tier: ...` rate tier label and `Tag:` prefix from printed quotation/invoice descriptions, as well as `Scope: Supply Only (No on-site fitting)` and `Supply Only (No Fitting)` text when installation is unchecked.
+
+### Fixed
+- **Shop Profile Auto-Reset During Setup**: Fixed cloud hydration race condition in [`App.tsx`](src/App.tsx) (`hasUserEditedProfileRef`), guarded unsaved edits against `useEffect([profile])` overwrites in [`SettingsView.tsx`](src/components/views/SettingsView.tsx), enforced 15-char `gstin` sanitization in [`supabaseService.ts`](src/services/supabaseService.ts), and surfaced cloud upsert errors via toast instead of silently ignoring failures.
+- **Saved Supabase Quotations Not Appearing**: Fixed `hasHydratedCloudRef` cancellation race caused by `onAuthStateChange` object reference updates in [`App.tsx`](src/App.tsx), added separate-query fallback in `dbFetchQuotations` / `dbFetchInvoices` ([`supabaseService.ts`](src/services/supabaseService.ts)) when PostgREST embedded joins fail, and added a visible retry banner on cloud fetch failures.
+- **Hardware & Rollers Cost Calculation**: Fixed `hardwareCostPerUnit` in [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx) and `getHardwareCostPerUnit()` in [`calculations.ts`](src/utils/calculations.ts) so unchecking **Heavy Duty Rollers** (or both hardware checkboxes) properly reduces hardware cost to ₹300 or ₹0 instead of keeping a ₹300 floor.
+- **Hardcoded `Maharashtra` & `Pune` Print Addresses**: Replaced hardcoded `, Maharashtra` on customer site addresses with `customer.shippingState || parseGstinStructure(customer.gstin)` lookup, removed `'Pune'` / `'Maharashtra'` initial seed defaults for new accounts, and skipped blank city/state/pin separators in print templates.
+- **Onboarding Setup Card Flash on Refresh**: Decoupled `dbFetchBusinessProfile` from the full multi-table `Promise.all` fetch in [`App.tsx`](src/App.tsx) and suppressed rendering the setup checklist during initial cloud profile hydration (`isCloudProfileHydrating`), auto-dismissing once all 4 items are complete.
+
+---
+
 ## [2026-10-24]
 
 ### Fixed

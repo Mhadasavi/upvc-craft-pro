@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BusinessProfile,
   Customer,
@@ -8,7 +8,7 @@ import {
   QuotationPrintTemplate,
   PrintOptions,
 } from '../../types';
-import { formatINR, getItemDimensionDisplays } from '../../utils/calculations';
+import { formatINR, generateWhatsAppMessage, getItemDimensionDisplays } from '../../utils/calculations';
 import { ElevationDiagram } from '../../utils/elevationSvg';
 import { parseGstinStructure } from '../../utils/gstLookup';
 import {
@@ -17,6 +17,12 @@ import {
   downloadPrintableHtml,
   generateQuotationPrintHtml,
 } from '../../utils/printDocument';
+import {
+  downloadPdfFile,
+  invokeNativePdfShare,
+  preloadPdfEngine,
+  sharePdfDocumentViaWhatsApp,
+} from '../../utils/pdfShare';
 import {
   X,
   Printer,
@@ -30,6 +36,8 @@ import {
   FileSpreadsheet,
   Crown,
   Hammer,
+  MessageSquare,
+  Loader2,
 } from 'lucide-react';
 
 interface PrintQuoteModalProps {
@@ -98,6 +106,13 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [isSharingPdf, setIsSharingPdf] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [readyPdfFile, setReadyPdfFile] = useState<File | null>(null);
+
+  useEffect(() => {
+    if (isOpen) preloadPdfEngine();
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -187,6 +202,65 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     setTimeout(() => setDownloadSuccess(false), 2500);
   };
 
+  const handleSharePdfWhatsApp = async () => {
+    if (isSharingPdf) return;
+    setIsSharingPdf(true);
+    setShareFeedback(null);
+    setReadyPdfFile(null);
+    try {
+      const html = generateQuotationPrintHtml(
+        quoteNumber,
+        date,
+        validUntil,
+        customer,
+        items,
+        profile,
+        extraCharges,
+        selectedTemplate,
+        getPrintOpts()
+      );
+      const customerLabel = customer.companyName ? `${customer.companyName} (${customer.name})` : customer.name;
+      const encodedMsg = generateWhatsAppMessage(profile.shopName, quoteNumber, customerLabel, items, grandTotal);
+      const res = await sharePdfDocumentViaWhatsApp({
+        htmlContent: html,
+        customerName: customer.companyName || customer.name,
+        docNumber: quoteNumber,
+        customerPhone: customer.mobile,
+        encodedWhatsappMessage: encodedMsg,
+      });
+      if (res.status === 'needs_gesture' && res.pdfFile) {
+        setReadyPdfFile(res.pdfFile);
+        setShareFeedback(res.message);
+      } else if (res.status !== 'cancelled') {
+        setShareFeedback(res.message);
+        setTimeout(() => setShareFeedback(null), 7000);
+      }
+    } catch (err: any) {
+      setShareFeedback(err?.message || 'Failed to generate PDF for WhatsApp share.');
+    } finally {
+      setIsSharingPdf(false);
+    }
+  };
+
+  const handleInstantTapShare = async () => {
+    if (!readyPdfFile) return;
+    try {
+      const status = await invokeNativePdfShare(readyPdfFile);
+      if (status === 'shared') {
+        setShareFeedback(`Shared ${readyPdfFile.name} via share sheet.`);
+        setReadyPdfFile(null);
+      } else if (status === 'unsupported') {
+        downloadPdfFile(readyPdfFile, readyPdfFile.name);
+        setShareFeedback(`Downloaded ${readyPdfFile.name} — attach it in WhatsApp.`);
+        setReadyPdfFile(null);
+      }
+    } catch {
+      downloadPdfFile(readyPdfFile, readyPdfFile.name);
+      setShareFeedback(`Downloaded ${readyPdfFile.name} — attach it in WhatsApp.`);
+      setReadyPdfFile(null);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs printable-modal-overlay">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96vh] overflow-hidden flex flex-col printable-modal-container">
@@ -214,6 +288,21 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <span>Create GST Invoice</span>
                 </button>
               )}
+
+              <button
+                onClick={handleSharePdfWhatsApp}
+                disabled={isSharingPdf}
+                className="h-8 px-3 rounded-lg bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                type="button"
+                title="Generate PDF document and share via WhatsApp"
+              >
+                {isSharingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <MessageSquare className="w-3.5 h-3.5" />
+                )}
+                <span>{isSharingPdf ? 'Preparing PDF...' : 'WhatsApp PDF'}</span>
+              </button>
 
               <button
                 onClick={handleDownloadHtml}
@@ -321,6 +410,33 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               )}
             </div>
           </div>
+
+          {shareFeedback && (
+            <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span>{shareFeedback}</span>
+              <div className="flex items-center gap-2">
+                {readyPdfFile && (
+                  <button
+                    type="button"
+                    onClick={handleInstantTapShare}
+                    className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Send PDF Now
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareFeedback(null);
+                    setReadyPdfFile(null);
+                  }}
+                  className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Printable Paper Viewport */}

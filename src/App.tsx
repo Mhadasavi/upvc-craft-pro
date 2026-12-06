@@ -28,6 +28,8 @@ import {
   getNextInvoiceNumber,
   calculateValidUntilDate,
 } from './utils/calculations';
+import { generateQuotationPrintHtml } from './utils/printDocument';
+import { sharePdfDocumentViaWhatsApp } from './utils/pdfShare';
 import {
   getScopedKey,
   loadFromStorage,
@@ -398,6 +400,64 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  // Shared WhatsApp PDF dispatcher with clean text fallback
+  const dispatchQuotationPdfViaWhatsApp = async (
+    targetQuoteNumber: string,
+    targetDate: string,
+    targetValidUntil: string,
+    targetCustomer: Customer,
+    targetItems: QuotationItem[],
+    targetExtraCharges: ExtraCharge[],
+    targetNotes?: string
+  ) => {
+    const itemsTotal = targetItems.reduce((acc, i) => acc + i.itemTotal, 0);
+    const extraTotal = targetExtraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+    const grandTotal = Math.round((itemsTotal + extraTotal) * 1.18 * 100) / 100;
+    const customerLabel = targetCustomer.companyName
+      ? `${targetCustomer.companyName} (${targetCustomer.name})`
+      : targetCustomer.name;
+    const msg = generateWhatsAppMessage(
+      businessProfile.shopName,
+      targetQuoteNumber,
+      customerLabel,
+      targetItems,
+      grandTotal
+    );
+
+    showToast(`Preparing PDF for ${targetQuoteNumber}...`);
+    try {
+      const tmpl = appSettings.quotation.defaultTemplate || 'architectural';
+      const html = generateQuotationPrintHtml(
+        targetQuoteNumber,
+        targetDate,
+        targetValidUntil,
+        targetCustomer,
+        targetItems,
+        businessProfile,
+        targetExtraCharges,
+        tmpl,
+        { template: tmpl, showCadDiagrams: true, showBankDetails: true, showTerms: true, dimensionUnit: 'in-mm' },
+        targetNotes
+      );
+      const res = await sharePdfDocumentViaWhatsApp({
+        htmlContent: html,
+        customerName: targetCustomer.companyName || targetCustomer.name,
+        docNumber: targetQuoteNumber,
+        customerPhone: targetCustomer.mobile,
+        encodedWhatsappMessage: msg,
+      });
+      if (res.status !== 'cancelled') {
+        showToast(res.message);
+      }
+    } catch (err) {
+      console.warn('[WhatsApp PDF Share] Falling back to text message:', err);
+      const cleanPhone = targetCustomer.mobile.replace(/[^0-9]/g, '');
+      const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+      window.open(waUrl, '_blank');
+      showToast(`Shared ${targetQuoteNumber} summary via WhatsApp!`);
+    }
+  };
+
   // WhatsApp Share handler
   const handleSendWhatsAppForCurrent = () => {
     if (!currentCustomer || !currentCustomer.name || !currentCustomer.name.trim()) {
@@ -408,35 +468,31 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       showToast('Cannot share an empty quotation. Please add items in Step 2 first.');
       return;
     }
-    const subtotal = quotationItems.reduce((acc, i) => acc + i.itemTotal, 0);
-    const grandTotal = Math.round(subtotal * 1.18 * 100) / 100;
-    const msg = generateWhatsAppMessage(
-      businessProfile.shopName,
+    const qDate =
+      activeQuoteDate || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    const qValid =
+      activeQuoteValidUntil || calculateValidUntilDate(qDate, appSettings.quotation.defaultValidityDays || 30);
+    dispatchQuotationPdfViaWhatsApp(
       activeQuoteNumber,
-      currentCustomer.companyName ? `${currentCustomer.companyName} (${currentCustomer.name})` : currentCustomer.name,
+      qDate,
+      qValid,
+      currentCustomer,
       quotationItems,
-      grandTotal
+      activeExtraCharges,
+      appSettings.quotation.defaultNotes
     );
-    const cleanPhone = currentCustomer.mobile.replace(/[^0-9]/g, '');
-    const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
-    window.open(waUrl, '_blank');
-    showToast(`Quotation formatted and ready to send via WhatsApp!`);
   };
 
   const handleSendWhatsAppForQuote = (quote: Quotation) => {
-    const subtotal = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
-    const grandTotal = Math.round(subtotal * 1.18 * 100) / 100;
-    const msg = generateWhatsAppMessage(
-      businessProfile.shopName,
+    dispatchQuotationPdfViaWhatsApp(
       quote.quoteNumber,
-      quote.customer.companyName ? `${quote.customer.companyName} (${quote.customer.name})` : quote.customer.name,
+      quote.date,
+      quote.validUntil,
+      quote.customer,
       quote.items,
-      grandTotal
+      quote.extraCharges || [],
+      quote.notes
     );
-    const cleanPhone = quote.customer.mobile.replace(/[^0-9]/g, '');
-    const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
-    window.open(waUrl, '_blank');
-    showToast(`Shared ${quote.quoteNumber} via WhatsApp!`);
   };
 
   // Finalize Quotation to Invoice
