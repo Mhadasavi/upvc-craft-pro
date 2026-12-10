@@ -5,10 +5,12 @@ import {
   ExtraCharge,
   Invoice,
   InvoicePrintTemplate,
+  InvoiceSettings,
   PaymentRecord,
   PrintOptions,
   QuotationItem,
 } from '../../types';
+import { GenerateEWayBillModal } from './GenerateEWayBillModal';
 import {
   formatINR,
   formatRoundOff,
@@ -29,6 +31,7 @@ import {
 } from '../../utils/printDocument';
 import {
   downloadPdfFile,
+  generatePdfFileFromHtml,
   invokeNativePdfShare,
   preloadPdfEngine,
   sharePdfDocumentViaWhatsApp,
@@ -73,6 +76,7 @@ interface InvoiceDetailModalProps {
   gstRate?: number;
   hsnCode?: string;
   declaration?: string;
+  invoiceSettings?: InvoiceSettings;
 }
 
 const INVOICE_TEMPLATES: {
@@ -116,10 +120,12 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   gstRate = 18,
   hsnCode = '39252000',
   declaration = 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
+  invoiceSettings,
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showEwayModal, setShowEwayModal] = useState(false);
 
   // Payment recording states
   const [payAmount, setPayAmount] = useState<number>(invoice.balanceDue);
@@ -277,13 +283,44 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const handleUpdateItemField = (idx: number, field: keyof QuotationItem, val: any) => {
     setEditItems((prev) => {
       const copy = [...prev];
-      const item = { ...copy[idx], [field]: val };
+      const existing = copy[idx];
+      const item = { ...existing, [field]: val };
 
-      if (field === 'quantity' || field === 'ratePerSqFt' || field === 'totalAreaSqFt') {
-        const area = item.totalAreaSqFt || (item.areaPerUnitSqFt * item.quantity);
-        item.itemTotal = Math.round(area * item.ratePerSqFt);
+      if (field === 'quantity') {
+        const prevQty = Math.max(1, existing.quantity || 1);
+        const nextQty = Math.max(1, Math.round(Number(val) || 1));
+        const unitArea =
+          existing.areaPerUnitSqFt > 0
+            ? existing.areaPerUnitSqFt
+            : existing.totalAreaSqFt / prevQty;
+        item.quantity = nextQty;
+        item.areaPerUnitSqFt = unitArea;
+        item.totalAreaSqFt = Math.round(unitArea * nextQty * 100) / 100;
+        const perUnitPrice =
+          existing.pricingMode === 'fixed_unit' && (existing.fixedUnitPrice ?? 0) > 0
+            ? existing.fixedUnitPrice || 0
+            : Math.abs(existing.itemTotal - Math.round(existing.totalAreaSqFt * existing.ratePerSqFt)) > 1
+            ? existing.itemTotal / prevQty
+            : -1;
+        item.itemTotal =
+          perUnitPrice >= 0
+            ? Math.round(perUnitPrice * nextQty * 100) / 100
+            : Math.round(item.totalAreaSqFt * item.ratePerSqFt * 100) / 100;
         item.subtotal = item.itemTotal;
-        item.gstAmount = Math.round(item.itemTotal * (gstRate / 100));
+        item.gstAmount = Math.round(item.itemTotal * (gstRate / 100) * 100) / 100;
+      } else if (field === 'totalAreaSqFt') {
+        const nextArea = Math.max(0, Number(val) || 0);
+        item.totalAreaSqFt = nextArea;
+        item.areaPerUnitSqFt = item.quantity > 0 ? nextArea / item.quantity : nextArea;
+        item.itemTotal = Math.round(item.totalAreaSqFt * item.ratePerSqFt * 100) / 100;
+        item.subtotal = item.itemTotal;
+        item.gstAmount = Math.round(item.itemTotal * (gstRate / 100) * 100) / 100;
+      } else if (field === 'ratePerSqFt') {
+        const nextRate = Math.max(0, Number(val) || 0);
+        item.ratePerSqFt = nextRate;
+        item.itemTotal = Math.round(item.totalAreaSqFt * nextRate * 100) / 100;
+        item.subtotal = item.itemTotal;
+        item.gstAmount = Math.round(item.itemTotal * (gstRate / 100) * 100) / 100;
       }
       copy[idx] = item;
       return copy;
@@ -421,6 +458,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   };
 
   // WhatsApp PDF share
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isSharingPdf, setIsSharingPdf] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [readyPdfFile, setReadyPdfFile] = useState<File | null>(null);
@@ -555,6 +593,27 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     }
   };
 
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      const targetInvoice = getEffectiveInvoice();
+      const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
+      const pdfFile = await generatePdfFileFromHtml(
+        html,
+        targetInvoice.customer.companyName || targetInvoice.customer.name,
+        targetInvoice.invoiceNumber
+      );
+      downloadPdfFile(pdfFile, pdfFile.name);
+      setDownloadSuccess(true);
+      setTimeout(() => setDownloadSuccess(false), 2500);
+    } catch (err: any) {
+      setShareFeedback(err?.message || 'Failed to generate PDF.');
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
   const handleDownloadHtml = () => {
     const targetInvoice = getEffectiveInvoice();
     const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
@@ -620,6 +679,20 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <span>Edit Invoice</span>
                 </button>
 
+                <button
+                  onClick={() => setShowEwayModal(true)}
+                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    invoice.eWayBillNumber
+                      ? 'bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-600/30'
+                      : 'bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30'
+                  }`}
+                  type="button"
+                  title="Generate Live E-Way Bill via GSP API or Export NIC JSON"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{invoice.eWayBillNumber ? 'E-Way Bill ✓' : 'E-Way Bill'}</span>
+                </button>
+
                 {roundCurrency(invoice.balanceDue) > 0 && (
                   <button
                     onClick={() => {
@@ -650,13 +723,28 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </button>
 
                 <button
+                  onClick={handleDownloadPdf}
+                  disabled={isDownloadingPdf}
+                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                  type="button"
+                  title="Download A4 PDF directly with all graphics & tables"
+                >
+                  {isDownloadingPdf ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isDownloadingPdf ? 'Saving...' : 'Save PDF'}</span>
+                </button>
+
+                <button
                   onClick={handleDownloadHtml}
                   className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs"
                   type="button"
-                  title="Download standalone printable HTML file (opens in browser & prints cleanly)"
+                  title="Download standalone printable HTML file"
                 >
                   <Download className="w-3.5 h-3.5 text-blue-300" />
-                  <span>{downloadSuccess ? 'Downloaded!' : 'Download Doc'}</span>
+                  <span className="hidden sm:inline">{downloadSuccess ? 'Saved!' : 'HTML'}</span>
                 </button>
 
                 <button
@@ -1826,6 +1914,19 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
           </div>
         </div>
       </div>
+
+      {showEwayModal && (
+        <GenerateEWayBillModal
+          isOpen={showEwayModal}
+          invoice={invoice}
+          businessProfile={businessProfile}
+          invoiceSettings={invoiceSettings}
+          onClose={() => setShowEwayModal(false)}
+          onSaveInvoice={(updated) => {
+            onUpdateInvoice(updated);
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   BusinessProfile,
   Customer,
+  EWayBillTransportMode,
+  EWayBillVehicleType,
   ExtraCharge,
   Invoice,
   InvoiceSettings,
@@ -14,6 +16,10 @@ import {
   RateSheetItem,
 } from '../../types';
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
+import {
+  downloadNicEwayBillJson,
+  generateEwayBillViaGsp,
+} from '../../utils/ewayBillService';
 import {
   formatINR,
   formatRoundOff,
@@ -58,6 +64,8 @@ import {
   MapPin,
   Phone,
   Package,
+  Download,
+  Loader2,
 } from 'lucide-react';
 
 type InvoiceDimensionUnit = 'in' | 'mm' | 'cm' | 'ft';
@@ -151,6 +159,26 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   });
   const [vehicleNumber, setVehicleNumber] = useState<string>(initialInvoice?.vehicleNumber || '');
   const [eWayBillNumber, setEWayBillNumber] = useState<string>(initialInvoice?.eWayBillNumber || '');
+  const [eWayBillDate, setEWayBillDate] = useState<string>(initialInvoice?.eWayBillDate || '');
+  const [eWayBillValidUpto, setEWayBillValidUpto] = useState<string>(initialInvoice?.eWayBillValidUpto || '');
+  const [eWayBillDistanceKm, setEWayBillDistanceKm] = useState<number>(
+    initialInvoice?.eWayBillDistanceKm || invoiceSettings?.ewayGsp?.defaultDistanceKm || 25
+  );
+  const [transportMode, setTransportMode] = useState<EWayBillTransportMode>(
+    initialInvoice?.transportMode || 'Road'
+  );
+  const [vehicleType, setVehicleType] = useState<EWayBillVehicleType>(
+    initialInvoice?.vehicleType || 'Regular'
+  );
+  const [transporterId, setTransporterId] = useState<string>(initialInvoice?.transporterId || '');
+  const [transporterName, setTransporterName] = useState<string>(initialInvoice?.transporterName || '');
+  const [transDocNo, setTransDocNo] = useState<string>(initialInvoice?.transDocNo || '');
+  const [transDocDate, setTransDocDate] = useState<string>(initialInvoice?.transDocDate || '');
+  const [showTransporterDetails, setShowTransporterDetails] = useState<boolean>(
+    Boolean(initialInvoice?.transporterId || initialInvoice?.transporterName || initialInvoice?.transDocNo)
+  );
+  const [isGeneratingEwb, setIsGeneratingEwb] = useState<boolean>(false);
+  const [ewbApiFeedback, setEwbApiFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [placeOfSupply, setPlaceOfSupply] = useState<string>(initialInvoice?.placeOfSupply || '');
   const [reverseCharge, setReverseCharge] = useState<boolean>(Boolean(initialInvoice?.reverseCharge));
   const [autoRoundOff, setAutoRoundOff] = useState<boolean>(() =>
@@ -207,6 +235,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     initialInvoice?.customer.shippingCity || initialInvoice?.customer.city || ''
   );
   const [shippingState, setShippingState] = useState<string>(initialInvoice?.customer.shippingState || '');
+  const [shippingPinCode, setShippingPinCode] = useState<string>(initialInvoice?.customer.shippingPinCode || '');
 
   // Source selection: From Quotation or Custom
   const [selectedQuoteId, setSelectedQuoteId] = useState<string>(() =>
@@ -571,16 +600,73 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       prev.map((item) => {
         if (item.id !== id) return item;
         const next = { ...item };
-        if (field === 'description') next.description = String(value);
-        else if (field === 'hsnCode') next.hsnCode = String(value).replace(/[^0-9A-Za-z]/g, '').slice(0, 8);
-        else if (field === 'dimensions') next.dimensions = String(value);
-        else if (field === 'quantity') next.quantity = Math.max(1, Number(value) || 1);
-        else if (field === 'areaSqFt') {
+        if (field === 'description') {
+          next.description = String(value);
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, name: next.description };
+          }
+        } else if (field === 'hsnCode') {
+          next.hsnCode = String(value).replace(/[^0-9A-Za-z]/g, '').slice(0, 8);
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, hsnCode: next.hsnCode };
+          }
+        } else if (field === 'dimensions') {
+          next.dimensions = String(value);
+        } else if (field === 'quantity') {
+          const prevQty = Math.max(1, item.quantity || 1);
+          const nextQty = Math.max(1, Math.round(Number(value) || 1));
+          const unitArea =
+            item.sourceItem && item.sourceItem.areaPerUnitSqFt > 0
+              ? item.sourceItem.areaPerUnitSqFt
+              : item.areaSqFt / prevQty;
+          next.quantity = nextQty;
+          next.areaSqFt = roundCurrency(unitArea * nextQty);
+
+          if (next.sourceItem?.pricingMode === 'fixed_unit' && (next.sourceItem.fixedUnitPrice ?? 0) > 0) {
+            next.amount = roundCurrency((next.sourceItem.fixedUnitPrice || 0) * nextQty);
+          } else if (
+            next.sourceItem &&
+            Math.abs(item.amount - roundCurrency(item.areaSqFt * item.ratePerSqFt)) > 1
+          ) {
+            const perUnitAmount = item.amount / prevQty;
+            next.amount = roundCurrency(perUnitAmount * nextQty);
+          } else {
+            next.amount = roundCurrency(next.areaSqFt * next.ratePerSqFt);
+          }
+
+          if (next.sourceItem) {
+            next.sourceItem = {
+              ...next.sourceItem,
+              quantity: nextQty,
+              areaPerUnitSqFt: unitArea,
+              totalAreaSqFt: next.areaSqFt,
+              subtotal: next.amount,
+              itemTotal: next.amount,
+            };
+          }
+        } else if (field === 'areaSqFt') {
           next.areaSqFt = Math.max(0, Number(value) || 0);
           next.amount = roundCurrency(next.areaSqFt * next.ratePerSqFt);
+          if (next.sourceItem) {
+            next.sourceItem = {
+              ...next.sourceItem,
+              areaPerUnitSqFt: next.quantity > 0 ? next.areaSqFt / next.quantity : next.areaSqFt,
+              totalAreaSqFt: next.areaSqFt,
+              subtotal: next.amount,
+              itemTotal: next.amount,
+            };
+          }
         } else if (field === 'ratePerSqFt') {
           next.ratePerSqFt = Math.max(0, Number(value) || 0);
           next.amount = roundCurrency(next.areaSqFt * next.ratePerSqFt);
+          if (next.sourceItem) {
+            next.sourceItem = {
+              ...next.sourceItem,
+              ratePerSqFt: next.ratePerSqFt,
+              subtotal: next.amount,
+              itemTotal: next.amount,
+            };
+          }
         }
         return next;
       })
@@ -643,6 +729,96 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     uniqueItemHsns.length > 1
       ? `Mixed (${uniqueItemHsns.join(', ')})`
       : uniqueItemHsns[0] || hsnCode;
+
+  const buildDraftInvoiceForEwb = (): Invoice => ({
+    id: initialInvoice?.id || `inv-${Date.now()}`,
+    invoiceNumber,
+    quotationId: selectedQuoteId || 'DIRECT-ORDER',
+    quoteNumber: selectedQuoteId || 'DIRECT-ORDER',
+    date: invoiceDate,
+    dueDate: dueDate || invoiceDate,
+    vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
+    placeOfSupply: resolvedPlaceOfSupply || undefined,
+    eWayBillNumber: cleanEway || undefined,
+    eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
+    transportMode,
+    vehicleType,
+    transporterId: transporterId.trim().toUpperCase() || undefined,
+    transporterName: transporterName.trim() || undefined,
+    transDocNo: transDocNo.trim() || undefined,
+    transDocDate: transDocDate.trim() || undefined,
+    reverseCharge,
+    roundOff,
+    customer: {
+      id: initialInvoice?.customer.id || `cust-${Date.now()}`,
+      name: customerName,
+      companyName: companyName || undefined,
+      mobile: customerMobile,
+      address: customerAddress,
+      city: customerCity,
+      gstin: gstinInput || undefined,
+      shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
+      shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
+      shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
+      shippingPinCode: shippingPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
+      sameAsBilling,
+    },
+    items: invoiceItems.map((item, idx) => ({
+      ...(item.sourceItem || ({} as QuotationItem)),
+      id: item.id,
+      itemNumber: idx + 1,
+      name: item.description,
+      quantity: item.quantity,
+      areaPerUnitSqFt: item.quantity > 0 ? item.areaSqFt / item.quantity : item.areaSqFt,
+      totalAreaSqFt: item.areaSqFt,
+      ratePerSqFt: item.ratePerSqFt,
+      subtotal: item.amount,
+      gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+      itemTotal: item.amount,
+      hsnCode: item.hsnCode.trim() || hsnCode,
+    })),
+    extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
+    totalAmount: grandTotal,
+    advanceReceived: effectivePaidAmount,
+    balanceDue,
+    status: 'pending',
+    payments: [],
+  });
+
+  const handleStep3GenerateEwb = async () => {
+    setIsGeneratingEwb(true);
+    setEwbApiFeedback(null);
+    try {
+      const res = await generateEwayBillViaGsp({
+        invoice: buildDraftInvoiceForEwb(),
+        profile: businessProfile,
+        gspConfig: invoiceSettings?.ewayGsp,
+        gstRate,
+        defaultHsn: hsnCode,
+      });
+      if (res.success && res.ewayBillNo) {
+        setEWayBillNumber(res.ewayBillNo);
+        if (res.ewayBillDate) setEWayBillDate(res.ewayBillDate);
+        if (res.validUpto) setEWayBillValidUpto(res.validUpto);
+        setEwbApiFeedback({ type: 'success', text: res.message });
+      } else {
+        setEwbApiFeedback({ type: 'error', text: res.message });
+      }
+    } finally {
+      setIsGeneratingEwb(false);
+    }
+  };
+
+  const handleStep3DownloadEwbJson = () => {
+    downloadNicEwayBillJson(buildDraftInvoiceForEwb(), businessProfile, {
+      gstRate,
+      defaultHsn: hsnCode,
+    });
+    setEwbApiFeedback({
+      type: 'info',
+      text: 'Downloaded NIC EWB JSON — upload on ewaybillgst.gov.in and paste the 12-digit EBN above.',
+    });
+  };
 
   // Submit and create official invoice
   const handleGenerateInvoice = () => {
@@ -719,6 +895,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
       shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
+      shippingPinCode: shippingPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
       sameAsBilling,
     };
 
@@ -793,6 +970,15 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
         placeOfSupply: resolvedPlaceOfSupply || undefined,
         eWayBillNumber: eWayBillNumber.trim().toUpperCase() || undefined,
+        eWayBillDate: eWayBillDate || undefined,
+        eWayBillValidUpto: eWayBillValidUpto || undefined,
+        eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
+        transportMode,
+        vehicleType,
+        transporterId: transporterId.trim().toUpperCase() || undefined,
+        transporterName: transporterName.trim() || undefined,
+        transDocNo: transDocNo.trim() || undefined,
+        transDocDate: transDocDate.trim() || undefined,
         reverseCharge,
         roundOff,
         totalAmount: grandTotal,
@@ -837,6 +1023,15 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
       placeOfSupply: resolvedPlaceOfSupply || undefined,
       eWayBillNumber: eWayBillNumber.trim().toUpperCase() || undefined,
+      eWayBillDate: eWayBillDate || undefined,
+      eWayBillValidUpto: eWayBillValidUpto || undefined,
+      eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
+      transportMode,
+      vehicleType,
+      transporterId: transporterId.trim().toUpperCase() || undefined,
+      transporterName: transporterName.trim() || undefined,
+      transDocNo: transDocNo.trim() || undefined,
+      transDocDate: transDocDate.trim() || undefined,
       reverseCharge,
       roundOff,
       totalAmount: grandTotal,
@@ -1441,7 +1636,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="font-bold text-slate-700 block mb-1">Billing State</label>
                     <input
                       type="text"
@@ -1453,6 +1648,21 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         setCustomerState(val);
                         if (sameAsBilling) setShippingState(val);
                       }}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">
+                      Delivery PIN Code <span className="font-normal text-slate-400">(for EWB)</span>
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="e.g. 201001"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      value={shippingPinCode}
+                      onChange={(e) => setShippingPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     />
                   </div>
 
@@ -1648,6 +1858,86 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       </span>
                     )}
                   </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Distance (km)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-xs font-bold text-slate-800 bg-white"
+                      value={eWayBillDistanceKm || ''}
+                      onChange={(e) => setEWayBillDistanceKm(parseInt(e.target.value, 10) || 0)}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Mode</label>
+                    <select
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                      value={transportMode}
+                      onChange={(e) => setTransportMode(e.target.value as EWayBillTransportMode)}
+                    >
+                      <option value="Road">Road</option>
+                      <option value="Rail">Rail</option>
+                      <option value="Air">Air</option>
+                      <option value="Ship">Ship</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Vehicle Type</label>
+                    <select
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 bg-white"
+                      value={vehicleType}
+                      onChange={(e) => setVehicleType(e.target.value as EWayBillVehicleType)}
+                    >
+                      <option value="Regular">Regular</option>
+                      <option value="Over Dimensional Cargo">ODC</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowTransporterDetails((p) => !p)}
+                    className="text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
+                  >
+                    {showTransporterDetails ? '▾ Hide Transporter / LR Details' : '▸ Add Transporter ID & LR Doc (Optional)'}
+                  </button>
+                  {showTransporterDetails && (
+                    <div className="grid grid-cols-2 gap-2 mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <input
+                        type="text"
+                        maxLength={15}
+                        placeholder="Transporter GSTIN / ID"
+                        className="h-8 px-2 rounded border border-slate-300 font-mono text-[11px] uppercase bg-white"
+                        value={transporterId}
+                        onChange={(e) => setTransporterId(e.target.value.toUpperCase())}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Transporter Name"
+                        className="h-8 px-2 rounded border border-slate-300 text-[11px] bg-white"
+                        value={transporterName}
+                        onChange={(e) => setTransporterName(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="LR / GR Doc No."
+                        className="h-8 px-2 rounded border border-slate-300 font-mono text-[11px] bg-white"
+                        value={transDocNo}
+                        onChange={(e) => setTransDocNo(e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        placeholder="LR Date (DD MMM YYYY)"
+                        className="h-8 px-2 rounded border border-slate-300 font-mono text-[11px] bg-white"
+                        value={transDocDate}
+                        onChange={(e) => setTransDocDate(e.target.value)}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-[11px]">
@@ -2570,6 +2860,45 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         )}
                       </div>
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isGeneratingEwb}
+                        onClick={handleStep3GenerateEwb}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {isGeneratingEwb ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Truck className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isGeneratingEwb ? 'Generating...' : '1-Click Generate EWB (API)'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleStep3DownloadEwbJson}
+                        className="h-8 px-3 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download NIC JSON</span>
+                      </button>
+                    </div>
+
+                    {ewbApiFeedback && (
+                      <div
+                        className={`p-2 rounded-lg text-[11px] font-medium border ${
+                          ewbApiFeedback.type === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : ewbApiFeedback.type === 'error'
+                            ? 'bg-red-50 border-red-200 text-red-900'
+                            : 'bg-blue-50 border-blue-200 text-blue-900'
+                        }`}
+                      >
+                        {ewbApiFeedback.text}
+                      </div>
+                    )}
                   </div>
                 )}
 

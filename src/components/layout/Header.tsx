@@ -125,6 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
     customers: t('nav.customers'),
     'products-rates': t('nav.productsRates'),
     invoices: t('nav.invoices'),
+    reports: t('nav.reports'),
     settings: t('nav.settings'),
     admin: 'Admin Console',
   };

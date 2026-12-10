@@ -8,6 +8,7 @@ import {
   Invoice,
   PaymentRecord,
   ProfileBrandOption,
+  PurchaseEntry,
   Quotation,
   QuotationItem,
   QuotationStatus,
@@ -44,17 +45,20 @@ import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
   dbDeleteCustomer,
   dbDeleteInvoice,
+  dbDeletePurchase,
   dbDeleteQuotation,
   dbFetchAppSettings,
   dbFetchBusinessProfile,
   dbFetchCustomers,
   dbFetchInvoices,
+  dbFetchPurchases,
   dbFetchQuotations,
   dbFetchRateSheet,
   dbSaveAppSettings,
   dbSaveBusinessProfile,
   dbSaveCustomer,
   dbSaveInvoice,
+  dbSavePurchase,
   dbSaveQuotation,
   dbSaveRateSheet,
   dbUpdateQuotationStatus,
@@ -73,6 +77,7 @@ import { PrintQuoteModal } from './components/modals/PrintQuoteModal';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { AccountStatusScreen } from './components/auth/AccountStatusScreen';
 import { AdminPanelView } from './components/views/AdminPanelView';
+import { ReportsView } from './components/views/ReportsView';
 import { ThemeMode, getInitialTheme, applyTheme } from './utils/theme';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -205,6 +210,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       isDemoUser ? INITIAL_INVOICES : []
     )
   );
+  const [purchases, setPurchases] = useState<PurchaseEntry[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.PURCHASES, user.id), [])
+  );
   const [focusedInvoiceId, setFocusedInvoiceId] = useState<string | null>(null);
   const [rateSheet, setRateSheet] = useState<RateSheetItem[]>(() => {
     const saved = loadFromStorage<RateSheetItem[]>(
@@ -256,13 +264,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       });
 
     (async () => {
-      const [cloudSettings, cloudRates, cloudCustomers, cloudQuotes, cloudInvoices] =
+      const [cloudSettings, cloudRates, cloudCustomers, cloudQuotes, cloudInvoices, cloudPurchases] =
         await Promise.all([
           dbFetchAppSettings(user.id),
           dbFetchRateSheet(user.id),
           dbFetchCustomers(user.id),
           dbFetchQuotations(user.id),
           dbFetchInvoices(user.id),
+          dbFetchPurchases(user.id),
         ]);
 
       if (!active) return;
@@ -299,6 +308,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         );
       }
       if (cloudInvoices !== null) setInvoices(cloudInvoices);
+      if (cloudPurchases !== null) setPurchases(cloudPurchases);
     })();
 
     return () => {
@@ -317,6 +327,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.INVOICES, user.id), invoices);
   }, [invoices, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.PURCHASES, user.id), purchases);
+  }, [purchases, user.id]);
 
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), customers);
@@ -683,6 +697,25 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setEditingInvoice(null);
     setActiveTab('invoices');
     showToast(`Invoice ${updated.invoiceNumber} updated successfully!`);
+  };
+
+  // Purchase / Input Tax Credit (ITC) handlers for CA Reports
+  const handleAddPurchase = (entry: PurchaseEntry) => {
+    setPurchases((prev) => [entry, ...prev]);
+    if (useCloud) dbSavePurchase(user.id, entry);
+    showToast(`Vendor purchase bill ${entry.billNumber} saved!`);
+  };
+
+  const handleUpdatePurchase = (entry: PurchaseEntry) => {
+    setPurchases((prev) => prev.map((p) => (p.id === entry.id ? entry : p)));
+    if (useCloud) dbSavePurchase(user.id, entry);
+    showToast(`Vendor purchase bill ${entry.billNumber} updated!`);
+  };
+
+  const handleDeletePurchase = (id: string) => {
+    setPurchases((prev) => prev.filter((p) => p.id !== id));
+    if (useCloud) dbDeletePurchase(user.id, id);
+    showToast('Purchase bill removed.');
   };
 
   // Delete invoice
@@ -1210,6 +1243,20 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               gstRate={appSettings.invoice.defaultGstRate}
               hsnCode={appSettings.invoice.hsnCode}
               declaration={appSettings.invoice.declaration}
+              invoiceSettings={appSettings.invoice}
+            />
+          )}
+
+          {activeTab === 'reports' && (
+            <ReportsView
+              invoices={invoices}
+              purchases={purchases}
+              businessProfile={businessProfile}
+              gstRate={appSettings.invoice.defaultGstRate}
+              hsnCode={appSettings.invoice.hsnCode}
+              onAddPurchase={handleAddPurchase}
+              onUpdatePurchase={handleUpdatePurchase}
+              onDeletePurchase={handleDeletePurchase}
             />
           )}
 

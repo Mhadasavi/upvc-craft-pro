@@ -1,0 +1,471 @@
+import React, { useState, useEffect } from 'react';
+import {
+  BusinessProfile,
+  EWayBillTransportMode,
+  EWayBillVehicleType,
+  Invoice,
+  InvoiceSettings,
+} from '../../types';
+import { formatINR } from '../../utils/calculations';
+import { isValidEWayBillNumber } from '../../utils/gstLookup';
+import {
+  downloadNicEwayBillJson,
+  generateEwayBillViaGsp,
+  validateEwayBillReadiness,
+} from '../../utils/ewayBillService';
+import {
+  X,
+  Truck,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Download,
+  ExternalLink,
+  ShieldCheck,
+  Send,
+} from 'lucide-react';
+
+interface GenerateEWayBillModalProps {
+  isOpen: boolean;
+  invoice: Invoice;
+  businessProfile: BusinessProfile;
+  invoiceSettings?: InvoiceSettings;
+  onClose: () => void;
+  onSaveInvoice: (updated: Invoice) => void;
+}
+
+export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
+  isOpen,
+  invoice,
+  businessProfile,
+  invoiceSettings,
+  onClose,
+  onSaveInvoice,
+}) => {
+  const gstRate = invoiceSettings?.defaultGstRate ?? 18;
+  const defaultHsn = (invoiceSettings?.hsnCode || '39252000').trim();
+  const defaultDistance = invoiceSettings?.ewayGsp?.defaultDistanceKm || 25;
+
+  const [toPinCode, setToPinCode] = useState(invoice.customer.shippingPinCode || '');
+  const [distanceKm, setDistanceKm] = useState<number>(
+    invoice.eWayBillDistanceKm || defaultDistance
+  );
+  const [transportMode, setTransportMode] = useState<EWayBillTransportMode>(
+    invoice.transportMode || 'Road'
+  );
+  const [vehicleType, setVehicleType] = useState<EWayBillVehicleType>(
+    invoice.vehicleType || 'Regular'
+  );
+  const [vehicleNumber, setVehicleNumber] = useState(invoice.vehicleNumber || '');
+  const [transporterId, setTransporterId] = useState(invoice.transporterId || '');
+  const [transporterName, setTransporterName] = useState(invoice.transporterName || '');
+  const [transDocNo, setTransDocNo] = useState(invoice.transDocNo || '');
+  const [transDocDate, setTransDocDate] = useState(invoice.transDocDate || invoice.date);
+  const [manualEbn, setManualEbn] = useState(invoice.eWayBillNumber || '');
+
+  const [isCallingApi, setIsCallingApi] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setToPinCode(invoice.customer.shippingPinCode || '');
+    setDistanceKm(invoice.eWayBillDistanceKm || defaultDistance);
+    setTransportMode(invoice.transportMode || 'Road');
+    setVehicleType(invoice.vehicleType || 'Regular');
+    setVehicleNumber(invoice.vehicleNumber || '');
+    setTransporterId(invoice.transporterId || '');
+    setTransporterName(invoice.transporterName || '');
+    setTransDocNo(invoice.transDocNo || '');
+    setTransDocDate(invoice.transDocDate || invoice.date);
+    setManualEbn(invoice.eWayBillNumber || '');
+    setStatusMessage(null);
+  }, [isOpen, invoice, defaultDistance]);
+
+  if (!isOpen) return null;
+
+  const buildUpdatedInvoice = (overrides?: Partial<Invoice>): Invoice => ({
+    ...invoice,
+    vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
+    eWayBillNumber: (overrides?.eWayBillNumber ?? manualEbn.trim()) || undefined,
+    eWayBillDate: overrides?.eWayBillDate ?? invoice.eWayBillDate,
+    eWayBillValidUpto: overrides?.eWayBillValidUpto ?? invoice.eWayBillValidUpto,
+    eWayBillDistanceKm: Number(distanceKm) || defaultDistance,
+    transportMode,
+    vehicleType,
+    transporterId: transporterId.trim().toUpperCase() || undefined,
+    transporterName: transporterName.trim() || undefined,
+    transDocNo: transDocNo.trim() || undefined,
+    transDocDate: transDocDate.trim() || undefined,
+    customer: {
+      ...invoice.customer,
+      shippingPinCode: toPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
+    },
+  });
+
+  const draftInvoice = buildUpdatedInvoice();
+  const readiness = validateEwayBillReadiness(draftInvoice, businessProfile);
+
+  const handleGenerateLiveApi = async () => {
+    if (isCallingApi) return;
+    if (!readiness.valid) {
+      setStatusMessage({
+        type: 'error',
+        text: readiness.errors.join(' '),
+      });
+      return;
+    }
+
+    setIsCallingApi(true);
+    setStatusMessage(null);
+
+    try {
+      const result = await generateEwayBillViaGsp({
+        invoice: draftInvoice,
+        profile: businessProfile,
+        gspConfig: invoiceSettings?.ewayGsp,
+        gstRate,
+        defaultHsn,
+      });
+
+      if (result.success && result.ewayBillNo) {
+        setManualEbn(result.ewayBillNo);
+        const saved = buildUpdatedInvoice({
+          eWayBillNumber: result.ewayBillNo,
+          eWayBillDate: result.ewayBillDate,
+          eWayBillValidUpto: result.validUpto,
+        });
+        onSaveInvoice(saved);
+        setStatusMessage({
+          type: 'success',
+          text: `${result.message}${result.validUpto ? ` Valid up to: ${result.validUpto}` : ''}`,
+        });
+      } else {
+        setStatusMessage({
+          type: 'error',
+          text: result.message,
+        });
+      }
+    } finally {
+      setIsCallingApi(false);
+    }
+  };
+
+  const handleDownloadJson = () => {
+    downloadNicEwayBillJson(draftInvoice, businessProfile, { gstRate, defaultHsn });
+    onSaveInvoice(draftInvoice);
+    setStatusMessage({
+      type: 'info',
+      text: `Downloaded NIC E-Way Bill JSON for ${invoice.invoiceNumber}. Upload it on ewaybillgst.gov.in and paste the generated 12-digit EBN below.`,
+    });
+  };
+
+  const handleSaveManual = () => {
+    const clean = manualEbn.trim();
+    if (clean && !isValidEWayBillNumber(clean)) {
+      setStatusMessage({
+        type: 'error',
+        text: 'E-Way Bill Number must be an exact 12-digit numeric code.',
+      });
+      return;
+    }
+    const saved = buildUpdatedInvoice({
+      eWayBillNumber: clean || undefined,
+      eWayBillDate:
+        clean && !invoice.eWayBillDate
+          ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          : invoice.eWayBillDate,
+    });
+    onSaveInvoice(saved);
+    onClose();
+  };
+
+  const providerLabel =
+    invoiceSettings?.ewayGsp?.provider === 'cleartax'
+      ? 'ClearTax GSP'
+      : invoiceSettings?.ewayGsp?.provider === 'mastersindia'
+      ? 'Masters India GSP'
+      : invoiceSettings?.ewayGsp?.provider === 'custom'
+      ? 'Custom GSP Proxy'
+      : 'Sandbox GSP';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-y-auto animate-in fade-in">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
+        {/* Header */}
+        <div className="p-4 sm:px-6 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/40 flex items-center justify-center">
+              <Truck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-white">Generate GST E-Way Bill (CGST Rule 138)</h3>
+                <span className="font-mono text-[11px] bg-blue-600/30 text-blue-200 px-2 py-0.5 rounded border border-blue-400/30">
+                  {invoice.invoiceNumber}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300">
+                {invoice.customer.companyName || invoice.customer.name} • {formatINR(invoice.totalAmount)} •{' '}
+                {providerLabel} ({invoiceSettings?.ewayGsp?.environment || 'sandbox'})
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            type="button"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {/* Dispatch Readiness Checklist */}
+          <div
+            className={`p-3 rounded-xl border flex flex-col gap-1.5 ${
+              readiness.valid
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            <div className="font-bold flex items-center gap-1.5">
+              {readiness.valid ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>All NIC E-Way Bill dispatch parameters ready</span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Complete the fields below before live generation:</span>
+                </>
+              )}
+            </div>
+            {!readiness.valid && (
+              <ul className="list-disc pl-5 text-[11px] space-y-0.5">
+                {readiness.errors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* Dispatch Parameters Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                From PIN (Supplier)
+              </label>
+              <div className="h-9 px-3 rounded-lg bg-slate-100 border border-slate-200 flex items-center font-mono font-bold text-slate-700">
+                {businessProfile.pinCode || 'Missing in Settings'}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                Delivery To PIN <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="6-digit site PIN"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                value={toPinCode}
+                onChange={(e) => setToPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                Approx. Distance (km) <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="4000"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                value={distanceKm || ''}
+                onChange={(e) => setDistanceKm(parseInt(e.target.value, 10) || 0)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Transport Mode</label>
+              <select
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white"
+                value={transportMode}
+                onChange={(e) => setTransportMode(e.target.value as EWayBillTransportMode)}
+              >
+                <option value="Road">1 - Road</option>
+                <option value="Rail">2 - Rail</option>
+                <option value="Air">3 - Air</option>
+                <option value="Ship">4 - Ship</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Vehicle Type</label>
+              <select
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white"
+                value={vehicleType}
+                onChange={(e) => setVehicleType(e.target.value as EWayBillVehicleType)}
+              >
+                <option value="Regular">Regular</option>
+                <option value="Over Dimensional Cargo">ODC (Over Dimensional)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">
+                Vehicle No. {transportMode === 'Road' && <span className="text-red-500">*</span>}
+              </label>
+              <input
+                type="text"
+                placeholder="UP16 AB 1234"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold uppercase text-slate-900 bg-white"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1 border-t border-slate-100">
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Transporter GSTIN / ID</label>
+              <input
+                type="text"
+                maxLength={15}
+                placeholder="Optional 15-char"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono uppercase text-slate-900 bg-white"
+                value={transporterId}
+                onChange={(e) => setTransporterId(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Transporter Name</label>
+              <input
+                type="text"
+                placeholder="Logistics / Agency"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-slate-900 bg-white"
+                value={transporterName}
+                onChange={(e) => setTransporterName(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">LR / GR / Doc No.</label>
+              <input
+                type="text"
+                placeholder="Optional LR No."
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                value={transDocNo}
+                onChange={(e) => setTransDocNo(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Trans. Doc Date</label>
+              <input
+                type="text"
+                placeholder="DD MMM YYYY"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                value={transDocDate}
+                onChange={(e) => setTransDocDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Live / Manual 12-Digit EBN */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="flex-1">
+              <label className="text-[11px] font-bold text-slate-700 uppercase block mb-1 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Assigned 12-Digit E-Way Bill No.</span>
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={12}
+                placeholder="Populates automatically via GSP API or paste 12-digit EBN"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white"
+                value={manualEbn}
+                onChange={(e) => setManualEbn(e.target.value.replace(/\D/g, '').slice(0, 12))}
+              />
+              {invoice.eWayBillValidUpto && (
+                <span className="text-[10.5px] font-mono text-emerald-700 block mt-1">
+                  Generated: {invoice.eWayBillDate} • Valid Upto: {invoice.eWayBillValidUpto}
+                </span>
+              )}
+            </div>
+
+            <a
+              href="https://ewaybillgst.gov.in/"
+              target="_blank"
+              rel="noreferrer"
+              className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 font-bold text-[11px] flex items-center gap-1.5 shrink-0"
+            >
+              <span>NIC EWB Portal</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          {statusMessage && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-medium ${
+                statusMessage.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : statusMessage.type === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : 'bg-blue-50 border-blue-200 text-blue-900'
+              }`}
+            >
+              {statusMessage.text}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleDownloadJson}
+            className="h-9 px-3.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-blue-600" />
+            <span>Download NIC JSON</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSaveManual}
+              className="h-9 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs cursor-pointer"
+            >
+              Save Dispatch Details
+            </button>
+
+            <button
+              type="button"
+              onClick={handleGenerateLiveApi}
+              disabled={isCallingApi}
+              className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              {isCallingApi ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>{isCallingApi ? 'Calling GSP API...' : 'Generate Live E-Way Bill (API)'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

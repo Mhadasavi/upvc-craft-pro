@@ -7,6 +7,7 @@ import {
   Customer,
   Invoice,
   PaymentRecord,
+  PurchaseEntry,
   Quotation,
   QuotationStatus,
   RateSheetItem,
@@ -123,6 +124,7 @@ function mapCustomerSnapshotOrJoined(joined: any, snap: any, fallbackCustomerId?
     shippingAddress: s.shippingAddress || undefined,
     shippingCity: s.shippingCity || undefined,
     shippingState: s.shippingState || undefined,
+    shippingPinCode: s.shippingPinCode || undefined,
     sameAsBilling: s.sameAsBilling ?? true,
   };
 }
@@ -131,6 +133,7 @@ function mapLineItemRow(i: any) {
   const rawAcc = { ...(i.accessories || {}) };
   delete rawAcc.__pricingMode;
   delete rawAcc.__fixedUnitPrice;
+  delete rawAcc.__hsnCode;
   return {
     id: i.id,
     itemNumber: i.item_number,
@@ -152,6 +155,7 @@ function mapLineItemRow(i: any) {
     accessories: rawAcc,
     pricingMode: i.accessories?.__pricingMode || 'auto',
     fixedUnitPrice: i.accessories?.__fixedUnitPrice !== undefined ? Number(i.accessories.__fixedUnitPrice) : undefined,
+    hsnCode: i.hsn_code || i.accessories?.__hsnCode || undefined,
     ratePerSqFt: Number(i.rate_per_sqft),
     hardwareCostPerUnit: Number(i.hardware_cost_per_unit),
     fittingCostPerSqFt: Number(i.fitting_cost_per_sqft),
@@ -311,6 +315,7 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
           ...i.accessories,
           ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
           ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
+          ...(i.hsnCode ? { __hsnCode: i.hsnCode } : {}),
         },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
@@ -439,6 +444,20 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
       vehicleNumber: (row.vehicle_number || row.customer_snapshot?.__vehicleNumber || undefined) as string | undefined,
       placeOfSupply: (row.place_of_supply || row.customer_snapshot?.__placeOfSupply || undefined) as string | undefined,
       eWayBillNumber: (row.eway_bill_number || row.customer_snapshot?.__eWayBillNumber || undefined) as string | undefined,
+      eWayBillDate: (row.eway_bill_date || row.customer_snapshot?.__eWayBillDate || undefined) as string | undefined,
+      eWayBillValidUpto: (row.eway_bill_valid_upto || row.customer_snapshot?.__eWayBillValidUpto || undefined) as string | undefined,
+      eWayBillDistanceKm:
+        row.eway_distance_km !== undefined && row.eway_distance_km !== null
+          ? Number(row.eway_distance_km)
+          : row.customer_snapshot?.__eWayBillDistanceKm !== undefined
+          ? Number(row.customer_snapshot.__eWayBillDistanceKm)
+          : undefined,
+      transportMode: (row.transport_mode || row.customer_snapshot?.__transportMode || undefined) as Invoice['transportMode'],
+      vehicleType: (row.vehicle_type || row.customer_snapshot?.__vehicleType || undefined) as Invoice['vehicleType'],
+      transporterId: (row.transporter_id || row.customer_snapshot?.__transporterId || undefined) as string | undefined,
+      transporterName: (row.transporter_name || row.customer_snapshot?.__transporterName || undefined) as string | undefined,
+      transDocNo: (row.trans_doc_no || row.customer_snapshot?.__transDocNo || undefined) as string | undefined,
+      transDocDate: (row.trans_doc_date || row.customer_snapshot?.__transDocDate || undefined) as string | undefined,
       reverseCharge: Boolean(row.reverse_charge ?? row.customer_snapshot?.__reverseCharge ?? false),
       roundOff: row.round_off !== undefined ? Number(row.round_off) : row.customer_snapshot?.__roundOff !== undefined ? Number(row.customer_snapshot.__roundOff) : undefined,
       totalAmount: Number(row.total_amount),
@@ -478,7 +497,20 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
     const trimmedPlaceOfSupply = inv.placeOfSupply?.trim();
     const trimmedEway = inv.eWayBillNumber?.trim().toUpperCase();
     const hasCustomSnapMeta = Boolean(
-      trimmedVehicle || trimmedPlaceOfSupply || trimmedEway || inv.reverseCharge || inv.roundOff !== undefined
+      trimmedVehicle ||
+        trimmedPlaceOfSupply ||
+        trimmedEway ||
+        inv.eWayBillDate ||
+        inv.eWayBillValidUpto ||
+        inv.eWayBillDistanceKm !== undefined ||
+        inv.transportMode ||
+        inv.vehicleType ||
+        inv.transporterId ||
+        inv.transporterName ||
+        inv.transDocNo ||
+        inv.transDocDate ||
+        inv.reverseCharge ||
+        inv.roundOff !== undefined
     );
     const customerSnapshot = hasCustomSnapMeta
       ? {
@@ -486,6 +518,15 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
           ...(trimmedVehicle ? { __vehicleNumber: trimmedVehicle } : {}),
           ...(trimmedPlaceOfSupply ? { __placeOfSupply: trimmedPlaceOfSupply } : {}),
           ...(trimmedEway ? { __eWayBillNumber: trimmedEway } : {}),
+          ...(inv.eWayBillDate ? { __eWayBillDate: inv.eWayBillDate } : {}),
+          ...(inv.eWayBillValidUpto ? { __eWayBillValidUpto: inv.eWayBillValidUpto } : {}),
+          ...(inv.eWayBillDistanceKm !== undefined ? { __eWayBillDistanceKm: inv.eWayBillDistanceKm } : {}),
+          ...(inv.transportMode ? { __transportMode: inv.transportMode } : {}),
+          ...(inv.vehicleType ? { __vehicleType: inv.vehicleType } : {}),
+          ...(inv.transporterId ? { __transporterId: inv.transporterId } : {}),
+          ...(inv.transporterName ? { __transporterName: inv.transporterName } : {}),
+          ...(inv.transDocNo ? { __transDocNo: inv.transDocNo } : {}),
+          ...(inv.transDocDate ? { __transDocDate: inv.transDocDate } : {}),
           ...(inv.reverseCharge ? { __reverseCharge: true } : {}),
           ...(inv.roundOff !== undefined ? { __roundOff: inv.roundOff } : {}),
         }
@@ -535,6 +576,7 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
           ...i.accessories,
           ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
           ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
+          ...(i.hsnCode ? { __hsnCode: i.hsnCode } : {}),
         },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
@@ -745,6 +787,88 @@ export async function dbSaveAppSettings(userId: string, settings: AppSettings): 
     return true;
   } catch (err) {
     console.warn('[Supabase] Failed to save app settings:', err);
+    return false;
+  }
+}
+
+// ================= PURCHASE / ITC ENTRIES =================
+
+export async function dbFetchPurchases(userId: string): Promise<PurchaseEntry[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('purchase_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map((row) => ({
+      id: row.id,
+      billNumber: row.bill_number,
+      billDate: row.bill_date,
+      vendorName: row.vendor_name,
+      vendorGstin: row.vendor_gstin || undefined,
+      placeOfSupply: row.place_of_supply || undefined,
+      hsnCode: row.hsn_code || '39162099',
+      category: row.category || 'Profiles & Extrusions',
+      taxableAmount: Number(row.taxable_amount || 0),
+      gstRate: Number(row.gst_rate || 18),
+      cgst: Number(row.cgst || 0),
+      sgst: Number(row.sgst || 0),
+      igst: Number(row.igst || 0),
+      totalAmount: Number(row.total_amount || 0),
+      itcEligible: row.itc_eligible !== false,
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch purchase entries:', err);
+    return null;
+  }
+}
+
+export async function dbSavePurchase(userId: string, entry: PurchaseEntry): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('purchase_entries').upsert({
+      id: entry.id,
+      user_id: userId,
+      bill_number: entry.billNumber,
+      bill_date: entry.billDate,
+      vendor_name: entry.vendorName,
+      vendor_gstin: entry.vendorGstin || null,
+      place_of_supply: entry.placeOfSupply || null,
+      hsn_code: entry.hsnCode || '39162099',
+      category: entry.category,
+      taxable_amount: entry.taxableAmount,
+      gst_rate: entry.gstRate,
+      cgst: entry.cgst,
+      sgst: entry.sgst,
+      igst: entry.igst,
+      total_amount: entry.totalAmount,
+      itc_eligible: entry.itcEligible,
+      notes: entry.notes || null,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save purchase entry:', err);
+    return false;
+  }
+}
+
+export async function dbDeletePurchase(userId: string, purchaseId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('purchase_entries')
+      .delete()
+      .eq('id', purchaseId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete purchase entry:', err);
     return false;
   }
 }

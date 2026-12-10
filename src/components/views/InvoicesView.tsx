@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { BusinessProfile, Invoice, PaymentRecord } from '../../types';
+import { BusinessProfile, Invoice, InvoiceSettings, PaymentRecord } from '../../types';
 import { formatINR, roundCurrency } from '../../utils/calculations';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
+import { GenerateEWayBillModal } from '../modals/GenerateEWayBillModal';
 import {
   buildDocumentFilename,
   printDocument,
@@ -25,11 +26,13 @@ import {
   MessageSquare,
   FileText,
   Filter,
+  Truck,
 } from 'lucide-react';
 
 interface InvoicesViewProps {
   invoices: Invoice[];
   businessProfile: BusinessProfile;
+  invoiceSettings?: InvoiceSettings;
   searchQuery?: string;
   initialSelectedInvoiceId?: string | null;
   onClearInitialSelectedInvoice?: () => void;
@@ -48,6 +51,7 @@ interface InvoicesViewProps {
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
   invoices,
   businessProfile,
+  invoiceSettings,
   searchQuery: externalSearchQuery,
   initialSelectedInvoiceId,
   onClearInitialSelectedInvoice,
@@ -67,6 +71,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'partially_paid' | 'pending'>('all');
   const [invoiceToDelete, setInvoiceToDelete] = useState<Invoice | null>(null);
+  const [ewayTargetInvoice, setEwayTargetInvoice] = useState<Invoice | null>(null);
 
   // Auto-open requested invoice (e.g. freshly generated from quotation)
   useEffect(() => {
@@ -405,6 +410,29 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           <Copy className="w-3.5 h-3.5" />
                         </button>
 
+                        {/* Generate / Manage E-Way Bill */}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEwayTargetInvoice(inv);
+                          }}
+                          className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors ${
+                            inv.eWayBillNumber
+                              ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                              : inv.totalAmount > 50000
+                              ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
+                              : 'text-slate-400 hover:text-blue-700 hover:bg-blue-50'
+                          }`}
+                          title={
+                            inv.eWayBillNumber
+                              ? `E-Way Bill: ${inv.eWayBillNumber}`
+                              : 'Generate / Attach E-Way Bill'
+                          }
+                          type="button"
+                        >
+                          <Truck className="w-3.5 h-3.5" />
+                        </button>
+
                         {/* Quick Print */}
                         <button
                           onClick={(e) => handleQuickPrint(inv, e)}
@@ -474,6 +502,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           onAddPayment={onAddPayment}
           onDeletePayment={onDeletePayment}
           onDuplicateInvoice={onDuplicateInvoice}
+          invoiceSettings={invoiceSettings}
           onEditInvoice={
             onEditInvoice
               ? (inv) => {
@@ -491,6 +520,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       )}
 
       {/* Delete Confirmation Modal from Table */}
+      {ewayTargetInvoice && (
+        <GenerateEWayBillModal
+          isOpen={true}
+          invoice={invoices.find((i) => i.id === ewayTargetInvoice.id) || ewayTargetInvoice}
+          businessProfile={businessProfile}
+          invoiceSettings={invoiceSettings}
+          onClose={() => setEwayTargetInvoice(null)}
+          onSaveInvoice={(updated) => {
+            onUpdateInvoice(updated);
+            setEwayTargetInvoice(updated);
+          }}
+        />
+      )}
+
       {invoiceToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 flex flex-col gap-4">
