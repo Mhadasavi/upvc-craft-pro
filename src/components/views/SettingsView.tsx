@@ -3,6 +3,7 @@ import {
   AppSettings,
   BusinessProfile,
   Customer,
+  EWayBillGspProvider,
   Invoice,
   Quotation,
   QuotationNumberFormat,
@@ -39,6 +40,7 @@ import {
   Camera,
   Printer,
   Languages,
+  Truck,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
@@ -1014,6 +1016,178 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-blue-900 text-[11px]">
                 <strong>Note:</strong> Under Indian GST rules, <strong>uPVC windows &amp; doors</strong> use <strong>HSN 39252000</strong> and <strong>Aluminium windows &amp; doors</strong> use <strong>HSN 76101000</strong> (both 18% GST). You can also customize individual item HSN/SAC codes directly on mixed-item invoices.
+              </div>
+            </div>
+
+            {/* E-Way Bill Live GSP API Configuration (Option B) */}
+            <div className="md:col-span-2 bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-amber-600" />
+                  <h3 className="text-sm font-bold text-slate-900">E-Way Bill Live API Integration (GSP Proxy)</h3>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settingsData.invoice.ewayGsp?.enabled)}
+                      onChange={(e) =>
+                        handleInvoiceSettingChange('ewayGsp', {
+                          ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                          enabled: e.target.checked,
+                        })
+                      }
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Enable Live Edge Proxy (Supabase Secrets)</span>
+                  </label>
+                  <span className="text-[10.5px] font-mono font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                    CGST Rule 138 • NIC v1.04
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">GSP API Provider</label>
+                  <select
+                    value={settingsData.invoice.ewayGsp?.provider || 'sandbox'}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        provider: e.target.value as EWayBillGspProvider,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="sandbox">Sandbox GST API (api.sandbox.co.in)</option>
+                    <option value="cleartax">ClearTax E-Way Bill API</option>
+                    <option value="mastersindia">Masters India GSP API</option>
+                    <option value="custom">Custom REST Proxy URL</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">API Environment</label>
+                  <select
+                    value={settingsData.invoice.ewayGsp?.environment || 'sandbox'}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        environment: e.target.value as 'sandbox' | 'production',
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="sandbox">Sandbox / Testing</option>
+                    <option value="production">Production (Live EBN)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Default Transit Distance (km)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsData.invoice.ewayGsp?.defaultDistanceKm ?? 25}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        defaultDistanceKm: parseInt(e.target.value, 10) || 25,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">
+                    Custom GSP Proxy URL <span className="text-[10.5px] font-normal text-slate-400">(Leave blank for Supabase Edge Function `eway-bill-proxy`)</span>
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="Optional https://your-proxy.example.com/eway-bill"
+                    value={settingsData.invoice.ewayGsp?.proxyUrl || ''}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        proxyUrl: e.target.value,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">GSP API Key / Auth Token</label>
+                  <input
+                    type="password"
+                    placeholder="GSP API Key or ClearTax Auth Token"
+                    value={settingsData.invoice.ewayGsp?.apiKey || ''}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        apiKey: e.target.value,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">GSP Client Secret / Client ID</label>
+                  <input
+                    type="password"
+                    placeholder="API Secret (for Sandbox / Masters India)"
+                    value={settingsData.invoice.ewayGsp?.clientSecret || ''}
+                    onChange={(e) =>
+                      handleInvoiceSettingChange('ewayGsp', {
+                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                        clientSecret: e.target.value,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">NIC Portal Username</label>
+                    <input
+                      type="text"
+                      placeholder="API sub-user"
+                      value={settingsData.invoice.ewayGsp?.nicUsername || ''}
+                      onChange={(e) =>
+                        handleInvoiceSettingChange('ewayGsp', {
+                          ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                          nicUsername: e.target.value,
+                        })
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">NIC Portal Password</label>
+                    <input
+                      type="password"
+                      placeholder="API password"
+                      value={settingsData.invoice.ewayGsp?.nicPassword || ''}
+                      onChange={(e) =>
+                        handleInvoiceSettingChange('ewayGsp', {
+                          ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
+                          nicPassword: e.target.value,
+                        })
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-amber-900 text-[11px]">
+                <strong>Proxy Setup:</strong> Deploy the Edge Function with <code className="font-mono font-bold">npx supabase functions deploy eway-bill-proxy --no-verify-jwt</code> (or specify your Custom Proxy URL above). Even without live GSP credentials or an Edge Function, you can always download a validated <strong>NIC EWB JSON</strong> file from any invoice for direct upload on <code className="font-mono">ewaybillgst.gov.in</code>.
               </div>
             </div>
           </div>

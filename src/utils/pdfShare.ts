@@ -44,15 +44,71 @@ function waitForImages(doc: Document): Promise<void> {
   ).then(() => undefined);
 }
 
-function fixSvgDimensionsForCanvas(doc: Document): void {
+async function convertSvgsToDataImagesForCanvas(doc: Document): Promise<void> {
   const svgs = Array.from(doc.querySelectorAll('svg'));
-  svgs.forEach((svg) => {
-    const rect = svg.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      svg.setAttribute('width', `${Math.round(rect.width)}`);
-      svg.setAttribute('height', `${Math.round(rect.height)}`);
-    }
-  });
+  if (svgs.length === 0) return;
+
+  const serializer = new XMLSerializer();
+  await Promise.all(
+    svgs.map(async (svg) => {
+      try {
+        const rect = svg.getBoundingClientRect();
+        const attrW = parseFloat(svg.getAttribute('width') || '') || 155;
+        const attrH = parseFloat(svg.getAttribute('height') || '') || 112;
+        const targetW = Math.max(24, Math.round(rect.width > 10 ? rect.width : attrW));
+        const targetH = Math.max(24, Math.round(rect.height > 10 ? rect.height : attrH));
+
+        const cloned = svg.cloneNode(true) as SVGElement;
+        cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        cloned.setAttribute('width', `${targetW}`);
+        cloned.setAttribute('height', `${targetH}`);
+        const svgXml = serializer.serializeToString(cloned);
+        const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgXml)}`;
+
+        const img = doc.createElement('img');
+        img.width = targetW;
+        img.height = targetH;
+        img.style.width = `${targetW}px`;
+        img.style.height = `${targetH}px`;
+        img.style.display = 'block';
+        img.style.maxWidth = '100%';
+        img.style.objectFit = 'contain';
+
+        // Rasterize SVG into a high-DPI PNG data URL so html2canvas never drops SVG layers on mobile
+        const pngDataUrl = await new Promise<string>((resolve) => {
+          const loader = new Image();
+          loader.onload = () => {
+            try {
+              const scale = 2;
+              const off = doc.createElement('canvas');
+              off.width = targetW * scale;
+              off.height = targetH * scale;
+              const ctx = off.getContext('2d');
+              if (ctx) {
+                ctx.scale(scale, scale);
+                ctx.drawImage(loader, 0, 0, targetW, targetH);
+                resolve(off.toDataURL('image/png'));
+                return;
+              }
+            } catch {}
+            resolve(svgDataUrl);
+          };
+          loader.onerror = () => resolve(svgDataUrl);
+          loader.src = svgDataUrl;
+        });
+
+        img.src = pngDataUrl;
+        svg.parentNode?.replaceChild(img, svg);
+      } catch {
+        // Fallback: keep pixel attributes on SVG if serialization fails
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          svg.setAttribute('width', `${Math.round(rect.width)}`);
+          svg.setAttribute('height', `${Math.round(rect.height)}`);
+        }
+      }
+    })
+  );
 }
 
 /**
@@ -101,7 +157,9 @@ export async function generatePdfFileFromHtml(
 
     await waitForImages(iframeDoc);
     await new Promise((r) => setTimeout(r, 80));
-    fixSvgDimensionsForCanvas(iframeDoc);
+    await convertSvgsToDataImagesForCanvas(iframeDoc);
+    await waitForImages(iframeDoc);
+    await new Promise((r) => setTimeout(r, 60));
 
     const targetHeight = Math.max(iframeDoc.body.scrollHeight, 100);
     const canvas = await html2canvas(iframeDoc.body, {

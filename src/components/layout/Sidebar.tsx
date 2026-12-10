@@ -14,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
@@ -26,6 +27,7 @@ export type NavTab =
   | 'invoices'
   | 'customers'
   | 'products-rates'
+  | 'reports'
   | 'settings'
   | 'admin';
 
@@ -62,6 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'invoices' as NavTab, label: t('nav.invoices'), icon: CreditCard },
     { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
     { id: 'products-rates' as NavTab, label: t('nav.productsRates'), icon: Tags },
+    { id: 'reports' as NavTab, label: t('nav.reports'), icon: FileSpreadsheet },
     { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
     ...(isAdmin
       ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: ShieldCheck }]

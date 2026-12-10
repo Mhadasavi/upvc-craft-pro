@@ -153,7 +153,7 @@ export function generateElevationSvgString(item: QuotationItem): string {
   `;
 
   return `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 130" width="100%" height="100%" style="display:block; overflow:visible;">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 130" width="155" height="112" preserveAspectRatio="xMidYMid meet" style="display:block; width:100%; height:100%; max-width:100%; max-height:100%; overflow:visible;">
       <!-- Outer UPVC Frame Profile -->
       <rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${frameFill}" stroke="${frameStroke}" stroke-width="1.8" />
       ${innerHtml}

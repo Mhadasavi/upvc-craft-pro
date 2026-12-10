@@ -113,6 +113,7 @@ export interface Customer {
   shippingAddress?: string;
   shippingCity?: string;
   shippingState?: string;
+  shippingPinCode?: string;
   sameAsBilling?: boolean;
 }
 
@@ -150,6 +151,23 @@ export interface PaymentRecord {
   notes?: string;
 }
 
+export type EWayBillTransportMode = 'Road' | 'Rail' | 'Air' | 'Ship';
+export type EWayBillVehicleType = 'Regular' | 'Over Dimensional Cargo';
+export type EWayBillGspProvider = 'sandbox' | 'cleartax' | 'mastersindia' | 'custom';
+
+export interface EWayBillGspConfig {
+  enabled?: boolean;
+  provider: EWayBillGspProvider;
+  environment?: 'sandbox' | 'production';
+  proxyUrl?: string;
+  apiKey?: string;
+  clientId?: string;
+  clientSecret?: string;
+  nicUsername?: string;
+  nicPassword?: string;
+  defaultDistanceKm?: number;
+}
+
 export interface Invoice {
   id: string;
   invoiceNumber: string;
@@ -160,6 +178,15 @@ export interface Invoice {
   vehicleNumber?: string;
   placeOfSupply?: string;
   eWayBillNumber?: string;
+  eWayBillDate?: string;
+  eWayBillValidUpto?: string;
+  eWayBillDistanceKm?: number;
+  transportMode?: EWayBillTransportMode;
+  vehicleType?: EWayBillVehicleType;
+  transporterId?: string;
+  transporterName?: string;
+  transDocNo?: string;
+  transDocDate?: string;
   reverseCharge?: boolean;
   customer: Customer;
   items: QuotationItem[];
@@ -171,6 +198,34 @@ export interface Invoice {
   notes?: string;
   extraCharges?: ExtraCharge[];
   roundOff?: number;
+}
+
+export type PurchaseCategory =
+  | 'Profiles & Extrusions'
+  | 'Glass & Glazing'
+  | 'Hardware & Mesh'
+  | 'Freight & Services'
+  | 'Consumables & Tools'
+  | 'Other';
+
+export interface PurchaseEntry {
+  id: string;
+  billNumber: string;
+  billDate: string; // YYYY-MM-DD or DD MMM YYYY
+  vendorName: string;
+  vendorGstin?: string;
+  placeOfSupply?: string;
+  hsnCode: string;
+  category: PurchaseCategory;
+  taxableAmount: number;
+  gstRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalAmount: number;
+  itcEligible: boolean;
+  notes?: string;
+  createdAt?: string;
 }
 
 export interface BusinessProfile {
@@ -263,6 +318,7 @@ export interface InvoiceSettings {
   hsnCode: string;
   declaration: string;
   defaultTemplate?: InvoicePrintTemplate;
+  ewayGsp?: EWayBillGspConfig;
 }
 
 export interface ProfileBrandOption {

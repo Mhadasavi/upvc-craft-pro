@@ -652,6 +652,12 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
     hsnCode: '39252000',
     declaration: 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
     defaultTemplate: 'standard',
+    ewayGsp: {
+      enabled: false,
+      provider: 'sandbox',
+      environment: 'sandbox',
+      defaultDistanceKm: 25,
+    },
   },
   product: {
     defaultUnit: 'in',

@@ -19,6 +19,7 @@ import {
 } from '../../utils/printDocument';
 import {
   downloadPdfFile,
+  generatePdfFileFromHtml,
   invokeNativePdfShare,
   preloadPdfEngine,
   sharePdfDocumentViaWhatsApp,
@@ -113,6 +114,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [isSharingPdf, setIsSharingPdf] = useState(false);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [readyPdfFile, setReadyPdfFile] = useState<File | null>(null);
@@ -194,6 +196,36 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     if (res.fallbackDownloaded) {
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 2500);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf) return;
+    setIsDownloadingPdf(true);
+    try {
+      const html = generateQuotationPrintHtml(
+        quoteNumber,
+        date,
+        validUntil,
+        customer,
+        items,
+        profile,
+        extraCharges,
+        selectedTemplate,
+        getPrintOpts()
+      );
+      const pdfFile = await generatePdfFileFromHtml(
+        html,
+        customer.companyName || customer.name,
+        quoteNumber
+      );
+      downloadPdfFile(pdfFile, pdfFile.name);
+      setDownloadSuccess(true);
+      setTimeout(() => setDownloadSuccess(false), 2500);
+    } catch (err: any) {
+      setShareFeedback(err?.message || 'Failed to generate PDF file.');
+    } finally {
+      setIsDownloadingPdf(false);
     }
   };
 
@@ -318,23 +350,38 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               </button>
 
               <button
+                onClick={handleDownloadPdf}
+                disabled={isDownloadingPdf}
+                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                type="button"
+                title="Download A4 PDF directly with all CAD diagrams & graphics"
+              >
+                {isDownloadingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{isDownloadingPdf ? 'Saving PDF...' : 'Save PDF'}</span>
+              </button>
+
+              <button
                 onClick={handleDownloadHtml}
                 className="h-8 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs"
                 type="button"
-                title="Download standalone printable HTML file (opens in browser & prints cleanly)"
+                title="Download standalone printable HTML file"
               >
                 <Download className="w-3.5 h-3.5 text-blue-600" />
-                <span>{downloadSuccess ? 'Downloaded!' : 'Download Document'}</span>
+                <span className="hidden sm:inline">{downloadSuccess ? 'Downloaded!' : 'HTML'}</span>
               </button>
 
               <button
                 onClick={handlePrint}
                 className="h-8 px-4 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"
                 type="button"
-                title="Print quotation or save as PDF"
+                title="Open print dialog"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print / Save as PDF</span>
+                <span>Print</span>
               </button>
 
               <button

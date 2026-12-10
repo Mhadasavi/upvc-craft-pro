@@ -6,6 +6,7 @@
 export const STORAGE_KEYS = {
   QUOTATIONS: 'upvc_craft_quotations',
   INVOICES: 'upvc_craft_invoices',
+  PURCHASES: 'upvc_craft_purchases',
   CUSTOMERS: 'upvc_craft_customers',
   PROFILE: 'upvc_craft_profile',
   SETTINGS: 'upvc_craft_settings',

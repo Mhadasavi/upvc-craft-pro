@@ -156,12 +156,21 @@ export function printDocument(
       document.body.appendChild(printContainer);
     }
 
+    // Ensure print-color-adjust: exact is embedded even inside standalone HTML documents
+    const enhancedHtml = htmlContent.includes('print-color-adjust')
+      ? htmlContent
+      : htmlContent.replace(
+          '</head>',
+          '<style>@media print{*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style></head>'
+        );
+
     // Populate printable content into the container and set document title for "Save as PDF" filename
-    printContainer.innerHTML = htmlContent;
+    printContainer.innerHTML = enhancedHtml;
     document.title = docTitle;
     document.body.classList.add('is-printing-active');
 
     let cleanedUp = false;
+    const startedAt = Date.now();
     const cleanup = () => {
       if (cleanedUp) return;
       cleanedUp = true;
@@ -171,15 +180,23 @@ export function printDocument(
         printContainer.innerHTML = '';
       }
       window.removeEventListener('afterprint', cleanup);
+      document.removeEventListener('visibilitychange', onVisibilityReturn);
+    };
+
+    const onVisibilityReturn = () => {
+      if (document.visibilityState === 'visible' && Date.now() - startedAt > 800) {
+        setTimeout(cleanup, 400);
+      }
     };
 
     window.addEventListener('afterprint', cleanup, { once: true });
+    document.addEventListener('visibilitychange', onVisibilityReturn);
 
     // Synchronously open native print dialog in direct user event context
     window.print();
 
-    // Secondary cleanup after dialog returns in desktop browsers
-    setTimeout(cleanup, 1500);
+    // Long safety cleanup only (never wipe at 1500ms while mobile OS print/PDF preview is still rendering)
+    setTimeout(cleanup, 60000);
 
     return {
       success: true,

@@ -107,6 +107,15 @@ CREATE TABLE IF NOT EXISTS public.invoices (
   vehicle_number TEXT,
   place_of_supply TEXT,
   eway_bill_number TEXT,
+  eway_bill_date TEXT,
+  eway_bill_valid_upto TEXT,
+  eway_distance_km NUMERIC(8, 2),
+  transport_mode TEXT DEFAULT 'Road',
+  vehicle_type TEXT DEFAULT 'Regular',
+  transporter_id TEXT,
+  transporter_name TEXT,
+  trans_doc_no TEXT,
+  trans_doc_date TEXT,
   reverse_charge BOOLEAN DEFAULT false,
   round_off NUMERIC(8, 2) DEFAULT 0,
   total_amount NUMERIC(12, 2) NOT NULL,
@@ -228,6 +237,30 @@ CREATE TABLE IF NOT EXISTS public.custom_gst_registry (
   PRIMARY KEY (user_id, gstin)
 );
 
+-- 11. Purchase / Vendor ITC Ledger Table (Tenant-Scoped)
+CREATE TABLE IF NOT EXISTS public.purchase_entries (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  bill_number TEXT NOT NULL,
+  bill_date TEXT NOT NULL,
+  vendor_name TEXT NOT NULL,
+  vendor_gstin VARCHAR(15),
+  place_of_supply TEXT,
+  hsn_code TEXT NOT NULL DEFAULT '39162099',
+  category TEXT NOT NULL DEFAULT 'Profiles & Extrusions',
+  taxable_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 18,
+  cgst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  sgst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  igst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  total_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  itc_eligible BOOLEAN NOT NULL DEFAULT true,
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_purchase_entries_user_id ON public.purchase_entries(user_id);
+
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_customers_user_id ON public.customers(user_id);
 CREATE INDEX IF NOT EXISTS idx_quotations_user_id ON public.quotations(user_id);
@@ -287,6 +320,7 @@ ALTER TABLE public.rate_sheet_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.business_profile ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.custom_gst_registry ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.purchase_entries ENABLE ROW LEVEL SECURITY;
 
 -- Phase 2 Admin Security Helpers (SECURITY DEFINER avoids RLS recursion on profiles)
 CREATE OR REPLACE FUNCTION public.is_super_admin()
@@ -395,6 +429,10 @@ CREATE POLICY "Tenant isolation app_settings" ON public.app_settings FOR ALL
 
 DROP POLICY IF EXISTS "Tenant isolation custom_gst_registry" ON public.custom_gst_registry;
 CREATE POLICY "Tenant isolation custom_gst_registry" ON public.custom_gst_registry FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Tenant isolation purchase_entries" ON public.purchase_entries;
+CREATE POLICY "Tenant isolation purchase_entries" ON public.purchase_entries FOR ALL
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)

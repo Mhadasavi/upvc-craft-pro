@@ -378,6 +378,14 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 @media print {
+  *,
+  *::before,
+  *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
+  }
+
   /* When direct print container is active, hide everything else */
   body.is-printing-active > *:not(#applet-print-container) {
     display: none !important;
@@ -389,9 +397,22 @@ html.dark ::-webkit-scrollbar-thumb:hover {
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
-    background: white !important;
-    color: black !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
     visibility: visible !important;
+    isolation: isolate;
+  }
+
+  body.is-printing-active #applet-print-container svg {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  body.is-printing-active #applet-print-container img {
+    display: inline-block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
   }
 
   /* Hide non-printable app UI */
