@@ -7,6 +7,8 @@ export const STORAGE_KEYS = {
   QUOTATIONS: 'upvc_craft_quotations',
   INVOICES: 'upvc_craft_invoices',
   PURCHASES: 'upvc_craft_purchases',
+  NOTES: 'upvc_craft_notes',
+  AUDIT_LOGS: 'upvc_craft_audit_logs',
   CUSTOMERS: 'upvc_craft_customers',
   PROFILE: 'upvc_craft_profile',
   SETTINGS: 'upvc_craft_settings',
@@ -75,6 +77,35 @@ export function exportDatabaseBackup(userId?: string | null): string {
     } catch {}
   });
   return JSON.stringify(backup, null, 2);
+}
+
+/**
+ * Restores a JSON database backup into the active user's localStorage keys.
+ */
+export function restoreDatabaseBackup(
+  jsonText: string,
+  userId?: string | null
+): { success: boolean; restoredKeys: string[]; error?: string } {
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { success: false, restoredKeys: [], error: 'Invalid backup file format (expected JSON object).' };
+    }
+    const validKeys = new Set<string>(Object.values(STORAGE_KEYS));
+    const restoredKeys: string[] = [];
+    Object.entries(parsed).forEach(([k, val]) => {
+      if (validKeys.has(k) && val !== undefined) {
+        localStorage.setItem(getScopedKey(k, userId), JSON.stringify(val));
+        restoredKeys.push(k);
+      }
+    });
+    if (restoredKeys.length === 0) {
+      return { success: false, restoredKeys: [], error: 'Backup JSON did not contain recognizable app collections.' };
+    }
+    return { success: true, restoredKeys };
+  } catch (err: any) {
+    return { success: false, restoredKeys: [], error: err?.message || 'Failed to parse backup JSON file.' };
+  }
 }
 
 /**

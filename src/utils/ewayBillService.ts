@@ -1,5 +1,16 @@
-import { BusinessProfile, EWayBillGspConfig, EWayBillTransportMode, Invoice } from '../types';
-import { computeGstTotals, dateStringToIso, roundCurrency } from './calculations';
+import {
+  BusinessProfile,
+  EWayBillGspConfig,
+  EWayBillSubSupplyType,
+  EWayBillTransportMode,
+  Invoice,
+} from '../types';
+import {
+  computeMultiRateInvoiceSummary,
+  dateStringToIso,
+  formatINR,
+  roundCurrency,
+} from './calculations';
 import { INDIAN_GST_STATES, parseGstinStructure } from './gstLookup';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
 
@@ -106,16 +117,36 @@ function mapTransModeCode(mode?: EWayBillTransportMode): '1' | '2' | '3' | '4' {
   }
 }
 
+function mapSubSupplyCode(sub?: EWayBillSubSupplyType): '1' | '3' | '4' | '5' | '8' | '9' {
+  switch (sub) {
+    case 'export':
+      return '3';
+    case 'job_work':
+      return '4';
+    case 'own_use':
+      return '5';
+    case 'skd_ckd':
+      return '9';
+    case 'others':
+      return '8';
+    case 'supply':
+    default:
+      return '1';
+  }
+}
+
 export function validateEwayBillReadiness(
   invoice: Invoice,
   profile: BusinessProfile
-): { valid: boolean; errors: string[] } {
+): { valid: boolean; errors: string[]; warnings: string[] } {
   const errors: string[] = [];
+  const warnings: string[] = [];
   const fromGstin = (profile.gstin || '').trim().toUpperCase();
   const fromPin = (profile.pinCode || '').replace(/\D/g, '');
   const toPin = (invoice.customer.shippingPinCode || '').replace(/\D/g, '');
   const distance = Number(invoice.eWayBillDistanceKm || 0);
   const mode = invoice.transportMode || 'Road';
+  const partMode = invoice.eWayBillPartMode || 'combined';
   const vehicle = (invoice.vehicleNumber || '').replace(/\s+/g, '').toUpperCase();
   const transId = (invoice.transporterId || '').trim().toUpperCase();
   const transDocNo = (invoice.transDocNo || '').trim();
@@ -132,19 +163,36 @@ export function validateEwayBillReadiness(
   if (!Number.isFinite(distance) || distance <= 0) {
     errors.push('Approx. Transit Distance (km) must be greater than 0.');
   }
-  if (mode === 'Road' && !vehicle && !(transId && transDocNo)) {
-    errors.push('For Road transport, enter Vehicle No. OR Transporter ID + LR/Doc No.');
-  }
-  if (mode !== 'Road' && !transDocNo) {
-    errors.push(`Transporter / GR / Airway Doc No. is required for ${mode} transport.`);
+  if (partMode === 'part_a') {
+    if (!transId && !transDocNo) {
+      errors.push('For Part-A Slip only, enter Transporter GSTIN/ID or LR/Doc No. so transporter can update Part-B.');
+    }
+  } else {
+    if (mode === 'Road' && !vehicle && !(transId && transDocNo)) {
+      errors.push('For Road transport, enter Vehicle No. OR Transporter ID + LR/Doc No.');
+    }
+    if (mode !== 'Road' && !transDocNo) {
+      errors.push(`Transporter / GR / Airway Doc No. is required for ${mode} transport.`);
+    }
   }
   if (!invoice.items || invoice.items.length === 0) {
     errors.push('Invoice must contain at least one item.');
+  }
+  if (invoice.date) {
+    const iso = dateStringToIso(invoice.date);
+    const invTime = new Date(iso).getTime();
+    if (!isNaN(invTime)) {
+      const ageDays = Math.floor((Date.now() - invTime) / 86400000);
+      if (ageDays > 180) {
+        warnings.push(`Invoice is ${ageDays} days old (>180 days). Under 2026 NIC rules, E-Way Bills cannot be generated for documents older than 180 days.`);
+      }
+    }
   }
 
   return {
     valid: errors.length === 0,
     errors,
+    warnings,
   };
 }
 
@@ -156,7 +204,7 @@ export function buildNicEwayBillPayload(
   const gstRate = opts?.gstRate ?? 18;
   const defaultHsn = (opts?.defaultHsn || '39252000').replace(/\D/g, '') || '39252000';
   const fromGstin = (profile.gstin || '').trim().toUpperCase();
-  const toGstin = (invoice.customer.gstin || '').trim().toUpperCase() || 'URP';
+  const toGstin = (invoice.shipToGstin || invoice.customer.shippingGstin || invoice.customer.gstin || '').trim().toUpperCase() || 'URP';
 
   const fromStateCode = resolveStateCodeNumber(profile.state, fromGstin, 9);
   const toStateCode = resolveStateCodeNumber(
@@ -166,21 +214,34 @@ export function buildNicEwayBillPayload(
   );
   const isIntraState = fromStateCode === toStateCode;
 
-  const itemsSubtotal = invoice.items.reduce((acc, i) => acc + i.itemTotal, 0);
-  const extraChargesTotal = (invoice.extraCharges || []).reduce(
-    (acc, c) => acc + (Number(c.amount) || 0),
-    0
-  );
-  const taxableTotal = roundCurrency(itemsSubtotal + extraChargesTotal);
-  const { gstAmount } = computeGstTotals(taxableTotal, gstRate, false);
-  const halfGst = roundCurrency(gstAmount / 2);
+  const snap =
+    invoice.taxSnapshot ||
+    computeMultiRateInvoiceSummary({
+      items: invoice.items,
+      extraCharges: invoice.extraCharges,
+      billDiscountType: invoice.discountType,
+      billDiscountValue: invoice.discountValue,
+      taxpayerScheme: profile.taxpayerScheme || 'regular',
+      defaultGstRate: gstRate,
+      isIntraState,
+      manualRoundOff: invoice.roundOff,
+      profile,
+      placeOfSupply: invoice.placeOfSupply,
+    });
 
-  const cgstValue = isIntraState ? halfGst : 0;
-  const sgstValue = isIntraState ? roundCurrency(gstAmount - halfGst) : 0;
-  const igstValue = isIntraState ? 0 : gstAmount;
+  const taxableTotal = snap.taxableSubtotal;
+  const cgstValue = snap.cgstTotal;
+  const sgstValue = snap.sgstTotal;
+  const igstValue = snap.igstTotal;
 
   const itemList: NicEwayBillItem[] = invoice.items.map((item) => {
     const cleanHsn = parseInt((item.hsnCode || defaultHsn).replace(/\D/g, '') || defaultHsn, 10);
+    const itemRate =
+      item.taxCategory && item.taxCategory !== 'taxable'
+        ? 0
+        : item.gstRate !== undefined
+        ? item.gstRate
+        : gstRate;
     return {
       productName: item.name.slice(0, 100),
       productDesc: `${item.name} (${item.profileBrand || 'uPVC'})`.slice(0, 100),
@@ -188,13 +249,17 @@ export function buildNicEwayBillPayload(
       quantity: item.totalAreaSqFt > 0 ? Number(item.totalAreaSqFt.toFixed(2)) : item.quantity,
       qtyUnit: item.totalAreaSqFt > 0 ? 'SQF' : 'NOS',
       taxableAmount: roundCurrency(item.itemTotal),
-      cgstRate: isIntraState ? gstRate / 2 : 0,
-      sgstRate: isIntraState ? gstRate / 2 : 0,
-      igstRate: isIntraState ? 0 : gstRate,
+      cgstRate: isIntraState ? itemRate / 2 : 0,
+      sgstRate: isIntraState ? itemRate / 2 : 0,
+      igstRate: isIntraState ? 0 : itemRate,
       cessRate: 0,
     };
   });
 
+  const extraChargesTotal = (invoice.extraCharges || []).reduce(
+    (acc, c) => acc + (Number(c.amount) || 0),
+    0
+  );
   if (extraChargesTotal > 0) {
     itemList.push({
       productName: 'Freight, Loading & Hoisting Charges',
@@ -214,9 +279,10 @@ export function buildNicEwayBillPayload(
   const toPin = parseInt((invoice.customer.shippingPinCode || '000000').replace(/\D/g, ''), 10) || 0;
   const parsedToStruct = toGstin !== 'URP' ? parseGstinStructure(toGstin) : null;
 
+  const isPartAOnly = invoice.eWayBillPartMode === 'part_a';
   const doc: NicEwayBillDocument = {
     supplyType: 'O',
-    subSupplyType: '1',
+    subSupplyType: mapSubSupplyCode(invoice.eWayBillSubSupplyType) as any,
     subSupplyDesc: '',
     docType: 'INV',
     docNo: invoice.invoiceNumber,
@@ -254,7 +320,7 @@ export function buildNicEwayBillPayload(
     transporterName: (invoice.transporterName || '').trim(),
     transDocNo: (invoice.transDocNo || '').trim(),
     transDocDate: invoice.transDocDate ? toNicDate(invoice.transDocDate) : toNicDate(invoice.date),
-    vehicleNo: (invoice.vehicleNumber || '').replace(/\s+/g, '').toUpperCase(),
+    vehicleNo: isPartAOnly ? '' : (invoice.vehicleNumber || '').replace(/\s+/g, '').toUpperCase(),
     vehicleType: invoice.vehicleType === 'Over Dimensional Cargo' ? 'O' : 'R',
     itemList,
   };
@@ -439,4 +505,125 @@ export async function generateEwayBillViaGsp(params: {
       payload,
     };
   }
+}
+
+/**
+ * Generates a Vyapar / NIC Form GST EWB-01 printable summary slip HTML.
+ */
+export function generateEwayBillSlipHtml(
+  invoice: Invoice,
+  profile: BusinessProfile,
+  opts?: { gstRate?: number; defaultHsn?: string }
+): string {
+  const nic = buildNicEwayBillPayload(invoice, profile, opts).billLists[0];
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const hsnRows = nic.itemList
+    .map(
+      (it, idx) => `
+      <tr>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:center;">${idx + 1}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-family:monospace;font-weight:700;">${it.hsnCode}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;">${esc(it.productName)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">${it.quantity} ${it.qtyUnit}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">${formatINR(it.taxableAmount)}</td>
+        <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;font-family:monospace;">${(it.cgstRate + it.sgstRate + it.igstRate).toFixed(0)}%</td>
+      </tr>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>E-Way Bill Slip - ${esc(invoice.invoiceNumber)}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; font-size: 11px; margin: 0; padding: 14px; }
+    .box { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #f1f5f9; text-align: left; padding: 6px 8px; font-size: 10px; text-transform: uppercase; border-bottom: 1.5px solid #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;">
+    <div>
+      <div style="font-size:16px;font-weight:800;">FORM GST EWB-01 — E-WAY BILL SUMMARY</div>
+      <div style="font-size:11px;color:#475569;">${esc(profile.shopName)} • GSTIN: <strong style="font-family:monospace;">${esc(nic.fromGstin)}</strong></div>
+    </div>
+    <div style="text-align:right;background:#f8fafc;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;">
+      <div style="font-size:10px;color:#64748b;">E-Way Bill No.</div>
+      <div style="font-size:15px;font-weight:800;font-family:monospace;color:#1d4ed8;">${esc(invoice.eWayBillNumber || 'NOT GENERATED YET')}</div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div style="font-weight:800;text-transform:uppercase;font-size:10px;color:#1e40af;margin-bottom:6px;">1. E-Way Bill &amp; Document Details</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+      <div><strong>Generated Date:</strong><br/>${esc(invoice.eWayBillDate || 'Pending')}</div>
+      <div><strong>Valid Upto:</strong><br/>${esc(invoice.eWayBillValidUpto || 'As per NIC Portal')}</div>
+      <div><strong>Invoice / Doc No:</strong><br/>${esc(nic.docNo)} (${esc(nic.docDate)})</div>
+      <div><strong>Approx. Distance:</strong><br/>${esc(nic.transDistance)} KM</div>
+      <div><strong>Delivery Date:</strong><br/>${esc(invoice.deliveryDate || '—')}</div>
+      <div><strong>Total Consignment Value:</strong><br/><strong>${formatINR(nic.totInvValue)}</strong></div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div style="font-weight:800;text-transform:uppercase;font-size:10px;color:#1e40af;margin-bottom:6px;">2. Part-A (Consignor &amp; Consignee Details)</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div>
+        <strong>From (Consignor):</strong><br/>
+        ${esc(nic.fromTrdName)}<br/>
+        GSTIN: <span style="font-family:monospace;">${esc(nic.fromGstin)}</span><br/>
+        ${esc(nic.fromAddr1)}<br/>
+        ${esc(nic.fromPlace)} - <strong>PIN ${nic.fromPincode}</strong>
+      </div>
+      <div>
+        <strong>To (Ship-To / Consignee):</strong><br/>
+        ${esc(nic.toTrdName)}<br/>
+        GSTIN: <span style="font-family:monospace;">${esc(nic.toGstin)}</span><br/>
+        ${esc(nic.toAddr1)}<br/>
+        ${esc(nic.toPlace)} - <strong>PIN ${nic.toPincode}</strong>
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div style="font-weight:800;text-transform:uppercase;font-size:10px;color:#1e40af;margin-bottom:6px;">3. Goods Details by HSN</div>
+    <table>
+      <thead>
+        <tr>
+          <th style="text-align:center;">#</th>
+          <th>HSN</th>
+          <th>Product Description</th>
+          <th style="text-align:right;">Qty</th>
+          <th style="text-align:right;">Taxable Value</th>
+          <th style="text-align:right;">Tax %</th>
+        </tr>
+      </thead>
+      <tbody>${hsnRows}</tbody>
+    </table>
+    <div style="margin-top:8px;text-align:right;font-family:monospace;">
+      Taxable: <strong>${formatINR(nic.totalValue)}</strong> | CGST: ${formatINR(nic.cgstValue)} | SGST: ${formatINR(nic.sgstValue)} | IGST: ${formatINR(nic.igstValue)} | Total: <strong>${formatINR(nic.totInvValue)}</strong>
+    </div>
+  </div>
+
+  <div class="box">
+    <div style="font-weight:800;text-transform:uppercase;font-size:10px;color:#1e40af;margin-bottom:6px;">4. Part-B (Transporter &amp; Vehicle Details)</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+      <div><strong>Part Mode:</strong><br/>${invoice.eWayBillPartMode === 'part_a' ? 'Part-A Slip Only' : 'Combined (Part-A + Part-B)'}</div>
+      <div><strong>Mode / Vehicle Type:</strong><br/>${esc(invoice.transportMode || 'Road')} (${esc(invoice.vehicleType || 'Regular')})</div>
+      <div><strong>Vehicle No.:</strong><br/><strong style="font-family:monospace;">${esc(nic.vehicleNo || 'Pending / Transporter Update')}</strong></div>
+      <div><strong>Transporter Name:</strong><br/>${esc(nic.transporterName || '—')}</div>
+      <div><strong>Transporter ID:</strong><br/><span style="font-family:monospace;">${esc(nic.transporterId || '—')}</span></div>
+      <div><strong>LR / GR Doc:</strong><br/>${esc(nic.transDocNo || '—')} ${nic.transDocDate ? `(${esc(nic.transDocDate)})` : ''}</div>
+    </div>
+  </div>
+</body>
+</html>`;
 }

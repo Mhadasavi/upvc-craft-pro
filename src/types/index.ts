@@ -35,6 +35,20 @@ export type ProfileFoilColor = 'white' | 'wooden' | 'grey';
 
 export type PricingMode = 'auto' | 'custom_sqft' | 'fixed_unit';
 
+export type TaxpayerScheme = 'regular' | 'composition' | 'unregistered';
+
+export type TaxCategory = 'taxable' | 'exempt' | 'nil' | 'non_gst';
+
+export type DiscountType = 'percent' | 'amount';
+
+export type TaxPricingMode = 'exclusive' | 'inclusive';
+
+export type CustomerType = 'registered' | 'unregistered' | 'composition' | 'sez' | 'export';
+
+export type InvoiceDocumentType = 'tax_invoice' | 'bill_of_supply' | 'commercial_bill';
+
+export type EInvoiceStatus = 'not_applicable' | 'pending' | 'generated' | 'failed' | 'cancelled';
+
 export interface ProductTypologyMeta {
   id: ProductTypologyId;
   name: string;
@@ -99,6 +113,12 @@ export interface QuotationItem {
   profileSeries: string;
   reinforcementThickness: string;
   hsnCode?: string;
+  gstRate?: number; // 0, 5, 12, 18, 28
+  taxCategory?: TaxCategory;
+  taxPricingMode?: TaxPricingMode;
+  discountType?: DiscountType;
+  discountValue?: number;
+  uqc?: string; // e.g., 'SQF' | 'NOS'
 }
 
 export interface Customer {
@@ -108,12 +128,15 @@ export interface Customer {
   mobile: string;
   address: string;
   city: string;
+  state?: string;
   gstin?: string;
+  customerType?: CustomerType;
   email?: string;
   shippingAddress?: string;
   shippingCity?: string;
   shippingState?: string;
   shippingPinCode?: string;
+  shippingGstin?: string;
   sameAsBilling?: boolean;
 }
 
@@ -123,6 +146,9 @@ export interface ExtraCharge {
   id: string;
   label: string;
   amount: number;
+  hsnCode?: string;
+  gstRate?: number;
+  taxCategory?: TaxCategory;
 }
 
 export interface Quotation {
@@ -138,6 +164,8 @@ export interface Quotation {
   paymentTerms?: string;
   createdAt?: string;
   extraCharges?: ExtraCharge[];
+  discountType?: DiscountType;
+  discountValue?: number;
   autoRoundOff?: boolean;
   roundOff?: number;
 }
@@ -154,6 +182,43 @@ export interface PaymentRecord {
 export type EWayBillTransportMode = 'Road' | 'Rail' | 'Air' | 'Ship';
 export type EWayBillVehicleType = 'Regular' | 'Over Dimensional Cargo';
 export type EWayBillGspProvider = 'sandbox' | 'cleartax' | 'mastersindia' | 'custom';
+export type EWayBillPartMode = 'combined' | 'part_a';
+export type EWayBillSubSupplyType = 'supply' | 'job_work' | 'skd_ckd' | 'own_use' | 'export' | 'others';
+
+export interface InvoiceRateBreakupRow {
+  gstRate: number;
+  taxCategory: TaxCategory;
+  taxableValue: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  totalTax: number;
+}
+
+export interface InvoiceTaxSnapshot {
+  taxpayerScheme: TaxpayerScheme;
+  documentType: InvoiceDocumentType;
+  sellerName: string;
+  sellerGstin: string;
+  sellerAddress?: string;
+  sellerState?: string;
+  sellerPinCode?: string;
+  placeOfSupply: string;
+  supplyType: 'intra' | 'inter' | 'non_gst';
+  supplyReason: string;
+  grossSubtotal: number;
+  itemDiscountTotal: number;
+  billDiscountAmount: number;
+  taxableSubtotal: number;
+  cgstTotal: number;
+  sgstTotal: number;
+  igstTotal: number;
+  totalGst: number;
+  roundOff: number;
+  grandTotal: number;
+  rateBreakup: InvoiceRateBreakupRow[];
+  frozenAt: string;
+}
 
 export interface EWayBillGspConfig {
   enabled?: boolean;
@@ -175,6 +240,7 @@ export interface Invoice {
   quoteNumber: string;
   date: string;
   dueDate: string;
+  deliveryDate?: string;
   vehicleNumber?: string;
   placeOfSupply?: string;
   eWayBillNumber?: string;
@@ -183,6 +249,9 @@ export interface Invoice {
   eWayBillDistanceKm?: number;
   transportMode?: EWayBillTransportMode;
   vehicleType?: EWayBillVehicleType;
+  eWayBillPartMode?: EWayBillPartMode;
+  eWayBillSubSupplyType?: EWayBillSubSupplyType;
+  shipToGstin?: string;
   transporterId?: string;
   transporterName?: string;
   transDocNo?: string;
@@ -193,11 +262,59 @@ export interface Invoice {
   totalAmount: number;
   advanceReceived: number;
   balanceDue: number;
-  status: 'pending' | 'partially_paid' | 'paid' | 'cancelled';
+  status: 'draft' | 'pending' | 'partially_paid' | 'paid' | 'cancelled';
+  documentType?: InvoiceDocumentType;
+  isDraft?: boolean;
+  issuedAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  discountType?: DiscountType;
+  discountValue?: number;
+  taxSnapshot?: InvoiceTaxSnapshot;
+  irn?: string;
+  ackNo?: string;
+  ackDate?: string;
+  signedQrData?: string;
+  eInvoiceStatus?: EInvoiceStatus;
   payments: PaymentRecord[];
   notes?: string;
   extraCharges?: ExtraCharge[];
   roundOff?: number;
+}
+
+export interface CreditDebitNote {
+  id: string;
+  noteNumber: string;
+  type: 'credit' | 'debit';
+  noteDate: string;
+  originalInvoiceId: string;
+  originalInvoiceNumber: string;
+  originalInvoiceDate: string;
+  customerName: string;
+  customerGstin?: string;
+  placeOfSupply?: string;
+  supplyType: 'intra' | 'inter' | 'non_gst';
+  hsnCode: string;
+  reason: string;
+  taxableAmount: number;
+  gstRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalAmount: number;
+  status: 'issued' | 'cancelled';
+  notes?: string;
+  createdAt?: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  entityType: 'invoice' | 'note' | 'purchase' | 'settings' | 'backup';
+  entityId: string;
+  entityLabel: string;
+  action: string;
+  details: string;
 }
 
 export type PurchaseCategory =
@@ -245,6 +362,8 @@ export interface BusinessProfile {
   ifscCode: string;
   upiId: string;
   rateTier: string;
+  taxpayerScheme?: TaxpayerScheme;
+  eInvoiceEnabled?: boolean;
   termsAndConditions: string[];
   logoUrl?: string;
   companyLogoUrl?: string; // Official company logo printed on quotations and invoices
@@ -319,6 +438,11 @@ export interface InvoiceSettings {
   declaration: string;
   defaultTemplate?: InvoicePrintTemplate;
   ewayGsp?: EWayBillGspConfig;
+  taxpayerScheme?: TaxpayerScheme;
+  eInvoiceEnabled?: boolean;
+  creditNotePrefix?: string;
+  debitNotePrefix?: string;
+  startingNoteSequence?: number;
 }
 
 export interface ProfileBrandOption {

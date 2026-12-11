@@ -1,8 +1,19 @@
 import {
+  BusinessProfile,
+  CreditDebitNote,
+  CustomerType,
   DimensionDisplayMode,
+  DiscountType,
+  ExtraCharge,
+  InvoiceDocumentType,
+  InvoiceRateBreakupRow,
+  InvoiceTaxSnapshot,
   MeasurementUnit,
   PricingMode,
   QuotationItem,
+  TaxCategory,
+  TaxPricingMode,
+  TaxpayerScheme,
   WorkshopCutItem,
   Quotation,
   Invoice,
@@ -729,4 +740,350 @@ export function calculateValidUntilDate(startDateStr: string, days = 30): string
   const date = new Date(y, m - 1, d);
   date.setDate(date.getDate() + days);
   return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+/**
+ * Validates an invoice / note serial number against CBIC CGST Rule 46 (<= 16 chars, [A-Za-z0-9-/]).
+ */
+export function validateRule46InvoiceNumber(invoiceNo: string): { valid: boolean; warning?: string } {
+  const trimmed = (invoiceNo || '').trim();
+  if (!trimmed) {
+    return { valid: false, warning: 'Invoice number cannot be blank.' };
+  }
+  if (trimmed.length > 16) {
+    return {
+      valid: false,
+      warning: `Invoice number "${trimmed}" is ${trimmed.length} characters. CGST Rule 46 limits serial numbers to 16 characters.`,
+    };
+  }
+  if (!/^[A-Za-z0-9/-]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      warning: 'CGST Rule 46 allows only letters, numbers, hyphen (-), and slash (/) in invoice serial numbers.',
+    };
+  }
+  return { valid: true };
+}
+
+/**
+ * Computes discounted taxable value and GST for a single line item or charge.
+ */
+export function computeLineTaxDetails(params: {
+  baseGrossAmount: number;
+  gstRate?: number;
+  taxCategory?: TaxCategory;
+  taxPricingMode?: TaxPricingMode;
+  discountType?: DiscountType;
+  discountValue?: number;
+  taxpayerScheme?: TaxpayerScheme;
+}): {
+  grossAmount: number;
+  discountAmount: number;
+  taxableBeforeBillDiscount: number;
+  effectiveGstRate: number;
+  taxCategory: TaxCategory;
+} {
+  const gross = roundCurrency(Math.max(0, Number(params.baseGrossAmount) || 0));
+  const scheme: TaxpayerScheme = params.taxpayerScheme || 'regular';
+  const cat: TaxCategory =
+    scheme === 'unregistered'
+      ? 'non_gst'
+      : scheme === 'composition'
+      ? 'exempt'
+      : params.taxCategory || 'taxable';
+
+  const rawRate = Number.isFinite(Number(params.gstRate)) ? Math.max(0, Number(params.gstRate)) : 18;
+  const effectiveGstRate = cat === 'taxable' && scheme === 'regular' ? rawRate : 0;
+
+  const dVal = Math.max(0, Number(params.discountValue) || 0);
+  const dType: DiscountType = params.discountType || 'percent';
+  const rawDiscount =
+    dVal > 0
+      ? dType === 'percent'
+        ? gross * (Math.min(100, dVal) / 100)
+        : Math.min(gross, dVal)
+      : 0;
+  const discountAmount = roundCurrency(Math.min(gross, rawDiscount));
+  const netAfterDiscount = roundCurrency(Math.max(0, gross - discountAmount));
+
+  const pricingMode: TaxPricingMode = params.taxPricingMode || 'exclusive';
+  const taxableBeforeBillDiscount =
+    pricingMode === 'inclusive' && effectiveGstRate > 0
+      ? roundCurrency(netAfterDiscount / (1 + effectiveGstRate / 100))
+      : netAfterDiscount;
+
+  return {
+    grossAmount: gross,
+    discountAmount,
+    taxableBeforeBillDiscount,
+    effectiveGstRate,
+    taxCategory: cat,
+  };
+}
+
+/**
+ * Resolves intra-state vs inter-state GST treatment and returns a plain-English explanation.
+ */
+export function explainSupplyTaxTreatment(params: {
+  sellerGstin?: string;
+  sellerState?: string;
+  customerGstin?: string;
+  shipToGstin?: string;
+  customerState?: string;
+  placeOfSupply?: string;
+  customerType?: CustomerType;
+  taxpayerScheme?: TaxpayerScheme;
+}): {
+  isIntraState: boolean;
+  supplyType: 'intra' | 'inter' | 'non_gst';
+  supplyReason: string;
+} {
+  const scheme = params.taxpayerScheme || 'regular';
+  if (scheme === 'composition') {
+    return {
+      isIntraState: true,
+      supplyType: 'non_gst',
+      supplyReason: 'Bill of Supply (Composition Scheme) — GST is not charged separately.',
+    };
+  }
+  if (scheme === 'unregistered') {
+    return {
+      isIntraState: true,
+      supplyType: 'non_gst',
+      supplyReason: 'Unregistered Supplier — Non-GST commercial bill.',
+    };
+  }
+  if (params.customerType === 'sez' || params.customerType === 'export') {
+    return {
+      isIntraState: false,
+      supplyType: 'inter',
+      supplyReason:
+        params.customerType === 'sez'
+          ? 'IGST applies because supply to an SEZ unit/developer is treated as inter-state.'
+          : 'IGST applies for export supply.',
+    };
+  }
+
+  const sellerCodeMatch = (params.sellerGstin || '').trim().match(/^(\d{2})/);
+  const sellerCode = sellerCodeMatch ? sellerCodeMatch[1] : '';
+  const effectiveBuyerGst = (params.shipToGstin || params.customerGstin || '').trim();
+  const buyerCodeMatch = effectiveBuyerGst.match(/^(\d{2})/);
+  const buyerCode = buyerCodeMatch ? buyerCodeMatch[1] : '';
+
+  const posText = (params.placeOfSupply || '').trim();
+  const posCodeMatch = posText.match(/\((\d{2})\)\s*$/) || posText.match(/^(\d{2})\b/);
+  const posCode = posCodeMatch ? posCodeMatch[1] : '';
+
+  const targetCode = posCode || buyerCode;
+  if (sellerCode && targetCode) {
+    const intra = sellerCode === targetCode;
+    return {
+      isIntraState: intra,
+      supplyType: intra ? 'intra' : 'inter',
+      supplyReason: intra
+        ? `CGST + SGST selected: Supplier state (${sellerCode}) matches Place of Supply (${posText || targetCode}).`
+        : `IGST selected: Supplier state (${sellerCode}) differs from Place of Supply (${posText || targetCode}).`,
+    };
+  }
+
+  const norm = (v?: string) =>
+    (v || '')
+      .replace(/\(\d{2}\)/g, '')
+      .trim()
+      .toLowerCase();
+  const sState = norm(params.sellerState);
+  const bState = norm(params.placeOfSupply) || norm(params.customerState);
+
+  if (sState && bState) {
+    const intra = sState === bState;
+    return {
+      isIntraState: intra,
+      supplyType: intra ? 'intra' : 'inter',
+      supplyReason: intra
+        ? `CGST + SGST selected: Supplier and Place of Supply are both in ${params.placeOfSupply || params.customerState}.`
+        : `IGST selected: Inter-state supply from ${params.sellerState} to ${params.placeOfSupply || params.customerState}.`,
+    };
+  }
+
+  return {
+    isIntraState: true,
+    supplyType: 'intra',
+    supplyReason: 'CGST + SGST selected (default intra-state until differing state is selected).',
+  };
+}
+
+/**
+ * Computes full multi-rate GST summary with item discounts + proportionate bill-level discount allocation.
+ */
+export function computeMultiRateInvoiceSummary(params: {
+  items: Array<{
+    itemTotal: number;
+    gstRate?: number;
+    taxCategory?: TaxCategory;
+    taxPricingMode?: TaxPricingMode;
+    discountType?: DiscountType;
+    discountValue?: number;
+  }>;
+  extraCharges?: ExtraCharge[];
+  billDiscountType?: DiscountType;
+  billDiscountValue?: number;
+  taxpayerScheme?: TaxpayerScheme;
+  defaultGstRate?: number;
+  isIntraState: boolean;
+  supplyReason?: string;
+  applyRoundOff?: boolean;
+  manualRoundOff?: number;
+  profile?: Partial<BusinessProfile>;
+  placeOfSupply?: string;
+}): InvoiceTaxSnapshot {
+  const scheme: TaxpayerScheme = params.taxpayerScheme || params.profile?.taxpayerScheme || 'regular';
+  const defaultRate = params.defaultGstRate ?? 18;
+
+  const lineEntries = [
+    ...(params.items || []).map((it) =>
+      computeLineTaxDetails({
+        baseGrossAmount: it.itemTotal,
+        gstRate: it.gstRate !== undefined ? it.gstRate : defaultRate,
+        taxCategory: it.taxCategory,
+        taxPricingMode: it.taxPricingMode,
+        discountType: it.discountType,
+        discountValue: it.discountValue,
+        taxpayerScheme: scheme,
+      })
+    ),
+    ...(params.extraCharges || []).map((ch) =>
+      computeLineTaxDetails({
+        baseGrossAmount: ch.amount,
+        gstRate: ch.gstRate !== undefined ? ch.gstRate : defaultRate,
+        taxCategory: ch.taxCategory,
+        taxPricingMode: 'exclusive',
+        taxpayerScheme: scheme,
+      })
+    ),
+  ];
+
+  const grossSubtotal = roundCurrency(lineEntries.reduce((s, l) => s + l.grossAmount, 0));
+  const itemDiscountTotal = roundCurrency(lineEntries.reduce((s, l) => s + l.discountAmount, 0));
+  const preBillTaxableTotal = roundCurrency(
+    lineEntries.reduce((s, l) => s + l.taxableBeforeBillDiscount, 0)
+  );
+
+  const bVal = Math.max(0, Number(params.billDiscountValue) || 0);
+  const bType: DiscountType = params.billDiscountType || 'percent';
+  const rawBillDiscount =
+    bVal > 0 && preBillTaxableTotal > 0
+      ? bType === 'percent'
+        ? preBillTaxableTotal * (Math.min(100, bVal) / 100)
+        : Math.min(preBillTaxableTotal, bVal)
+      : 0;
+  const billDiscountAmount = roundCurrency(Math.min(preBillTaxableTotal, rawBillDiscount));
+
+  // Group into rate + taxCategory buckets and proportionately allocate bill discount
+  const bucketMap = new Map<string, { gstRate: number; taxCategory: TaxCategory; taxable: number }>();
+  lineEntries.forEach((l) => {
+    const key = `${l.taxCategory}__${l.effectiveGstRate}`;
+    const existing = bucketMap.get(key) || {
+      gstRate: l.effectiveGstRate,
+      taxCategory: l.taxCategory,
+      taxable: 0,
+    };
+    const shareRatio = preBillTaxableTotal > 0 ? l.taxableBeforeBillDiscount / preBillTaxableTotal : 0;
+    const allocatedDiscount = billDiscountAmount * shareRatio;
+    existing.taxable += Math.max(0, l.taxableBeforeBillDiscount - allocatedDiscount);
+    bucketMap.set(key, existing);
+  });
+
+  const rateBreakup: InvoiceRateBreakupRow[] = Array.from(bucketMap.values())
+    .sort((a, b) => a.gstRate - b.gstRate)
+    .map((b) => {
+      const taxableValue = roundCurrency(b.taxable);
+      const totalTax =
+        scheme === 'regular' && b.taxCategory === 'taxable' && b.gstRate > 0
+          ? roundCurrency(taxableValue * (b.gstRate / 100))
+          : 0;
+      const half = params.isIntraState ? roundCurrency(totalTax / 2) : 0;
+      return {
+        gstRate: b.gstRate,
+        taxCategory: b.taxCategory,
+        taxableValue,
+        cgstAmount: params.isIntraState ? half : 0,
+        sgstAmount: params.isIntraState ? roundCurrency(totalTax - half) : 0,
+        igstAmount: params.isIntraState ? 0 : totalTax,
+        totalTax,
+      };
+    });
+
+  const taxableSubtotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.taxableValue, 0));
+  const cgstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.cgstAmount, 0));
+  const sgstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.sgstAmount, 0));
+  const igstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.igstAmount, 0));
+  const totalGst = roundCurrency(cgstTotal + sgstTotal + igstTotal);
+  const rawGrand = roundCurrency(taxableSubtotal + totalGst);
+
+  const computedRoundOff =
+    params.manualRoundOff !== undefined
+      ? roundCurrency(params.manualRoundOff)
+      : params.applyRoundOff
+      ? roundCurrency(Math.round(rawGrand) - rawGrand)
+      : 0;
+  const grandTotal = roundCurrency(rawGrand + computedRoundOff);
+
+  const hasTaxableLines = rateBreakup.some((r) => r.taxCategory === 'taxable' && r.gstRate > 0);
+  const documentType: InvoiceDocumentType =
+    scheme === 'unregistered'
+      ? 'commercial_bill'
+      : scheme === 'composition' || !hasTaxableLines
+      ? 'bill_of_supply'
+      : 'tax_invoice';
+
+  return {
+    taxpayerScheme: scheme,
+    documentType,
+    sellerName: params.profile?.shopName || '',
+    sellerGstin: (params.profile?.gstin || '').trim().toUpperCase(),
+    sellerAddress: params.profile?.address,
+    sellerState: params.profile?.state,
+    sellerPinCode: params.profile?.pinCode,
+    placeOfSupply: params.placeOfSupply || params.profile?.state || '',
+    supplyType: scheme === 'regular' ? (params.isIntraState ? 'intra' : 'inter') : 'non_gst',
+    supplyReason: params.supplyReason || '',
+    grossSubtotal,
+    itemDiscountTotal,
+    billDiscountAmount,
+    taxableSubtotal,
+    cgstTotal,
+    sgstTotal,
+    igstTotal,
+    totalGst,
+    roundOff: computedRoundOff,
+    grandTotal,
+    rateBreakup,
+    frozenAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Generates the next unique sequential Credit or Debit Note number.
+ */
+export function getNextNoteNumber(
+  existingNotes: CreditDebitNote[],
+  type: 'credit' | 'debit',
+  prefix?: string,
+  startingSeq = 1
+): string {
+  const effectivePrefix = (prefix || (type === 'credit' ? 'CN' : 'DN')).trim().toUpperCase() || (type === 'credit' ? 'CN' : 'DN');
+  const { shortFY } = getFinancialYearString(new Date());
+  const escaped = effectivePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`^${escaped}-(?:\\d{2}-\\d{2}-)?(\\d+)$`, 'i');
+  let maxSeq = startingSeq - 1;
+  existingNotes
+    .filter((n) => n.type === type)
+    .forEach((n) => {
+      const m = n.noteNumber.match(regex);
+      if (m && m[1]) {
+        const val = parseInt(m[1], 10);
+        if (!isNaN(val) && val > maxSeq) maxSeq = val;
+      }
+    });
+  return `${effectivePrefix}-${shortFY}-${String(Math.max(1, maxSeq + 1)).padStart(3, '0')}`;
 }

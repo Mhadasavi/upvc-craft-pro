@@ -1,5 +1,10 @@
-import { BusinessProfile, Invoice, PurchaseEntry } from '../types';
-import { computeGstTotals, dateStringToIso, roundCurrency } from './calculations';
+import { AuditEvent, BusinessProfile, CreditDebitNote, Invoice, PurchaseEntry } from '../types';
+import {
+  computeMultiRateInvoiceSummary,
+  dateStringToIso,
+  explainSupplyTaxTreatment,
+  roundCurrency,
+} from './calculations';
 import { parseGstinStructure } from './gstLookup';
 import { buildDocumentBaseTitle } from './printDocument';
 
@@ -198,18 +203,38 @@ export function buildGstr1SalesRows(
   profile: BusinessProfile,
   gstRate = 18
 ): Gstr1SalesRow[] {
-  return invoices
-    .filter((inv) => inv.status !== 'cancelled')
-    .map((inv) => {
-      const itemsSubtotal = inv.items.reduce((s, i) => s + i.itemTotal, 0);
-      const extraTotal = (inv.extraCharges || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
-      const taxableValue = roundCurrency(itemsSubtotal + extraTotal);
+  const rows: Gstr1SalesRow[] = [];
+  invoices
+    .filter((inv) => inv.status !== 'cancelled' && inv.status !== 'draft')
+    .forEach((inv) => {
       const intra = isInvoiceIntraState(inv, profile);
-      const { gstAmount } = computeGstTotals(taxableValue, gstRate, false);
-      const halfGst = roundCurrency(gstAmount / 2);
-      const cgst = intra ? halfGst : 0;
-      const sgst = intra ? roundCurrency(gstAmount - halfGst) : 0;
-      const igst = intra ? 0 : gstAmount;
+      const scheme = inv.taxSnapshot?.taxpayerScheme || profile.taxpayerScheme || 'regular';
+      const treat = explainSupplyTaxTreatment({
+        sellerGstin: profile.gstin,
+        sellerState: profile.state,
+        customerGstin: inv.customer.gstin,
+        shipToGstin: inv.shipToGstin || inv.customer.shippingGstin,
+        customerState: inv.customer.shippingState || inv.customer.state,
+        placeOfSupply: inv.placeOfSupply,
+        customerType: inv.customer.customerType,
+        taxpayerScheme: scheme,
+      });
+      const snap =
+        inv.taxSnapshot ||
+        computeMultiRateInvoiceSummary({
+          items: inv.items,
+          extraCharges: inv.extraCharges,
+          billDiscountType: inv.discountType,
+          billDiscountValue: inv.discountValue,
+          taxpayerScheme: scheme,
+          defaultGstRate: gstRate,
+          isIntraState: treat.isIntraState,
+          supplyReason: treat.supplyReason,
+          manualRoundOff: inv.roundOff,
+          profile,
+          placeOfSupply: inv.placeOfSupply,
+        });
+
       const cleanGstin = (inv.customer.gstin || '').trim().toUpperCase();
       const supplyCategory: Gstr1SalesRow['supplyCategory'] = cleanGstin
         ? 'B2B'
@@ -217,29 +242,86 @@ export function buildGstr1SalesRows(
         ? 'B2C Large'
         : 'B2C Small';
 
-      return {
-        invoiceId: inv.id,
-        invoiceDate: inv.date,
-        invoiceNumber: inv.invoiceNumber,
-        buyerName: inv.customer.companyName || inv.customer.name,
-        gstin: cleanGstin || 'URP',
-        supplyCategory,
-        placeOfSupply: inv.placeOfSupply || inv.customer.shippingState || profile.state || '-',
-        reverseCharge: inv.reverseCharge ? 'Y' : 'N',
-        isIntraState: intra,
-        taxableValue,
-        gstRate,
-        cgst,
-        sgst,
-        igst,
-        roundOff: Number(inv.roundOff || 0),
-        invoiceTotal: roundCurrency(inv.totalAmount),
-        received: roundCurrency(inv.advanceReceived),
-        balanceDue: roundCurrency(inv.balanceDue),
-        eWayBillNumber: inv.eWayBillNumber || '',
-        status: inv.status,
-      };
+      const breakupList =
+        snap.rateBreakup && snap.rateBreakup.length > 0
+          ? snap.rateBreakup
+          : [
+              {
+                gstRate,
+                taxCategory: 'taxable' as const,
+                taxableValue: snap.taxableSubtotal,
+                cgstAmount: snap.cgstTotal,
+                sgstAmount: snap.sgstTotal,
+                igstAmount: snap.igstTotal,
+                totalTax: snap.totalGst,
+              },
+            ];
+
+      breakupList.forEach((rb, idx) => {
+        rows.push({
+          invoiceId: `${inv.id}__${rb.gstRate}_${idx}`,
+          invoiceDate: inv.date,
+          invoiceNumber: inv.invoiceNumber,
+          buyerName: inv.customer.companyName || inv.customer.name,
+          gstin: cleanGstin || 'URP',
+          supplyCategory,
+          placeOfSupply: inv.placeOfSupply || inv.customer.shippingState || profile.state || '-',
+          reverseCharge: inv.reverseCharge ? 'Y' : 'N',
+          isIntraState: intra,
+          taxableValue: roundCurrency(rb.taxableValue),
+          gstRate: rb.gstRate,
+          cgst: roundCurrency(rb.cgstAmount),
+          sgst: roundCurrency(rb.sgstAmount),
+          igst: roundCurrency(rb.igstAmount),
+          roundOff: idx === 0 ? Number(inv.roundOff || 0) : 0,
+          invoiceTotal: idx === 0 ? roundCurrency(inv.totalAmount) : 0,
+          received: idx === 0 ? roundCurrency(inv.advanceReceived) : 0,
+          balanceDue: idx === 0 ? roundCurrency(inv.balanceDue) : 0,
+          eWayBillNumber: inv.eWayBillNumber || '',
+          status: inv.status,
+        });
+      });
     });
+  return rows;
+}
+
+export interface RateWiseGstRow {
+  gstRate: number;
+  taxCategory: string;
+  invoiceCount: number;
+  taxableValue: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalTax: number;
+}
+
+export function buildRateWiseGstRows(salesRows: Gstr1SalesRow[]): RateWiseGstRow[] {
+  const map = new Map<number, RateWiseGstRow & { invSet: Set<string> }>();
+  salesRows.forEach((r) => {
+    const existing = map.get(r.gstRate) || {
+      gstRate: r.gstRate,
+      taxCategory: r.gstRate > 0 ? 'Taxable' : 'Zero / Exempt / Non-GST',
+      invoiceCount: 0,
+      taxableValue: 0,
+      cgst: 0,
+      sgst: 0,
+      igst: 0,
+      totalTax: 0,
+      invSet: new Set<string>(),
+    };
+    existing.invSet.add(r.invoiceNumber);
+    existing.invoiceCount = existing.invSet.size;
+    existing.taxableValue = roundCurrency(existing.taxableValue + r.taxableValue);
+    existing.cgst = roundCurrency(existing.cgst + r.cgst);
+    existing.sgst = roundCurrency(existing.sgst + r.sgst);
+    existing.igst = roundCurrency(existing.igst + r.igst);
+    existing.totalTax = roundCurrency(existing.totalTax + r.cgst + r.sgst + r.igst);
+    map.set(r.gstRate, existing);
+  });
+  return Array.from(map.values())
+    .map(({ invSet: _ignore, ...rest }) => rest)
+    .sort((a, b) => a.gstRate - b.gstRate);
 }
 
 export interface HsnSummaryRow {
@@ -265,14 +347,21 @@ export function buildHsnSummaryRows(
   const map = new Map<string, HsnSummaryRow>();
 
   invoices
-    .filter((inv) => inv.status !== 'cancelled')
+    .filter((inv) => inv.status !== 'cancelled' && inv.status !== 'draft')
     .forEach((inv) => {
       const intra = isInvoiceIntraState(inv, profile);
+      const scheme = inv.taxSnapshot?.taxpayerScheme || profile.taxpayerScheme || 'regular';
 
       inv.items.forEach((item) => {
         const code = (item.hsnCode || defaultHsn).trim() || defaultHsn;
         const taxable = roundCurrency(item.itemTotal);
-        const tax = roundCurrency((taxable * gstRate) / 100);
+        const itemRate =
+          scheme !== 'regular' || (item.taxCategory && item.taxCategory !== 'taxable')
+            ? 0
+            : item.gstRate !== undefined
+            ? item.gstRate
+            : gstRate;
+        const tax = roundCurrency((taxable * itemRate) / 100);
         const half = roundCurrency(tax / 2);
         const cgst = intra ? half : 0;
         const sgst = intra ? roundCurrency(tax - half) : 0;
@@ -387,12 +476,17 @@ export interface PartyReceivableRow {
   totalBilled: number;
   totalReceived: number;
   balanceDue: number;
+  bucket0to30: number;
+  bucket31to60: number;
+  bucket61to90: number;
+  bucket90Plus: number;
 }
 
 export function buildPartyReceivableRows(invoices: Invoice[]): PartyReceivableRow[] {
   const map = new Map<string, PartyReceivableRow>();
+  const nowMs = Date.now();
   invoices
-    .filter((inv) => inv.status !== 'cancelled')
+    .filter((inv) => inv.status !== 'cancelled' && inv.status !== 'draft')
     .forEach((inv) => {
       const name = inv.customer.companyName || inv.customer.name;
       const key = (inv.customer.gstin || inv.customer.mobile || name).trim().toLowerCase();
@@ -405,11 +499,24 @@ export function buildPartyReceivableRows(invoices: Invoice[]): PartyReceivableRo
         totalBilled: 0,
         totalReceived: 0,
         balanceDue: 0,
+        bucket0to30: 0,
+        bucket31to60: 0,
+        bucket61to90: 0,
+        bucket90Plus: 0,
       };
       existing.invoiceCount += 1;
       existing.totalBilled = roundCurrency(existing.totalBilled + inv.totalAmount);
       existing.totalReceived = roundCurrency(existing.totalReceived + inv.advanceReceived);
-      existing.balanceDue = roundCurrency(existing.balanceDue + inv.balanceDue);
+      const due = roundCurrency(inv.balanceDue);
+      existing.balanceDue = roundCurrency(existing.balanceDue + due);
+      if (due > 0) {
+        const d = parseBusinessDate(inv.date);
+        const ageDays = d ? Math.max(0, Math.floor((nowMs - d.getTime()) / 86400000)) : 0;
+        if (ageDays <= 30) existing.bucket0to30 = roundCurrency(existing.bucket0to30 + due);
+        else if (ageDays <= 60) existing.bucket31to60 = roundCurrency(existing.bucket31to60 + due);
+        else if (ageDays <= 90) existing.bucket61to90 = roundCurrency(existing.bucket61to90 + due);
+        else existing.bucket90Plus = roundCurrency(existing.bucket90Plus + due);
+      }
       map.set(key, existing);
     });
   return Array.from(map.values()).sort((a, b) => b.balanceDue - a.balanceDue);
@@ -577,7 +684,19 @@ export function exportReceiptsCsv(rows: ReceiptRegisterRow[], periodLabel: strin
 
 export function exportReceivablesCsv(rows: PartyReceivableRow[], periodLabel: string): void {
   downloadCsvFile(
-    ['Party / Company Name', 'GSTIN', 'Mobile', 'Invoices Count', 'Total Billed (INR)', 'Total Received (INR)', 'Balance Due (INR)'],
+    [
+      'Party / Company Name',
+      'GSTIN',
+      'Mobile',
+      'Invoices Count',
+      'Total Billed (INR)',
+      'Total Received (INR)',
+      'Balance Due (INR)',
+      '0-30 Days (INR)',
+      '31-60 Days (INR)',
+      '61-90 Days (INR)',
+      '90+ Days (INR)',
+    ],
     rows.map((r) => [
       r.customerName,
       r.gstin,
@@ -586,8 +705,87 @@ export function exportReceivablesCsv(rows: PartyReceivableRow[], periodLabel: st
       r.totalBilled.toFixed(2),
       r.totalReceived.toFixed(2),
       r.balanceDue.toFixed(2),
+      r.bucket0to30.toFixed(2),
+      r.bucket31to60.toFixed(2),
+      r.bucket61to90.toFixed(2),
+      r.bucket90Plus.toFixed(2),
     ]),
-    `Party_Receivables_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
+    `Party_Receivables_Ageing_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
+  );
+}
+
+export function exportRateWiseGstCsv(rows: RateWiseGstRow[], periodLabel: string): void {
+  downloadCsvFile(
+    ['GST Rate (%)', 'Category', 'Invoice Count', 'Taxable Value (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'Total Tax (INR)'],
+    rows.map((r) => [
+      r.gstRate,
+      r.taxCategory,
+      r.invoiceCount,
+      r.taxableValue.toFixed(2),
+      r.cgst.toFixed(2),
+      r.sgst.toFixed(2),
+      r.igst.toFixed(2),
+      r.totalTax.toFixed(2),
+    ]),
+    `Rate_Wise_GST_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
+  );
+}
+
+export function exportCreditDebitNotesCsv(notes: CreditDebitNote[], periodLabel: string): void {
+  downloadCsvFile(
+    ['Note No.', 'Type', 'Note Date', 'Orig Invoice #', 'Orig Date', 'Customer', 'GSTIN', 'POS', 'HSN', 'Reason', 'Taxable', 'GST %', 'CGST', 'SGST', 'IGST', 'Total', 'Status'],
+    notes.map((n) => [
+      n.noteNumber,
+      n.type.toUpperCase(),
+      n.noteDate,
+      n.originalInvoiceNumber,
+      n.originalInvoiceDate,
+      n.customerName,
+      n.customerGstin || 'URP',
+      n.placeOfSupply || '',
+      n.hsnCode,
+      n.reason,
+      n.taxableAmount.toFixed(2),
+      n.gstRate,
+      n.cgst.toFixed(2),
+      n.sgst.toFixed(2),
+      n.igst.toFixed(2),
+      n.totalAmount.toFixed(2),
+      n.status,
+    ]),
+    `Credit_Debit_Notes_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
+  );
+}
+
+export function exportEwayBillRegisterCsv(invoices: Invoice[], periodLabel: string): void {
+  const withEwb = invoices.filter((i) => Boolean(i.eWayBillNumber || i.vehicleNumber) && i.status !== 'draft');
+  downloadCsvFile(
+    ['Invoice #', 'Invoice Date', 'Party', 'E-Way Bill No.', 'EWB Date', 'Valid Upto', 'Part Mode', 'Sub-Supply', 'Transport Mode', 'Vehicle No.', 'Distance (km)', 'Transporter ID', 'Total Value (INR)', 'Status'],
+    withEwb.map((i) => [
+      i.invoiceNumber,
+      i.date,
+      i.customer.companyName || i.customer.name,
+      i.eWayBillNumber || 'Pending EBN',
+      i.eWayBillDate || '',
+      i.eWayBillValidUpto || '',
+      i.eWayBillPartMode || 'combined',
+      i.eWayBillSubSupplyType || 'supply',
+      i.transportMode || 'Road',
+      i.vehicleNumber || '',
+      i.eWayBillDistanceKm || '',
+      i.transporterId || '',
+      i.totalAmount.toFixed(2),
+      i.status,
+    ]),
+    `EWay_Bill_Register_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
+  );
+}
+
+export function exportAuditLogCsv(logs: AuditEvent[], periodLabel: string): void {
+  downloadCsvFile(
+    ['Timestamp', 'Entity Type', 'Entity Label', 'Action', 'Details'],
+    logs.map((l) => [l.timestamp, l.entityType, l.entityLabel, l.action, l.details]),
+    `Audit_Trail_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
   );
 }
 

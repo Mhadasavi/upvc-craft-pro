@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   BusinessProfile,
   Customer,
+  CustomerType,
+  DiscountType,
+  EInvoiceStatus,
+  EWayBillSubSupplyType,
   EWayBillTransportMode,
   EWayBillVehicleType,
   ExtraCharge,
@@ -14,6 +18,8 @@ import {
   Quotation,
   QuotationItem,
   RateSheetItem,
+  TaxCategory,
+  TaxPricingMode,
 } from '../../types';
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
 import {
@@ -26,10 +32,12 @@ import {
   getNextInvoiceNumber,
   dateStringToIso,
   isoToDisplayDate,
-  computeGstTotals,
+  computeMultiRateInvoiceSummary,
+  explainSupplyTaxTreatment,
   roundCurrency,
   calculateAreaSqFt,
   numberToIndianCurrencyWords,
+  validateRule46InvoiceNumber,
 } from '../../utils/calculations';
 import {
   lookupGstDetails,
@@ -128,6 +136,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const gstRate = invoiceSettings?.defaultGstRate ?? 18;
   const hsnCode = (invoiceSettings?.hsnCode || '39252000').trim();
   const defaultDueDays = invoiceSettings?.defaultDueDays ?? 14;
+  const taxpayerScheme = businessProfile.taxpayerScheme || invoiceSettings?.taxpayerScheme || 'regular';
+  const eInvoiceEnabled = Boolean(businessProfile.eInvoiceEnabled ?? invoiceSettings?.eInvoiceEnabled);
   const profileDefaultState = (
     businessProfile.state ||
     (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
@@ -174,6 +184,22 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [transporterName, setTransporterName] = useState<string>(initialInvoice?.transporterName || '');
   const [transDocNo, setTransDocNo] = useState<string>(initialInvoice?.transDocNo || '');
   const [transDocDate, setTransDocDate] = useState<string>(initialInvoice?.transDocDate || '');
+  const [deliveryDate, setDeliveryDate] = useState<string>(initialInvoice?.deliveryDate || '');
+  const [shipToGstin, setShipToGstin] = useState<string>(
+    initialInvoice?.shipToGstin || initialInvoice?.customer.shippingGstin || ''
+  );
+  const [eWayBillSubSupplyType, setEWayBillSubSupplyType] = useState<EWayBillSubSupplyType>(
+    initialInvoice?.eWayBillSubSupplyType || 'supply'
+  );
+  const [irnInput, setIrnInput] = useState<string>(initialInvoice?.irn || '');
+  const [ackNoInput, setAckNoInput] = useState<string>(initialInvoice?.ackNo || '');
+  const [ackDateInput, setAckDateInput] = useState<string>(initialInvoice?.ackDate || '');
+  const [billDiscountType, setBillDiscountType] = useState<DiscountType>(
+    initialInvoice?.discountType || 'percent'
+  );
+  const [billDiscountValue, setBillDiscountValue] = useState<number>(
+    initialInvoice?.discountValue ?? 0
+  );
   const [showTransporterDetails, setShowTransporterDetails] = useState<boolean>(
     Boolean(initialInvoice?.transporterId || initialInvoice?.transporterName || initialInvoice?.transDocNo)
   );
@@ -255,6 +281,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       areaSqFt: number;
       ratePerSqFt: number;
       amount: number;
+      gstRate: number;
+      taxCategory: TaxCategory;
+      taxPricingMode: TaxPricingMode;
+      discountType: DiscountType;
+      discountValue: number;
       sourceItem?: QuotationItem;
     }[]
   >(() =>
@@ -273,6 +304,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           areaSqFt: i.totalAreaSqFt,
           ratePerSqFt: i.ratePerSqFt,
           amount: i.itemTotal,
+          gstRate: i.gstRate !== undefined ? i.gstRate : gstRate,
+          taxCategory: i.taxCategory || (taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable'),
+          taxPricingMode: i.taxPricingMode || 'exclusive',
+          discountType: i.discountType || 'percent',
+          discountValue: i.discountValue ?? 0,
           sourceItem: i,
         }))
       : []
@@ -315,6 +351,18 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const handleUpdateExtraChargeAmount = (id: string, amount: number) => {
     setExtraCharges((prev) =>
       prev.map((c) => (c.id === id ? { ...c, amount: Math.max(0, Math.round(amount || 0)) } : c))
+    );
+  };
+
+  const handleUpdateExtraChargeGst = (id: string, value: string) => {
+    setExtraCharges((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        if (value === 'exempt' || value === 'nil' || value === 'non_gst') {
+          return { ...c, taxCategory: value, gstRate: 0 };
+        }
+        return { ...c, taxCategory: 'taxable', gstRate: Number(value) || 0 };
+      })
     );
   };
 
@@ -492,6 +540,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           areaSqFt: i.totalAreaSqFt,
           ratePerSqFt: i.ratePerSqFt,
           amount: i.itemTotal,
+          gstRate: i.gstRate !== undefined ? i.gstRate : gstRate,
+          taxCategory: i.taxCategory || (taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable'),
+          taxPricingMode: i.taxPricingMode || 'exclusive',
+          discountType: i.discountType || 'percent',
+          discountValue: i.discountValue ?? 0,
           sourceItem: i,
         }))
       );
@@ -564,6 +617,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       profileSeries: '60mm Series',
       reinforcementThickness: '1.2mm GI',
       hsnCode: newItemHsn.trim() || hsnCode,
+      gstRate,
+      taxCategory: taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable',
+      taxPricingMode: 'exclusive',
+      discountType: 'percent',
+      discountValue: 0,
     };
 
     setInvoiceItems((prev) => [
@@ -577,6 +635,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         areaSqFt: area,
         ratePerSqFt: rate,
         amount: itemAmount,
+        gstRate,
+        taxCategory: builtSource.taxCategory || 'taxable',
+        taxPricingMode: 'exclusive',
+        discountType: 'percent',
+        discountValue: 0,
         sourceItem: builtSource,
       },
     ]);
@@ -593,7 +656,18 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   const handleUpdateItemField = (
     id: string,
-    field: 'description' | 'hsnCode' | 'dimensions' | 'quantity' | 'areaSqFt' | 'ratePerSqFt',
+    field:
+      | 'description'
+      | 'hsnCode'
+      | 'dimensions'
+      | 'quantity'
+      | 'areaSqFt'
+      | 'ratePerSqFt'
+      | 'gstRate'
+      | 'taxCategory'
+      | 'taxPricingMode'
+      | 'discountType'
+      | 'discountValue',
     value: string | number
   ) => {
     setInvoiceItems((prev) =>
@@ -612,6 +686,32 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           }
         } else if (field === 'dimensions') {
           next.dimensions = String(value);
+        } else if (field === 'gstRate') {
+          next.gstRate = Math.max(0, Number(value) || 0);
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, gstRate: next.gstRate };
+          }
+        } else if (field === 'taxCategory') {
+          next.taxCategory = value as TaxCategory;
+          if (next.taxCategory !== 'taxable') next.gstRate = 0;
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, taxCategory: next.taxCategory, gstRate: next.gstRate };
+          }
+        } else if (field === 'taxPricingMode') {
+          next.taxPricingMode = value as TaxPricingMode;
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, taxPricingMode: next.taxPricingMode };
+          }
+        } else if (field === 'discountType') {
+          next.discountType = value as DiscountType;
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, discountType: next.discountType };
+          }
+        } else if (field === 'discountValue') {
+          next.discountValue = Math.max(0, Number(value) || 0);
+          if (next.sourceItem) {
+            next.sourceItem = { ...next.sourceItem, discountValue: next.discountValue };
+          }
         } else if (field === 'quantity') {
           const prevQty = Math.max(1, item.quantity || 1);
           const nextQty = Math.max(1, Math.round(Number(value) || 1));
@@ -677,39 +777,58 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     setInvoiceItems((prev) => prev.filter((i) => i.id !== id));
   };
 
-  // Tax calculations
-  const itemsSubtotal = invoiceItems.reduce((acc, i) => acc + i.amount, 0);
-  const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-  const subtotal = itemsSubtotal + extraChargesTotal;
+  // Tax calculations (Multi-rate + Discounts + Inclusive/Exclusive + Taxpayer Scheme)
   const shopStateName = (
     businessProfile.state ||
     (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
     ''
   ).trim();
-  const shopState = shopStateName.toLowerCase();
-  const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2);
-  const custStateCode = (gstinInput || '').trim().slice(0, 2);
-  const selectedPosCodeMatch = (placeOfSupply || '').match(/\((\d{2})\)\s*$/);
-  const effectiveCustStateCode =
-    custStateCode.length === 2 ? custStateCode : selectedPosCodeMatch ? selectedPosCodeMatch[1] : '';
-  const effectiveCustStateName = (
-    customerState || (placeOfSupply ? placeOfSupply.replace(/\s*\(\d{2}\)\s*$/, '') : '')
-  )
-    .trim()
-    .toLowerCase();
-  const isInterState = Boolean(
-    (shopStateCode && effectiveCustStateCode && effectiveCustStateCode !== shopStateCode) ||
-    (!effectiveCustStateCode && shopState && effectiveCustStateName && effectiveCustStateName !== shopState)
-  );
-  const { gstAmount, roundOff, grandTotal } = computeGstTotals(subtotal, gstRate, autoRoundOff);
-  const existingPaidAmount = initialInvoice ? roundCurrency(initialInvoice.advanceReceived) : 0;
-  const effectivePaidAmount = isEditMode ? existingPaidAmount : advanceAmount;
-  const balanceDue = Math.max(0, roundCurrency(grandTotal - effectivePaidAmount));
   const resolvedPlaceOfSupply =
     placeOfSupply.trim() ||
     resolvePlaceOfSupply(sameAsBilling ? customerState : shippingState || customerState, gstinInput) ||
     resolvePlaceOfSupply(shopStateName, businessProfile.gstin) ||
     '';
+  const supplyTreatment = explainSupplyTaxTreatment({
+    sellerGstin: businessProfile.gstin,
+    sellerState: shopStateName,
+    customerGstin: gstinInput,
+    shipToGstin: sameAsBilling ? gstinInput : shipToGstin || gstinInput,
+    customerState: sameAsBilling ? customerState : shippingState || customerState,
+    placeOfSupply: resolvedPlaceOfSupply,
+    customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
+    taxpayerScheme,
+  });
+  const isInterState = supplyTreatment.supplyType === 'inter';
+  const taxSnapshot = computeMultiRateInvoiceSummary({
+    items: invoiceItems.map((i) => ({
+      itemTotal: i.amount,
+      gstRate: i.gstRate,
+      taxCategory: i.taxCategory,
+      taxPricingMode: i.taxPricingMode,
+      discountType: i.discountType,
+      discountValue: i.discountValue,
+    })),
+    extraCharges,
+    billDiscountType,
+    billDiscountValue,
+    taxpayerScheme,
+    defaultGstRate: gstRate,
+    isIntraState: supplyTreatment.isIntraState,
+    supplyReason: supplyTreatment.supplyReason,
+    applyRoundOff: autoRoundOff,
+    profile: businessProfile,
+    placeOfSupply: resolvedPlaceOfSupply,
+  });
+  const itemsSubtotal = invoiceItems.reduce((acc, i) => acc + i.amount, 0);
+  const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
+  const subtotal = taxSnapshot.taxableSubtotal;
+  const gstAmount = taxSnapshot.totalGst;
+  const roundOff = taxSnapshot.roundOff;
+  const grandTotal = taxSnapshot.grandTotal;
+  const rule46Check = validateRule46InvoiceNumber(invoiceNumber);
+  const existingPaidAmount = initialInvoice ? roundCurrency(initialInvoice.advanceReceived) : 0;
+  const effectivePaidAmount = isEditMode ? existingPaidAmount : advanceAmount;
+  const balanceDue = Math.max(0, roundCurrency(grandTotal - effectivePaidAmount));
   const isCustomerReady = customerName.trim().length > 0 && customerMobile.trim().length > 0;
   const hasItems = invoiceItems.length > 0;
   const cleanEway = eWayBillNumber.trim();
@@ -737,18 +856,25 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     quoteNumber: selectedQuoteId || 'DIRECT-ORDER',
     date: invoiceDate,
     dueDate: dueDate || invoiceDate,
+    deliveryDate: deliveryDate || undefined,
     vehicleNumber: vehicleNumber.trim().toUpperCase() || undefined,
     placeOfSupply: resolvedPlaceOfSupply || undefined,
     eWayBillNumber: cleanEway || undefined,
     eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
     transportMode,
     vehicleType,
+    eWayBillSubSupplyType,
+    shipToGstin: (!sameAsBilling ? shipToGstin : gstinInput).trim().toUpperCase() || undefined,
     transporterId: transporterId.trim().toUpperCase() || undefined,
     transporterName: transporterName.trim() || undefined,
     transDocNo: transDocNo.trim() || undefined,
     transDocDate: transDocDate.trim() || undefined,
     reverseCharge,
     roundOff,
+    discountType: billDiscountType,
+    discountValue: billDiscountValue || undefined,
+    documentType: taxSnapshot.documentType,
+    taxSnapshot,
     customer: {
       id: initialInvoice?.customer.id || `cust-${Date.now()}`,
       name: customerName,
@@ -756,11 +882,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       mobile: customerMobile,
       address: customerAddress,
       city: customerCity,
+      state: customerState || undefined,
       gstin: gstinInput || undefined,
+      customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
       shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
       shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
       shippingPinCode: shippingPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
+      shippingGstin: (!sameAsBilling ? shipToGstin : gstinInput).trim().toUpperCase() || undefined,
       sameAsBilling,
     },
     items: invoiceItems.map((item, idx) => ({
@@ -773,15 +902,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       totalAreaSqFt: item.areaSqFt,
       ratePerSqFt: item.ratePerSqFt,
       subtotal: item.amount,
-      gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+      gstAmount: Math.round(item.amount * ((item.taxCategory === 'taxable' ? item.gstRate : 0) / 100) * 100) / 100,
       itemTotal: item.amount,
       hsnCode: item.hsnCode.trim() || hsnCode,
+      gstRate: item.gstRate,
+      taxCategory: item.taxCategory,
+      taxPricingMode: item.taxPricingMode,
+      discountType: item.discountType,
+      discountValue: item.discountValue,
     })),
     extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
     totalAmount: grandTotal,
     advanceReceived: effectivePaidAmount,
     balanceDue,
-    status: 'pending',
+    status: initialInvoice?.status === 'draft' ? 'draft' : 'pending',
     payments: [],
   });
 
@@ -820,8 +954,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     });
   };
 
-  // Submit and create official invoice
-  const handleGenerateInvoice = () => {
+  // Submit and create/update invoice (as Draft or Official Issued Document)
+  const handleGenerateInvoice = (saveAsDraft = false) => {
     if (!customerName.trim()) {
       setFormError('Please enter the customer / buyer name.');
       alert('Please enter the customer / buyer name.');
@@ -837,13 +971,13 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       alert('Please add at least one line item before creating the invoice.');
       return;
     }
-    if (requiresEwayAndVehicle && !vehicleNumber.trim()) {
+    if (!saveAsDraft && requiresEwayAndVehicle && !vehicleNumber.trim()) {
       const msg = 'Vehicle No. is required for invoices above ₹50,000 (GST E-Way Bill rules).';
       setFormError(msg);
       alert(msg);
       return;
     }
-    if (requiresEwayAndVehicle && !cleanEway) {
+    if (!saveAsDraft && requiresEwayAndVehicle && !cleanEway) {
       const msg = 'E-Way Bill No. is required for invoices above ₹50,000 (CGST Rule 138).';
       setFormError(msg);
       alert(msg);
@@ -884,6 +1018,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       });
     }
 
+    const effectiveShipGst = (!sameAsBilling ? shipToGstin : gstinInput).trim().toUpperCase() || undefined;
     const cust: Customer = {
       id: initialInvoice?.customer.id || `cust-${Date.now()}`,
       name: customerName,
@@ -891,15 +1026,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       mobile: customerMobile,
       address: customerAddress,
       city: customerCity,
+      state: customerState || undefined,
       gstin: gstinInput || undefined,
+      customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
       shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
       shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
       shippingPinCode: shippingPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
+      shippingGstin: effectiveShipGst,
       sameAsBilling,
     };
 
     const builtItems: QuotationItem[] = invoiceItems.map((item, idx) => {
+      const effectiveItemRate =
+        taxpayerScheme === 'regular' && item.taxCategory === 'taxable' ? item.gstRate : 0;
       const base: QuotationItem = item.sourceItem
         ? { ...item.sourceItem }
         : {
@@ -934,7 +1074,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             fittingCostPerSqFt: 0,
             meshCostPerSqFt: 0,
             subtotal: item.amount,
-            gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+            gstAmount: Math.round(item.amount * (effectiveItemRate / 100) * 100) / 100,
             itemTotal: item.amount,
             trackCount: 2,
             panelCount: 2,
@@ -952,17 +1092,39 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         totalAreaSqFt: item.areaSqFt,
         ratePerSqFt: item.ratePerSqFt,
         subtotal: item.amount,
-        gstAmount: Math.round(item.amount * (gstRate / 100) * 100) / 100,
+        gstAmount: Math.round(item.amount * (effectiveItemRate / 100) * 100) / 100,
         itemTotal: item.amount,
         hsnCode: item.hsnCode.trim() || hsnCode,
+        gstRate: item.gstRate,
+        taxCategory: item.taxCategory,
+        taxPricingMode: item.taxPricingMode,
+        discountType: item.discountType,
+        discountValue: item.discountValue,
       };
     });
 
+    const resolvedIrnStatus: EInvoiceStatus | undefined = eInvoiceEnabled
+      ? irnInput.trim()
+        ? 'generated'
+        : 'pending'
+      : undefined;
+
     if (isEditMode && initialInvoice && onUpdateInvoice) {
+      const nextStatus: Invoice['status'] = saveAsDraft
+        ? 'draft'
+        : initialInvoice.status === 'cancelled'
+        ? 'cancelled'
+        : balanceDue <= 0
+        ? 'paid'
+        : existingPaidAmount > 0
+        ? 'partially_paid'
+        : 'pending';
+
       const updatedInvoice: Invoice = {
         ...initialInvoice,
         date: invoiceDate,
         dueDate: dueDate || invoiceDate,
+        deliveryDate: deliveryDate || undefined,
         customer: cust,
         items: builtItems,
         extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
@@ -975,23 +1137,28 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
         transportMode,
         vehicleType,
+        eWayBillSubSupplyType,
+        shipToGstin: effectiveShipGst,
         transporterId: transporterId.trim().toUpperCase() || undefined,
         transporterName: transporterName.trim() || undefined,
         transDocNo: transDocNo.trim() || undefined,
         transDocDate: transDocDate.trim() || undefined,
         reverseCharge,
         roundOff,
+        discountType: billDiscountType,
+        discountValue: billDiscountValue || undefined,
+        documentType: taxSnapshot.documentType,
+        isDraft: saveAsDraft,
+        issuedAt: saveAsDraft ? undefined : initialInvoice.issuedAt || new Date().toISOString(),
+        taxSnapshot,
+        irn: irnInput.trim().toUpperCase() || undefined,
+        ackNo: ackNoInput.trim() || undefined,
+        ackDate: ackDateInput.trim() || undefined,
+        eInvoiceStatus: resolvedIrnStatus,
         totalAmount: grandTotal,
         advanceReceived: existingPaidAmount,
-        balanceDue,
-        status:
-          balanceDue <= 0
-            ? 'paid'
-            : existingPaidAmount > 0
-            ? 'partially_paid'
-            : initialInvoice.status === 'paid'
-            ? 'pending'
-            : initialInvoice.status,
+        balanceDue: nextStatus === 'cancelled' ? 0 : balanceDue,
+        status: nextStatus,
       };
       onUpdateInvoice(updatedInvoice);
       return;
@@ -1009,6 +1176,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       });
     }
 
+    const finalStatus: Invoice['status'] = saveAsDraft
+      ? 'draft'
+      : balanceDue <= 0
+      ? 'paid'
+      : advanceAmount > 0
+      ? 'partially_paid'
+      : 'pending';
+
     const createdInvoice: Invoice = {
       id: `inv-${Date.now()}`,
       invoiceNumber,
@@ -1016,6 +1191,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       quoteNumber: selectedQuoteId || 'DIRECT-ORDER',
       date: invoiceDate,
       dueDate: dueDate || invoiceDate,
+      deliveryDate: deliveryDate || undefined,
       customer: cust,
       items: builtItems,
       extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
@@ -1028,16 +1204,28 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       eWayBillDistanceKm: Number(eWayBillDistanceKm) || 25,
       transportMode,
       vehicleType,
+      eWayBillSubSupplyType,
+      shipToGstin: effectiveShipGst,
       transporterId: transporterId.trim().toUpperCase() || undefined,
       transporterName: transporterName.trim() || undefined,
       transDocNo: transDocNo.trim() || undefined,
       transDocDate: transDocDate.trim() || undefined,
       reverseCharge,
       roundOff,
+      discountType: billDiscountType,
+      discountValue: billDiscountValue || undefined,
+      documentType: taxSnapshot.documentType,
+      isDraft: saveAsDraft,
+      issuedAt: saveAsDraft ? undefined : new Date().toISOString(),
+      taxSnapshot,
+      irn: irnInput.trim().toUpperCase() || undefined,
+      ackNo: ackNoInput.trim() || undefined,
+      ackDate: ackDateInput.trim() || undefined,
+      eInvoiceStatus: resolvedIrnStatus,
       totalAmount: grandTotal,
       advanceReceived: advanceAmount,
       balanceDue,
-      status: balanceDue <= 0 ? 'paid' : advanceAmount > 0 ? 'partially_paid' : 'pending',
+      status: finalStatus,
       payments: initialPayments,
     };
 
@@ -1147,7 +1335,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             <span>{isEditMode ? 'Cancel Edit' : 'All Invoices'}</span>
           </button>
           <button
-            onClick={handleGenerateInvoice}
+            onClick={() => handleGenerateInvoice(true)}
+            disabled={!isCustomerReady || !hasItems || isEwayFormatInvalid}
+            className={`h-8 px-3 rounded-lg font-bold flex items-center gap-1.5 border transition-colors ${
+              isCustomerReady && hasItems && !isEwayFormatInvalid
+                ? 'bg-amber-950/70 hover:bg-amber-900 text-amber-200 border-amber-700 cursor-pointer'
+                : 'bg-slate-800 text-slate-500 border-slate-700 cursor-not-allowed opacity-60'
+            }`}
+            type="button"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>Save Draft</span>
+          </button>
+          <button
+            onClick={() => handleGenerateInvoice(false)}
             disabled={!isInvoiceValid}
             className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
               isInvoiceValid
@@ -1157,7 +1358,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             type="button"
           >
             <FileCheck className="w-3.5 h-3.5" />
-            <span>{isEditMode ? 'Save Changes' : 'Generate Invoice'}</span>
+            <span>{isEditMode ? 'Save & Issue' : 'Issue Invoice'}</span>
           </button>
         </div>
       </div>
@@ -1726,6 +1927,19 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                             onChange={(e) => setShippingState(e.target.value)}
                           />
                         </div>
+                        <div className="sm:col-span-3">
+                          <label className="font-semibold text-slate-600 text-[11px] block mb-0.5">
+                            Ship-To Consignee GSTIN <span className="font-normal text-slate-400">(2026 E-Way Bill Bill-To/Ship-To rule, optional)</span>
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={15}
+                            placeholder="Optional 15-char Ship-To GSTIN if delivery party differs from buyer"
+                            className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono uppercase text-slate-900 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            value={shipToGstin}
+                            onChange={(e) => setShipToGstin(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15))}
+                          />
+                        </div>
                       </div>
                     ) : (
                       <div className="p-2.5 bg-slate-50 rounded-lg border border-dashed border-slate-200 text-slate-600 text-xs flex items-center justify-between">
@@ -1903,7 +2117,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     onClick={() => setShowTransporterDetails((p) => !p)}
                     className="text-[11px] font-bold text-blue-700 hover:text-blue-900 cursor-pointer"
                   >
-                    {showTransporterDetails ? '▾ Hide Transporter / LR Details' : '▸ Add Transporter ID & LR Doc (Optional)'}
+                    {showTransporterDetails ? '▾ Hide Transporter / EWB Dispatch Details' : '▸ Add Transporter ID, Delivery Date & Sub-Supply (Optional)'}
                   </button>
                   {showTransporterDetails && (
                     <div className="grid grid-cols-2 gap-2 mt-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -1936,17 +2150,54 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         value={transDocDate}
                         onChange={(e) => setTransDocDate(e.target.value)}
                       />
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Delivery Date</label>
+                        <input
+                          type="date"
+                          className="w-full h-8 px-2 rounded border border-slate-300 font-mono text-[11px] bg-white"
+                          value={deliveryDate ? dateStringToIso(deliveryDate) : ''}
+                          onChange={(e) => setDeliveryDate(isoToDisplayDate(e.target.value))}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">EWB Sub-Supply</label>
+                        <select
+                          className="w-full h-8 px-2 rounded border border-slate-300 text-[11px] font-semibold bg-white"
+                          value={eWayBillSubSupplyType}
+                          onChange={(e) => setEWayBillSubSupplyType(e.target.value as EWayBillSubSupplyType)}
+                        >
+                          <option value="supply">1 - Regular Supply (Sale)</option>
+                          <option value="job_work">4 - Job Work</option>
+                          <option value="skd_ckd">9 - SKD / CKD / Lots</option>
+                          <option value="own_use">5 - For Own Use</option>
+                          <option value="export">3 - Export</option>
+                          <option value="others">8 - Others</option>
+                        </select>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-600 font-semibold">Applicable Tax Regime:</span>
-                  <span className={`font-bold ${isInterState ? 'text-purple-700' : 'text-emerald-700'}`}>
-                    {isInterState
-                      ? `Inter-State (IGST ${gstRate}%)`
-                      : `Intra-State (CGST ${gstRate / 2}% + SGST ${gstRate / 2}%)`}
-                  </span>
+                {!rule46Check.valid && (
+                  <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px]">
+                    <strong>Rule 46 Check:</strong> {rule46Check.warning}
+                  </div>
+                )}
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col gap-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600 font-semibold">Document / Tax Regime:</span>
+                    <span className={`font-bold ${taxSnapshot.documentType !== 'tax_invoice' ? 'text-amber-700' : isInterState ? 'text-purple-700' : 'text-emerald-700'}`}>
+                      {taxSnapshot.documentType === 'bill_of_supply'
+                        ? 'Bill of Supply (Composition / Exempt)'
+                        : taxSnapshot.documentType === 'commercial_bill'
+                        ? 'Commercial Bill (Non-GST)'
+                        : isInterState
+                        ? 'Inter-State (IGST)'
+                        : 'Intra-State (CGST + SGST)'}
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] text-slate-500">{supplyTreatment.supplyReason}</span>
                 </div>
               </div>
 
@@ -2057,57 +2308,59 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
-                    <th className="py-3 px-4 w-10 text-center">#</th>
-                    <th className="py-3 px-4">Description &amp; Typology</th>
-                    <th className="py-3 px-3 w-28">HSN / SAC</th>
-                    <th className="py-3 px-3">Dimensions</th>
-                    <th className="py-3 px-3 text-center">Qty</th>
-                    <th className="py-3 px-3 text-right">Area (Sq.Ft)</th>
-                    <th className="py-3 px-3 text-right">Rate (₹)</th>
-                    <th className="py-3 px-4 text-right">Amount (₹)</th>
-                    <th className="py-3 px-3 w-12 text-center">Action</th>
+                    <th className="py-3 px-3 w-8 text-center">#</th>
+                    <th className="py-3 px-3">Description &amp; Typology</th>
+                    <th className="py-3 px-2 w-24">HSN / SAC</th>
+                    <th className="py-3 px-2">Dimensions</th>
+                    <th className="py-3 px-2 text-center">Qty</th>
+                    <th className="py-3 px-2 text-right">Area (Sq.Ft)</th>
+                    <th className="py-3 px-2 text-right">Rate (₹)</th>
+                    <th className="py-3 px-2 text-center">Discount</th>
+                    <th className="py-3 px-2 text-center">GST Slab &amp; Mode</th>
+                    <th className="py-3 px-3 text-right">Line Gross (₹)</th>
+                    <th className="py-3 px-2 w-10 text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {invoiceItems.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-10 text-center text-slate-400 text-xs">
+                      <td colSpan={11} className="py-10 text-center text-slate-400 text-xs">
                         No invoice items added yet. Use the form below to add a custom window/door item or import a quotation in Step 1.
                       </td>
                     </tr>
                   ) : (
                     invoiceItems.map((item, idx) => (
                       <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-2.5 px-4 text-center font-mono text-slate-400 font-bold">{idx + 1}</td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-3 text-center font-mono text-slate-400 font-bold">{idx + 1}</td>
+                        <td className="py-2.5 px-2">
                           <input
                             type="text"
-                            className="w-full min-w-[200px] h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-semibold text-xs text-slate-900 focus:outline-none"
+                            className="w-full min-w-[170px] h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-semibold text-xs text-slate-900 focus:outline-none"
                             value={item.description}
                             onChange={(e) => handleUpdateItemField(item.id, 'description', e.target.value)}
                           />
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-2">
                           <input
                             type="text"
                             list="invoice-hsn-suggestions"
                             maxLength={8}
                             placeholder={hsnCode}
-                            className="w-24 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            className="w-22 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
                             value={item.hsnCode}
                             onChange={(e) => handleUpdateItemField(item.id, 'hsnCode', e.target.value)}
                             title="Edit HSN/SAC code for this item"
                           />
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-2.5 px-2">
                           <input
                             type="text"
-                            className="w-32 h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-700 focus:outline-none"
+                            className="w-28 h-7 px-2 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-700 focus:outline-none"
                             value={item.dimensions}
                             onChange={(e) => handleUpdateItemField(item.id, 'dimensions', e.target.value)}
                           />
                         </td>
-                        <td className="py-2.5 px-2 text-center">
+                        <td className="py-2.5 px-1.5 text-center">
                           <input
                             type="number"
                             min="1"
@@ -2116,29 +2369,93 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                             onChange={(e) => handleUpdateItemField(item.id, 'quantity', e.target.value)}
                           />
                         </td>
-                        <td className="py-2.5 px-2 text-right">
+                        <td className="py-2.5 px-1.5 text-right">
                           <input
                             type="number"
                             step="0.1"
                             min="0"
-                            className="w-20 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
+                            className="w-18 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
                             value={item.areaSqFt}
                             onChange={(e) => handleUpdateItemField(item.id, 'areaSqFt', e.target.value)}
                           />
                         </td>
-                        <td className="py-2.5 px-2 text-right">
+                        <td className="py-2.5 px-1.5 text-right">
                           <input
                             type="number"
                             min="0"
-                            className="w-20 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
+                            className="w-18 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
                             value={item.ratePerSqFt}
                             onChange={(e) => handleUpdateItemField(item.id, 'ratePerSqFt', e.target.value)}
                           />
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono font-bold text-blue-700">
+                        <td className="py-2.5 px-1.5">
+                          <div className="flex items-center gap-1 justify-center">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.1"
+                              placeholder="0"
+                              className="w-12 h-7 px-1 rounded border border-slate-200 bg-white font-mono text-[11px] text-right text-slate-800"
+                              value={item.discountValue || ''}
+                              onChange={(e) => handleUpdateItemField(item.id, 'discountValue', e.target.value)}
+                              title="Item-level pre-GST discount"
+                            />
+                            <select
+                              className="h-7 px-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-700"
+                              value={item.discountType}
+                              onChange={(e) => handleUpdateItemField(item.id, 'discountType', e.target.value)}
+                            >
+                              <option value="percent">%</option>
+                              <option value="amount">₹</option>
+                            </select>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-1.5">
+                          {taxpayerScheme !== 'regular' ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 font-mono text-[10px] font-bold">
+                              {taxpayerScheme === 'composition' ? 'Comp (0%)' : 'Non-GST'}
+                            </span>
+                          ) : (
+                            <div className="flex items-center gap-1 justify-center">
+                              <select
+                                className="h-7 px-1 rounded border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-800"
+                                value={item.taxCategory === 'taxable' ? String(item.gstRate) : item.taxCategory}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  if (v === 'exempt' || v === 'nil' || v === 'non_gst') {
+                                    handleUpdateItemField(item.id, 'taxCategory', v);
+                                  } else {
+                                    handleUpdateItemField(item.id, 'taxCategory', 'taxable');
+                                    handleUpdateItemField(item.id, 'gstRate', Number(v));
+                                  }
+                                }}
+                                title="Per-item GST rate / category"
+                              >
+                                <option value="18">18%</option>
+                                <option value="12">12%</option>
+                                <option value="5">5%</option>
+                                <option value="28">28%</option>
+                                <option value="0">0%</option>
+                                <option value="exempt">Exempt</option>
+                                <option value="nil">Nil</option>
+                                <option value="non_gst">Non-GST</option>
+                              </select>
+                              <select
+                                className="h-7 px-1 rounded border border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-700"
+                                value={item.taxPricingMode}
+                                onChange={(e) => handleUpdateItemField(item.id, 'taxPricingMode', e.target.value)}
+                                title="Tax Exclusive (+GST) vs Tax Inclusive (Rate includes GST)"
+                              >
+                                <option value="exclusive">Excl</option>
+                                <option value="inclusive">Incl</option>
+                              </select>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-700">
                           {formatINR(item.amount)}
                         </td>
-                        <td className="py-2.5 px-3 text-center">
+                        <td className="py-2.5 px-2 text-center">
                           <button
                             onClick={() => handleDeleteItem(item.id)}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors"
@@ -2451,12 +2768,33 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             {extraCharges.length > 0 ? (
               <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
                 {extraCharges.map((charge) => (
-                  <div key={charge.id} className="py-2.5 px-3.5 bg-slate-50/60 flex items-center justify-between text-xs">
+                  <div key={charge.id} className="py-2.5 px-3.5 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-slate-800 flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                       {charge.label}
                     </span>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2">
+                      {taxpayerScheme === 'regular' && (
+                        <select
+                          className="h-7 px-1.5 rounded border border-slate-300 bg-white font-mono text-[11px] font-bold text-slate-700"
+                          value={
+                            charge.taxCategory && charge.taxCategory !== 'taxable'
+                              ? charge.taxCategory
+                              : String(charge.gstRate !== undefined ? charge.gstRate : gstRate)
+                          }
+                          onChange={(e) => handleUpdateExtraChargeGst(charge.id, e.target.value)}
+                          title="GST slab for this extra charge"
+                        >
+                          <option value="18">18%</option>
+                          <option value="12">12%</option>
+                          <option value="5">5%</option>
+                          <option value="28">28%</option>
+                          <option value="0">0%</option>
+                          <option value="exempt">Exempt</option>
+                          <option value="nil">Nil</option>
+                          <option value="non_gst">Non-GST</option>
+                        </select>
+                      )}
                       <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 h-7">
                         <span className="font-mono text-[11px] text-slate-400">₹</span>
                         <input
@@ -2664,20 +3002,77 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <p className="text-slate-700 leading-relaxed">{invoiceSettings.declaration}</p>
                 </div>
               )}
+
+              {/* Optional E-Invoicing (IRN / QR) Details for Enabled GSTINs */}
+              {eInvoiceEnabled && taxSnapshot.documentType === 'tax_invoice' && (
+                <div className="bg-white rounded-2xl shadow-xs border border-blue-200 p-4 text-xs flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 uppercase tracking-wide">
+                      E-Invoicing (IRN / IRP Reference)
+                    </span>
+                    <span className="text-[10px] font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">
+                      {irnInput.trim() ? 'IRN Recorded' : 'Pending IRP Registration'}
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="64-character IRP Invoice Reference Number (IRN) — leave blank until generated on IRP"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] uppercase bg-white"
+                    value={irnInput}
+                    onChange={(e) => setIrnInput(e.target.value.toUpperCase().replace(/[^A-F0-9]/g, '').slice(0, 64))}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Ack No."
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white"
+                      value={ackNoInput}
+                      onChange={(e) => setAckNoInput(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Ack Date (DD-MM-YYYY)"
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white"
+                      value={ackDateInput}
+                      onChange={(e) => setAckDateInput(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Right 5 Cols: GST Tax Card + Advance Payment + Finalize Buttons */}
             <div className="lg:col-span-5 flex flex-col gap-5">
               <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-4 text-xs font-mono">
-                <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100 font-sans">
-                  <Receipt className="w-4 h-4 text-emerald-700" />
-                  <h3 className="text-sm font-bold text-slate-900">GST Tax &amp; Settlement Ledger</h3>
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100 font-sans">
+                  <div className="flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-emerald-700" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {taxSnapshot.documentType === 'bill_of_supply'
+                        ? 'Bill of Supply Summary'
+                        : taxSnapshot.documentType === 'commercial_bill'
+                        ? 'Commercial Bill Summary'
+                        : 'Multi-Rate GST & Settlement Ledger'}
+                    </h3>
+                  </div>
+                </div>
+
+                {/* Plain-language Place of Supply explanation */}
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-sans text-[11px] text-slate-700">
+                  {supplyTreatment.supplyReason}
                 </div>
 
                 <div className="flex justify-between items-center text-slate-700">
-                  <span className="font-sans font-semibold">Material &amp; Fabrication Subtotal:</span>
+                  <span className="font-sans font-semibold">Items Gross Subtotal:</span>
                   <span className="font-bold text-slate-900">{formatINR(itemsSubtotal)}</span>
                 </div>
+
+                {taxSnapshot.itemDiscountTotal > 0 && (
+                  <div className="flex justify-between items-center text-rose-700">
+                    <span className="font-sans font-semibold">Item-Level Discounts:</span>
+                    <span className="font-bold">-{formatINR(taxSnapshot.itemDiscountTotal)}</span>
+                  </div>
+                )}
 
                 {extraCharges.length > 0 && (
                   <div className="space-y-1 py-1.5 border-t border-dashed border-slate-200">
@@ -2687,28 +3082,62 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <span className="font-bold text-amber-900">₹{(Number(c.amount) || 0).toLocaleString('en-IN')}</span>
                       </div>
                     ))}
-                    <div className="flex justify-between items-center text-slate-700 pt-1 font-semibold">
-                      <span className="font-sans">Taxable Value (Subtotal):</span>
-                      <span className="font-bold text-slate-900">{formatINR(subtotal)}</span>
-                    </div>
                   </div>
                 )}
 
-                {!isInterState ? (
-                  <>
-                    <div className="flex justify-between items-center text-slate-600">
-                      <span className="font-sans">CGST ({(gstRate / 2).toFixed(1)}% Central Tax):</span>
-                      <span>{formatINR(gstAmount / 2)}</span>
-                    </div>
-                    <div className="flex justify-between items-center text-slate-600">
-                      <span className="font-sans">SGST ({(gstRate / 2).toFixed(1)}% State Tax):</span>
-                      <span>{formatINR(gstAmount / 2)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span className="font-sans">IGST ({gstRate.toFixed(1)}% Integrated Interstate Tax):</span>
-                    <span>{formatINR(gstAmount)}</span>
+                {/* Bill-Level Discount */}
+                <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-y border-dashed border-slate-200 font-sans">
+                  <span className="text-slate-700 font-semibold">Bill-Level Discount:</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      placeholder="0"
+                      className="w-20 h-7 px-2 rounded border border-slate-300 font-mono text-xs text-right font-bold text-slate-900 bg-white"
+                      value={billDiscountValue || ''}
+                      onChange={(e) => setBillDiscountValue(Math.max(0, parseFloat(e.target.value) || 0))}
+                    />
+                    <select
+                      className="h-7 px-1.5 rounded border border-slate-300 text-[11px] font-bold bg-white"
+                      value={billDiscountType}
+                      onChange={(e) => setBillDiscountType(e.target.value as DiscountType)}
+                    >
+                      <option value="percent">% Off</option>
+                      <option value="amount">₹ Flat</option>
+                    </select>
+                  </div>
+                </div>
+
+                {taxSnapshot.billDiscountAmount > 0 && (
+                  <div className="flex justify-between items-center text-rose-700">
+                    <span className="font-sans font-semibold">Allocated Bill Discount (Pre-GST):</span>
+                    <span className="font-bold">-{formatINR(taxSnapshot.billDiscountAmount)}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center text-slate-800 font-semibold">
+                  <span className="font-sans">Net Taxable Value:</span>
+                  <span className="font-bold text-slate-900">{formatINR(subtotal)}</span>
+                </div>
+
+                {/* Multi-rate GST Slab Breakdown */}
+                {taxSnapshot.documentType === 'tax_invoice' && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                    {taxSnapshot.rateBreakup.map((rb) => (
+                      <div key={`${rb.taxCategory}-${rb.gstRate}`} className="flex justify-between items-center text-slate-600 text-[11px]">
+                        <span className="font-sans">
+                          {rb.taxCategory === 'taxable' ? `${rb.gstRate}% Slab` : `${rb.taxCategory.toUpperCase()} (0%)`} on {formatINR(rb.taxableValue)}:
+                        </span>
+                        <span>
+                          {rb.totalTax > 0
+                            ? isInterState
+                              ? `IGST ${formatINR(rb.igstAmount)}`
+                              : `CGST ${formatINR(rb.cgstAmount)} + SGST ${formatINR(rb.sgstAmount)}`
+                            : '₹0.00'}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -2728,7 +3157,13 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 </div>
 
                 <div className="flex justify-between items-center py-2.5 px-3.5 bg-slate-900 text-white rounded-xl text-sm font-bold">
-                  <span className="font-sans">GRAND TOTAL (INCL. {gstRate}% GST):</span>
+                  <span className="font-sans">
+                    {taxSnapshot.documentType === 'bill_of_supply'
+                      ? 'GRAND TOTAL (BILL OF SUPPLY):'
+                      : taxSnapshot.documentType === 'commercial_bill'
+                      ? 'GRAND TOTAL (NON-GST):'
+                      : 'GRAND TOTAL (INCL. GST):'}
+                  </span>
                   <span className="text-emerald-400 text-base">{formatINR(grandTotal)}</span>
                 </div>
 
@@ -2902,29 +3337,49 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   </div>
                 )}
 
-                {/* Final Action CTA */}
-                <div className="pt-1 flex flex-wrap justify-between items-center gap-2.5 font-sans">
+                {/* Final Action CTA: Save Draft + Issue Official Invoice */}
+                <div className="pt-1 flex flex-wrap justify-between items-center gap-2 font-sans">
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="h-11 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    className="h-10 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Printer className="w-4 h-4 text-slate-600" />
-                    <span>Print Page</span>
+                    <span>Print</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={handleGenerateInvoice}
+                    onClick={() => handleGenerateInvoice(true)}
+                    disabled={!isCustomerReady || !hasItems || isEwayFormatInvalid}
+                    className={`h-10 px-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 border transition-all ${
+                      isCustomerReady && hasItems && !isEwayFormatInvalid
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 cursor-pointer'
+                        : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60'
+                    }`}
+                  >
+                    <FileText className="w-4 h-4" />
+                    <span>Save Draft</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateInvoice(false)}
                     disabled={!isInvoiceValid}
-                    className={`flex-1 h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all shadow-md ${
+                    className={`flex-1 h-10 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-md ${
                       isInvoiceValid
                         ? 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-emerald-600/20 active:scale-95 cursor-pointer'
                         : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
                     }`}
                   >
-                    <CheckCircle2 className="w-5 h-5 stroke-[2.5]" />
-                    <span>{isEditMode ? 'Save & Update Tax Invoice' : 'Generate Official Tax Invoice'}</span>
+                    <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
+                    <span>
+                      {isEditMode
+                        ? 'Save & Issue'
+                        : taxSnapshot.documentType === 'bill_of_supply'
+                        ? 'Issue Bill of Supply'
+                        : 'Issue Tax Invoice'}
+                    </span>
                   </button>
                 </div>
               </div>
