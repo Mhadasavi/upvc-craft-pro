@@ -435,6 +435,43 @@ DROP POLICY IF EXISTS "Tenant isolation purchase_entries" ON public.purchase_ent
 CREATE POLICY "Tenant isolation purchase_entries" ON public.purchase_entries FOR ALL
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
+-- 12. Credit & Debit Notes Table (Tenant-Scoped GST Adjustments)
+CREATE TABLE IF NOT EXISTS public.credit_debit_notes (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  note_number TEXT NOT NULL,
+  note_type TEXT CHECK (note_type IN ('credit', 'debit')) NOT NULL,
+  note_date TEXT NOT NULL,
+  original_invoice_id TEXT NOT NULL,
+  original_invoice_number TEXT NOT NULL,
+  original_invoice_date TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  customer_gstin VARCHAR(15),
+  place_of_supply TEXT,
+  supply_type TEXT DEFAULT 'intra',
+  hsn_code TEXT DEFAULT '39252000',
+  reason TEXT NOT NULL,
+  taxable_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 18,
+  cgst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  sgst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  igst NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  total_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  status TEXT CHECK (status IN ('issued', 'cancelled')) DEFAULT 'issued',
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE public.credit_debit_notes ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolation credit_debit_notes" ON public.credit_debit_notes;
+CREATE POLICY "Tenant isolation credit_debit_notes" ON public.credit_debit_notes FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- Ensure invoices allows draft status on existing installations
+ALTER TABLE public.invoices DROP CONSTRAINT IF EXISTS invoices_status_check;
+ALTER TABLE public.invoices ADD CONSTRAINT invoices_status_check
+  CHECK (status IN ('draft', 'pending', 'partially_paid', 'paid', 'cancelled'));
+
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;

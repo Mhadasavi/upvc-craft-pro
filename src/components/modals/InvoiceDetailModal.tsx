@@ -18,7 +18,8 @@ import {
   getItemDimensionDisplays,
   dateStringToIso,
   isoToDisplayDate,
-  computeGstTotals,
+  computeMultiRateInvoiceSummary,
+  explainSupplyTaxTreatment,
   roundCurrency,
   numberToIndianCurrencyWords,
 } from '../../utils/calculations';
@@ -59,6 +60,8 @@ import {
   Truck,
   FileText,
   Loader2,
+  Ban,
+  FileMinus,
 } from 'lucide-react';
 
 interface InvoiceDetailModalProps {
@@ -67,11 +70,13 @@ interface InvoiceDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onUpdateInvoice: (updated: Invoice) => void;
+  onCancelInvoice?: (invoiceId: string, reason: string) => void;
   onDeleteInvoice: (invoiceId: string) => void;
   onAddPayment: (invoiceId: string, payment: PaymentRecord) => void;
   onDeletePayment: (invoiceId: string, paymentId: string) => void;
   onDuplicateInvoice: (invoice: Invoice) => void;
   onEditInvoice?: (invoice: Invoice) => void;
+  onOpenCreateNote?: (invoice: Invoice) => void;
   initialEditMode?: boolean;
   gstRate?: number;
   hsnCode?: string;
@@ -111,11 +116,13 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   isOpen,
   onClose,
   onUpdateInvoice,
+  onCancelInvoice,
   onDeleteInvoice,
   onAddPayment,
   onDeletePayment,
   onDuplicateInvoice,
   onEditInvoice,
+  onOpenCreateNote,
   initialEditMode = false,
   gstRate = 18,
   hsnCode = '39252000',
@@ -125,6 +132,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
   const [showEwayModal, setShowEwayModal] = useState(false);
 
   // Payment recording states
@@ -247,25 +256,14 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const currentExtraCharges = isEditing ? editExtraCharges : (invoice.extraCharges || []);
   const currentExtraChargesTotal = currentExtraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
   const currentSubtotal = currentItemsSubtotal + currentExtraChargesTotal;
-  const { gstAmount: currentGst, roundOff: computedEditRoundOff, rawGrandTotal } = computeGstTotals(
-    currentSubtotal,
-    gstRate,
-    isEditing ? editAutoRoundOff : false
-  );
-  const currentRoundOff = isEditing ? (editAutoRoundOff ? computedEditRoundOff : 0) : (invoice.roundOff ?? 0);
-  const currentGrandTotal = roundCurrency(rawGrandTotal + currentRoundOff);
-  const currentReceived = roundCurrency(invoice.advanceReceived);
-  const currentBalanceDue = Math.max(0, roundCurrency(currentGrandTotal - currentReceived));
-
   const shopStateCode = (businessProfile.gstin || '').trim().slice(0, 2);
   const custGstinStruct = custGstin ? parseGstinStructure(custGstin) : null;
   const custGstinCode = (custGstin || '').trim().slice(0, 2);
-  const shopStateName = (
+  const shopStateNameRaw = (
     businessProfile.state ||
     (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
     ''
-  ).trim().toLowerCase();
-  const customerStateName = (custGstinStruct?.stateName || invoice.customer.shippingState || '').trim().toLowerCase();
+  ).trim();
   const buyerState = custGstinStruct
     ? `${custGstinStruct.stateName} (${custGstinStruct.stateCode})`
     : invoice.customer.shippingState
@@ -274,10 +272,47 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     ? `State Code (${custGstinCode})`
     : custCity || businessProfile.state || 'Local State';
 
-  const isIntraState =
-    shopStateCode && custGstinCode
-      ? custGstinCode === shopStateCode
-      : !shopStateName || !customerStateName || shopStateName === customerStateName;
+  const modalScheme =
+    !isEditing && invoice.taxSnapshot?.taxpayerScheme
+      ? invoice.taxSnapshot.taxpayerScheme
+      : businessProfile.taxpayerScheme || invoiceSettings?.taxpayerScheme || 'regular';
+  const treat = explainSupplyTaxTreatment({
+    sellerGstin: businessProfile.gstin,
+    sellerState: shopStateNameRaw,
+    customerGstin: custGstin,
+    shipToGstin: invoice.shipToGstin || invoice.customer.shippingGstin,
+    customerState: invoice.customer.shippingState || invoice.customer.state,
+    placeOfSupply: isEditing ? editPlaceOfSupply : invoice.placeOfSupply,
+    customerType: invoice.customer.customerType,
+    taxpayerScheme: modalScheme,
+  });
+  const isIntraState = treat.isIntraState;
+
+  const modalTaxSnap =
+    !isEditing && invoice.taxSnapshot
+      ? invoice.taxSnapshot
+      : computeMultiRateInvoiceSummary({
+          items: currentItems,
+          extraCharges: currentExtraCharges,
+          billDiscountType: invoice.discountType,
+          billDiscountValue: invoice.discountValue,
+          taxpayerScheme: modalScheme,
+          defaultGstRate: gstRate,
+          isIntraState,
+          supplyReason: treat.supplyReason,
+          applyRoundOff: isEditing ? editAutoRoundOff : false,
+          manualRoundOff: isEditing ? undefined : invoice.roundOff,
+          profile: businessProfile,
+          placeOfSupply: isEditing ? editPlaceOfSupply : invoice.placeOfSupply,
+        });
+
+  const currentGst = modalTaxSnap.totalGst;
+  const currentRoundOff = isEditing ? (editAutoRoundOff ? modalTaxSnap.roundOff : 0) : (invoice.roundOff ?? modalTaxSnap.roundOff);
+  const currentGrandTotal = isEditing
+    ? roundCurrency(modalTaxSnap.taxableSubtotal + currentGst + currentRoundOff)
+    : invoice.totalAmount;
+  const currentReceived = roundCurrency(invoice.advanceReceived);
+  const currentBalanceDue = Math.max(0, roundCurrency(currentGrandTotal - currentReceived));
 
   // Handle line item modifications in edit mode
   const handleUpdateItemField = (idx: number, field: keyof QuotationItem, val: any) => {
@@ -766,6 +801,29 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <Copy className="w-4 h-4" />
                 </button>
 
+                {onOpenCreateNote && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
+                  <button
+                    onClick={() => onOpenCreateNote(invoice)}
+                    className="h-8 px-2.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Issue Credit / Debit Note linked to this invoice"
+                    type="button"
+                  >
+                    <FileMinus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">+ Note</span>
+                  </button>
+                )}
+
+                {onCancelInvoice && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
+                  <button
+                    onClick={() => setShowCancelConfirm(true)}
+                    className="p-1.5 rounded-lg text-orange-300 hover:text-orange-200 hover:bg-orange-500/20 transition-colors cursor-pointer"
+                    title="Cancel Invoice (Audit-safe with reason)"
+                    type="button"
+                  >
+                    <Ban className="w-4 h-4" />
+                  </button>
+                )}
+
                 <button
                   onClick={() => setShowDeleteConfirm(true)}
                   className="p-1.5 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-500/20 transition-colors"
@@ -891,6 +949,42 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 className="text-emerald-700 hover:text-emerald-950 font-bold cursor-pointer"
               >
                 ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Cancel Invoice Drawer */}
+        {showCancelConfirm && onCancelInvoice && (
+          <div className="p-3 bg-orange-50 border-b border-orange-200 flex flex-wrap items-center justify-between gap-2 text-xs text-orange-950">
+            <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+              <Ban className="w-4 h-4 text-orange-700 shrink-0" />
+              <input
+                type="text"
+                placeholder="Enter cancellation reason (retained for GSTR-1 audit)..."
+                className="flex-1 h-8 px-2.5 rounded border border-orange-300 bg-white text-slate-900 text-xs"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+              />
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                onClick={() => setShowCancelConfirm(false)}
+                className="px-2.5 py-1 rounded bg-white border border-slate-300 text-slate-700 font-bold"
+                type="button"
+              >
+                Keep
+              </button>
+              <button
+                disabled={!cancelReason.trim()}
+                onClick={() => {
+                  onCancelInvoice(invoice.id, cancelReason);
+                  setShowCancelConfirm(false);
+                }}
+                className="px-2.5 py-1 rounded bg-orange-600 disabled:opacity-50 text-white font-bold"
+                type="button"
+              >
+                Confirm Cancel
               </button>
             </div>
           </div>
@@ -1748,26 +1842,43 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     </div>
                   )}
 
+                  {(modalTaxSnap.itemDiscountTotal > 0 || modalTaxSnap.billDiscountAmount > 0) && (
+                    <div className="flex justify-between items-center text-rose-700">
+                      <span>Discounts Applied (Pre-GST):</span>
+                      <span className="font-mono font-semibold">
+                        -{formatINR(roundCurrency(modalTaxSnap.itemDiscountTotal + modalTaxSnap.billDiscountAmount))}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex justify-between items-center text-slate-600 pt-0.5 border-t border-slate-200 font-medium">
-                    <span>Taxable Value (Subtotal):</span>
-                    <span className="font-mono font-semibold text-slate-900">{formatINR(currentSubtotal)}</span>
+                    <span>Net Taxable Value:</span>
+                    <span className="font-mono font-semibold text-slate-900">{formatINR(modalTaxSnap.taxableSubtotal)}</span>
                   </div>
 
-                  {isIntraState ? (
-                    <>
+                  {modalTaxSnap.documentType === 'tax_invoice' ? (
+                    isIntraState ? (
+                      <>
+                        <div className="flex justify-between items-center text-slate-600">
+                          <span>CGST (Total):</span>
+                          <span className="font-mono font-semibold text-slate-900">{formatINR(modalTaxSnap.cgstTotal)}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-600">
+                          <span>SGST (Total):</span>
+                          <span className="font-mono font-semibold text-slate-900">{formatINR(modalTaxSnap.sgstTotal)}</span>
+                        </div>
+                      </>
+                    ) : (
                       <div className="flex justify-between items-center text-slate-600">
-                        <span>CGST ({(gstRate / 2).toFixed(1)}%):</span>
-                        <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst / 2)}</span>
+                        <span>IGST (Integrated):</span>
+                        <span className="font-mono font-semibold text-slate-900">{formatINR(modalTaxSnap.igstTotal)}</span>
                       </div>
-                      <div className="flex justify-between items-center text-slate-600">
-                        <span>SGST ({(gstRate / 2).toFixed(1)}%):</span>
-                        <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst / 2)}</span>
-                      </div>
-                    </>
+                    )
                   ) : (
-                    <div className="flex justify-between items-center text-slate-600">
-                      <span>IGST ({gstRate.toFixed(1)}% Integrated):</span>
-                      <span className="font-mono font-semibold text-slate-900">{formatINR(currentGst)}</span>
+                    <div className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                      {modalTaxSnap.documentType === 'bill_of_supply'
+                        ? 'Bill of Supply — No GST charged separately'
+                        : 'Commercial Bill (Non-GST)'}
                     </div>
                   )}
 

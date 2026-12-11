@@ -1,5 +1,6 @@
 import {
   BusinessProfile,
+  CreditDebitNote,
   Customer,
   DimensionDisplayMode,
   ExtraCharge,
@@ -11,7 +12,16 @@ import {
   QuotationPrintTemplate,
   WorkshopCutItem,
 } from '../types';
-import { computeGstTotals, formatINR, formatRoundOff, getItemDimensionDisplays, numberToIndianCurrencyWords, roundCurrency } from './calculations';
+import {
+  computeGstTotals,
+  computeMultiRateInvoiceSummary,
+  explainSupplyTaxTreatment,
+  formatINR,
+  formatRoundOff,
+  getItemDimensionDisplays,
+  numberToIndianCurrencyWords,
+  roundCurrency,
+} from './calculations';
 import { generateElevationSvgString } from './elevationSvg';
 import { parseGstinStructure, resolvePlaceOfSupply } from './gstLookup';
 
@@ -259,16 +269,73 @@ export function generateInvoicePrintHtml(
   const itemsSubtotal = invoice.items.reduce((acc, i) => acc + i.itemTotal, 0);
   const extraCharges = invoice.extraCharges || [];
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-  const subtotal = itemsSubtotal + extraChargesTotal;
   const gstRate = options?.gstRate ?? 18;
   const hsnCode = (options?.hsnCode || '39252000').trim();
   const uniqueHsns = Array.from(
     new Set(invoice.items.map((i) => (i.hsnCode || hsnCode).trim()).filter(Boolean))
   );
-  const { gstAmount: gst, rawGrandTotal } = computeGstTotals(subtotal, gstRate);
-  const roundOff = invoice.roundOff ?? 0;
-  const grandTotal = roundCurrency(rawGrandTotal + roundOff);
+  const activeScheme =
+    invoice.taxSnapshot?.taxpayerScheme || profile.taxpayerScheme || 'regular';
+  const resolvedPosForTreat = (
+    invoice.placeOfSupply ||
+    resolvePlaceOfSupply(invoice.customer.shippingState || profile.state, invoice.customer.gstin || profile.gstin) ||
+    ''
+  ).trim();
+  const supplyTreat = explainSupplyTaxTreatment({
+    sellerGstin: profile.gstin,
+    sellerState: profile.state,
+    customerGstin: invoice.customer.gstin,
+    shipToGstin: invoice.shipToGstin || invoice.customer.shippingGstin,
+    customerState: invoice.customer.shippingState || invoice.customer.state,
+    placeOfSupply: resolvedPosForTreat,
+    customerType: invoice.customer.customerType,
+    taxpayerScheme: activeScheme,
+  });
+  const taxSnap =
+    invoice.taxSnapshot ||
+    computeMultiRateInvoiceSummary({
+      items: invoice.items,
+      extraCharges,
+      billDiscountType: invoice.discountType,
+      billDiscountValue: invoice.discountValue,
+      taxpayerScheme: activeScheme,
+      defaultGstRate: gstRate,
+      isIntraState: supplyTreat.isIntraState,
+      supplyReason: supplyTreat.supplyReason,
+      manualRoundOff: invoice.roundOff,
+      profile,
+      placeOfSupply: resolvedPosForTreat,
+    });
+  const subtotal = taxSnap.taxableSubtotal;
+  const gst = taxSnap.totalGst;
+  const roundOff = invoice.roundOff ?? taxSnap.roundOff;
+  const grandTotal = invoice.totalAmount > 0 ? invoice.totalAmount : taxSnap.grandTotal;
   const netBalanceDue = Math.max(0, roundCurrency(grandTotal - invoice.advanceReceived));
+  const totalDiscountPrint = roundCurrency(taxSnap.itemDiscountTotal + taxSnap.billDiscountAmount);
+  const docBadgeTitle =
+    invoice.status === 'draft'
+      ? 'DRAFT PROFORMA (NOT A TAX INVOICE)'
+      : invoice.status === 'cancelled'
+      ? 'CANCELLED INVOICE'
+      : taxSnap.documentType === 'bill_of_supply'
+      ? 'BILL OF SUPPLY'
+      : taxSnap.documentType === 'commercial_bill'
+      ? 'COMMERCIAL INVOICE (NON-GST)'
+      : 'ORIGINAL TAX INVOICE';
+  const taxBreakupRowsHtml =
+    taxSnap.documentType !== 'tax_invoice'
+      ? `<tr><td style="padding:4px 0;color:#b45309;font-weight:600;" colspan="2">${
+          taxSnap.documentType === 'bill_of_supply'
+            ? 'Composition / Exempt Supply — GST Not Collected'
+            : 'Non-GST Commercial Supply'
+        }</td></tr>`
+      : taxSnap.rateBreakup
+          .map((rb) =>
+            supplyTreat.isIntraState
+              ? `<tr><td style="padding:3px 0;">CGST (${(rb.gstRate / 2).toFixed(1)}%) + SGST (${(rb.gstRate / 2).toFixed(1)}%) on ${formatINR(rb.taxableValue)}:</td><td class="text-right font-mono">${formatINR(rb.cgstAmount + rb.sgstAmount)}</td></tr>`
+              : `<tr><td style="padding:3px 0;">IGST (${rb.gstRate.toFixed(1)}%) on ${formatINR(rb.taxableValue)}:</td><td class="text-right font-mono">${formatINR(rb.igstAmount)}</td></tr>`
+          )
+          .join('');
 
   const showBank = options?.showBankDetails !== false;
   const showPayments = options?.showPaymentHistory !== false && invoice.payments.length > 0;
@@ -299,12 +366,22 @@ export function generateInvoicePrintHtml(
   const itemRows = invoice.items
     .map((item, idx) => {
       const dims = getItemDimensionDisplays(item, dimMode);
+      const itemGstTag =
+        taxSnap.documentType === 'tax_invoice'
+          ? item.taxCategory && item.taxCategory !== 'taxable'
+            ? item.taxCategory.toUpperCase()
+            : `${item.gstRate !== undefined ? item.gstRate : gstRate}% GST${item.taxPricingMode === 'inclusive' ? ' (Incl)' : ''}`
+          : '';
+      const itemDiscTag =
+        item.discountValue && item.discountValue > 0
+          ? ` • Disc: ${item.discountType === 'amount' ? `₹${item.discountValue}` : `${item.discountValue}%`}`
+          : '';
       return `
       <tr>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace;">${idx + 1}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0;">
           <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
-          <div style="font-size: 11px; color: #64748b;">${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}</div>
+          <div style="font-size: 11px; color: #64748b;">${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}${itemGstTag ? ` • <strong>${itemGstTag}</strong>` : ''}${itemDiscTag}</div>
         </td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-size: 11px; color: #334155;">${escapeHtml((item.hsnCode || hsnCode).trim())}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
@@ -372,7 +449,7 @@ export function generateInvoicePrintHtml(
           <div style="font-size: 11px; color: #475569;">Phone: ${profile.mobile} | Email: ${profile.email}</div>
         </div>
         <div style="text-align: right;">
-          <div style="background: #0f172a; color: white; display: inline-block; padding: 3px 8px; font-weight: bold; font-size: 10px; border-radius: 4px; letter-spacing: 0.5px;">B2B TAX INVOICE</div>
+          <div style="background: ${invoice.status === 'cancelled' ? '#991b1b' : invoice.status === 'draft' ? '#b45309' : '#0f172a'}; color: white; display: inline-block; padding: 3px 8px; font-weight: bold; font-size: 10px; border-radius: 4px; letter-spacing: 0.5px;">${docBadgeTitle}</div>
           <div style="font-size: 17px; font-weight: 800; font-family: monospace; margin-top: 4px;">${invoice.invoiceNumber}</div>
           <div style="font-family: monospace; font-size: 10.5px; color: #475569; margin-top: 2px;">
             <div>Date: <strong>${invoice.date}</strong> | Due: <strong>${invoice.dueDate}</strong></div>
@@ -460,14 +537,12 @@ export function generateInvoicePrintHtml(
                 (c) => `<tr><td>${c.label || 'Extra'}:</td><td class="text-right font-mono" style="font-weight: 600;">₹${(Number(c.amount) || 0).toLocaleString('en-IN')}</td></tr>`
               )
               .join('')}
+            ${totalDiscountPrint > 0 ? `<tr style="color:#be123c;font-weight:600;"><td>Total Discount (Pre-GST):</td><td class="text-right font-mono">-${formatINR(totalDiscountPrint)}</td></tr>` : ''}
             <tr>
-              <td style="border-top: 1px solid #e2e8f0; font-weight: 600;">Taxable Subtotal:</td>
-              <td class="text-right font-mono" style="border-top: 1px solid #e2e8f0; font-weight: 600;">₹${subtotal.toLocaleString('en-IN')}</td>
+              <td style="border-top: 1px solid #e2e8f0; font-weight: 600;">Net Taxable Value:</td>
+              <td class="text-right font-mono" style="border-top: 1px solid #e2e8f0; font-weight: 600;">${formatINR(subtotal)}</td>
             </tr>
-            <tr>
-              <td>${isIntraState ? `CGST (${gstRate / 2}%) + SGST (${gstRate / 2}%)` : `IGST (${gstRate}%)`}:</td>
-              <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
-            </tr>
+            ${taxBreakupRowsHtml}
             ${
               roundOff !== 0
                 ? `<tr>
@@ -578,8 +653,8 @@ export function generateInvoicePrintHtml(
         </div>
 
         <div style="text-align: right;">
-          <div style="display: inline-block; background: #f59e0b; color: #0b1329; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
-            OFFICIAL TAX BILL
+          <div style="display: inline-block; background: ${invoice.status === 'cancelled' ? '#dc2626' : '#f59e0b'}; color: ${invoice.status === 'cancelled' ? '#ffffff' : '#0b1329'}; font-weight: 800; font-size: 11px; padding: 3px 10px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.5px;">
+            ${docBadgeTitle}
           </div>
           <div style="font-size: 20px; font-weight: 800; font-family: monospace; color: #ffffff; margin-top: 6px;">${invoice.invoiceNumber}</div>
           <div style="font-size: 11px; color: #93c5fd; font-family: monospace; margin-top: 3px;">
@@ -677,14 +752,12 @@ export function generateInvoicePrintHtml(
                 (c) => `<tr><td style="padding: 4px 0;">${c.label || 'Additional Charge'}:</td><td class="text-right font-mono" style="font-weight: 600;">₹${(Number(c.amount) || 0).toLocaleString('en-IN')}</td></tr>`
               )
               .join('')}
+            ${totalDiscountPrint > 0 ? `<tr style="color:#be123c;font-weight:600;"><td style="padding: 4px 0;">Total Discount:</td><td class="text-right font-mono">-${formatINR(totalDiscountPrint)}</td></tr>` : ''}
             <tr>
-              <td style="padding: 4px 0; border-top: 1px solid #e2e8f0; font-weight: 600;">Taxable Subtotal:</td>
-              <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">₹${subtotal.toLocaleString('en-IN')}</td>
+              <td style="padding: 4px 0; border-top: 1px solid #e2e8f0; font-weight: 600;">Net Taxable Value:</td>
+              <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">${formatINR(subtotal)}</td>
             </tr>
-            <tr>
-              <td style="padding: 4px 0;">${isIntraState ? `CGST (${gstRate / 2}%) + SGST (${gstRate / 2}%)` : `IGST (${gstRate}%)`}:</td>
-              <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
-            </tr>
+            ${taxBreakupRowsHtml}
             ${
               roundOff !== 0
                 ? `<tr>
@@ -784,7 +857,7 @@ export function generateInvoicePrintHtml(
           <div style="margin-top: 4px;"><span class="badge" style="background: #e2e8f0; color: #0f172a;">GSTIN: ${profile.gstin}</span></div>
         </div>
         <div class="text-right">
-          <div class="badge" style="background: #1e3a8a; color: white;">ORIGINAL TAX INVOICE</div>
+          <div class="badge" style="background: ${invoice.status === 'cancelled' ? '#b91c1c' : invoice.status === 'draft' ? '#b45309' : '#1e3a8a'}; color: white;">${docBadgeTitle}</div>
           <div style="font-size: 18px; font-weight: bold; font-family: monospace; margin-top: 6px;">${invoice.invoiceNumber}</div>
           <div style="font-family: monospace; font-size: 11px; color: #475569; margin-top: 4px;">
             <div>Date: <strong>${invoice.date}</strong></div>
@@ -887,29 +960,12 @@ export function generateInvoicePrintHtml(
             `
               )
               .join('')}
+            ${totalDiscountPrint > 0 ? `<tr style="color:#be123c;font-weight:600;"><td style="padding: 4px 0;">Total Discount (Pre-GST):</td><td class="text-right font-mono">-${formatINR(totalDiscountPrint)}</td></tr>` : ''}
             <tr>
-              <td style="padding: 4px 0; border-top: 1px solid #e2e8f0; font-weight: 600;">Taxable Value (Subtotal):</td>
-              <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">₹${subtotal.toLocaleString('en-IN')}</td>
+              <td style="padding: 4px 0; border-top: 1px solid #e2e8f0; font-weight: 600;">Net Taxable Value:</td>
+              <td class="text-right font-mono" style="font-weight: 600; border-top: 1px solid #e2e8f0;">${formatINR(subtotal)}</td>
             </tr>
-            ${
-              isIntraState
-                ? `
-            <tr>
-              <td style="padding: 4px 0;">CGST (${(gstRate / 2).toFixed(1)}%):</td>
-              <td class="text-right font-mono">₹${(gst / 2).toLocaleString('en-IN')}</td>
-            </tr>
-            <tr>
-              <td style="padding: 4px 0;">SGST (${(gstRate / 2).toFixed(1)}%):</td>
-              <td class="text-right font-mono">₹${(gst / 2).toLocaleString('en-IN')}</td>
-            </tr>
-            `
-                : `
-            <tr>
-              <td style="padding: 4px 0;">IGST (${gstRate.toFixed(1)}%):</td>
-              <td class="text-right font-mono">₹${gst.toLocaleString('en-IN')}</td>
-            </tr>
-            `
-            }
+            ${taxBreakupRowsHtml}
             ${
               roundOff !== 0
                 ? `<tr>
@@ -1908,4 +1964,96 @@ export function generateQuotationPrintHtml(
     </body>
     </html>
   `;
+}
+
+/**
+ * Generates printable GST Credit Note or Debit Note HTML.
+ */
+export function generateCreditDebitNoteHtml(
+  note: CreditDebitNote,
+  profile: BusinessProfile
+): string {
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const heading = note.type === 'credit' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(note.noteNumber)} - ${heading}</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 18px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #cbd5e1; text-align: left; }
+    th { background: #f1f5f9; font-size: 10.5px; text-transform: uppercase; }
+    .text-right { text-align: right; }
+    .font-mono { font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
+    <div>
+      <div style="font-size:18px;font-weight:800;">${esc(profile.shopName)}</div>
+      <div style="font-size:11px;color:#475569;">${esc(formatShopFullAddress(profile))}</div>
+      <div style="font-size:11px;font-family:monospace;">GSTIN: <strong>${esc(profile.gstin)}</strong></div>
+    </div>
+    <div style="text-align:right;">
+      <div style="display:inline-block;background:${note.type === 'credit' ? '#d97706' : '#1d4ed8'};color:#fff;padding:4px 10px;border-radius:5px;font-weight:800;font-size:11px;">${heading}</div>
+      <div style="font-size:17px;font-weight:800;font-family:monospace;margin-top:4px;">${esc(note.noteNumber)}</div>
+      <div style="font-size:11px;color:#475569;font-family:monospace;">Date: ${esc(note.noteDate)}</div>
+    </div>
+  </div>
+  <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;justify-content:space-between;gap:14px;">
+    <div>
+      <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">Party / Recipient</div>
+      <div style="font-weight:700;font-size:13px;">${esc(note.customerName)}</div>
+      <div style="font-family:monospace;font-size:11px;">GSTIN: ${esc(note.customerGstin || 'Unregistered')}</div>
+      <div style="font-size:11px;">Place of Supply: ${esc(note.placeOfSupply || '-')}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">Original Document Ref</div>
+      <div style="font-family:monospace;font-weight:700;color:#1d4ed8;">${esc(note.originalInvoiceNumber)}</div>
+      <div style="font-size:11px;color:#475569;">Invoice Date: ${esc(note.originalInvoiceDate)}</div>
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>Reason / Particulars</th>
+        <th>HSN / SAC</th>
+        <th class="text-right">Taxable Value</th>
+        <th class="text-right">GST Rate</th>
+        <th class="text-right">Total Adjustment</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>${esc(note.reason)}</strong>${note.notes ? `<div style="font-size:11px;color:#475569;">${esc(note.notes)}</div>` : ''}</td>
+        <td class="font-mono">${esc(note.hsnCode)}</td>
+        <td class="text-right font-mono">${formatINR(note.taxableAmount)}</td>
+        <td class="text-right font-mono">${note.gstRate}%</td>
+        <td class="text-right font-mono"><strong>${formatINR(note.totalAmount)}</strong></td>
+      </tr>
+    </tbody>
+  </table>
+  <div style="margin-top:14px;text-align:right;font-family:monospace;font-size:12px;">
+    ${note.supplyType === 'intra'
+      ? `CGST: ${formatINR(note.cgst)} | SGST: ${formatINR(note.sgst)}`
+      : note.supplyType === 'inter'
+      ? `IGST: ${formatINR(note.igst)}`
+      : 'Tax: Nil / Exempt'}
+    <div style="font-size:15px;font-weight:800;margin-top:4px;">Total ${note.type === 'credit' ? 'Credit' : 'Debit'} Amount: ${formatINR(note.totalAmount)}</div>
+  </div>
+  <div style="margin-top:10px;font-size:11px;color:#334155;"><strong>Amount in Words:</strong> ${numberToIndianCurrencyWords(note.totalAmount)}</div>
+  <div style="margin-top:28px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:10px;font-size:11px;">
+    <div>Receiver Signatory</div>
+    <div>For <strong>${esc(profile.shopName)}</strong> — Authorized Signatory</div>
+  </div>
+</body>
+</html>`;
 }

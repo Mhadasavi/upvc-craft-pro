@@ -593,6 +593,8 @@ export const INITIAL_BUSINESS_PROFILE: BusinessProfile = {
   ifscCode: 'SBIN0004521',
   upiId: 'balajiupvc@sbi',
   rateTier: 'Quick Fab Rate Tier 1',
+  taxpayerScheme: 'regular',
+  eInvoiceEnabled: false,
   termsAndConditions: [
     'Quotation validity is 30 days from the date of issuance.',
     'Civil work, lintel preparation, and scaffolding (above 1st floor) are in customer scope.',
@@ -652,6 +654,11 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
     hsnCode: '39252000',
     declaration: 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
     defaultTemplate: 'standard',
+    taxpayerScheme: 'regular',
+    eInvoiceEnabled: false,
+    creditNotePrefix: 'CN',
+    debitNotePrefix: 'DN',
+    startingNoteSequence: 1,
     ewayGsp: {
       enabled: false,
       provider: 'sandbox',

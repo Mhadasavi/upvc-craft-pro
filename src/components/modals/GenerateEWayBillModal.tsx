@@ -1,18 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import {
   BusinessProfile,
+  EWayBillPartMode,
+  EWayBillSubSupplyType,
   EWayBillTransportMode,
   EWayBillVehicleType,
   Invoice,
   InvoiceSettings,
 } from '../../types';
-import { formatINR } from '../../utils/calculations';
+import { dateStringToIso, formatINR, isoToDisplayDate } from '../../utils/calculations';
 import { isValidEWayBillNumber } from '../../utils/gstLookup';
 import {
   downloadNicEwayBillJson,
+  generateEwayBillSlipHtml,
   generateEwayBillViaGsp,
   validateEwayBillReadiness,
 } from '../../utils/ewayBillService';
+import { printDocument } from '../../utils/printDocument';
 import {
   X,
   Truck,
@@ -23,6 +27,7 @@ import {
   ExternalLink,
   ShieldCheck,
   Send,
+  Printer,
 } from 'lucide-react';
 
 interface GenerateEWayBillModalProps {
@@ -61,6 +66,14 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
   const [transporterName, setTransporterName] = useState(invoice.transporterName || '');
   const [transDocNo, setTransDocNo] = useState(invoice.transDocNo || '');
   const [transDocDate, setTransDocDate] = useState(invoice.transDocDate || invoice.date);
+  const [partMode, setPartMode] = useState<EWayBillPartMode>(invoice.eWayBillPartMode || 'combined');
+  const [subSupplyType, setSubSupplyType] = useState<EWayBillSubSupplyType>(
+    invoice.eWayBillSubSupplyType || 'supply'
+  );
+  const [shipToGstin, setShipToGstin] = useState(
+    invoice.shipToGstin || invoice.customer.shippingGstin || invoice.customer.gstin || ''
+  );
+  const [deliveryDate, setDeliveryDate] = useState(invoice.deliveryDate || '');
   const [manualEbn, setManualEbn] = useState(invoice.eWayBillNumber || '');
 
   const [isCallingApi, setIsCallingApi] = useState(false);
@@ -80,6 +93,10 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
     setTransporterName(invoice.transporterName || '');
     setTransDocNo(invoice.transDocNo || '');
     setTransDocDate(invoice.transDocDate || invoice.date);
+    setPartMode(invoice.eWayBillPartMode || 'combined');
+    setSubSupplyType(invoice.eWayBillSubSupplyType || 'supply');
+    setShipToGstin(invoice.shipToGstin || invoice.customer.shippingGstin || invoice.customer.gstin || '');
+    setDeliveryDate(invoice.deliveryDate || '');
     setManualEbn(invoice.eWayBillNumber || '');
     setStatusMessage(null);
   }, [isOpen, invoice, defaultDistance]);
@@ -95,6 +112,10 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
     eWayBillDistanceKm: Number(distanceKm) || defaultDistance,
     transportMode,
     vehicleType,
+    eWayBillPartMode: partMode,
+    eWayBillSubSupplyType: subSupplyType,
+    shipToGstin: shipToGstin.trim().toUpperCase() || undefined,
+    deliveryDate: deliveryDate.trim() || undefined,
     transporterId: transporterId.trim().toUpperCase() || undefined,
     transporterName: transporterName.trim() || undefined,
     transDocNo: transDocNo.trim() || undefined,
@@ -102,6 +123,7 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
     customer: {
       ...invoice.customer,
       shippingPinCode: toPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
+      shippingGstin: shipToGstin.trim().toUpperCase() || undefined,
     },
   });
 
@@ -182,6 +204,11 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
     onClose();
   };
 
+  const handlePrintSlip = () => {
+    const html = generateEwayBillSlipHtml(draftInvoice, businessProfile, { gstRate, defaultHsn });
+    printDocument(html, `EWB_Slip_${invoice.invoiceNumber.replace(/[^A-Za-z0-9_-]/g, '-')}.html`);
+  };
+
   const providerLabel =
     invoiceSettings?.ewayGsp?.provider === 'cleartax'
       ? 'ClearTax GSP'
@@ -225,6 +252,55 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
 
         {/* Body */}
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          {/* Part-A / Part-B Flow + Sub-Supply Type + Warnings */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Generation Scope</label>
+              <select
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white"
+                value={partMode}
+                onChange={(e) => setPartMode(e.target.value as EWayBillPartMode)}
+              >
+                <option value="combined">Combined (Part-A + Part-B Vehicle)</option>
+                <option value="part_a">Part-A Slip Only (Transporter fills Part-B)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Sub-Supply Reason</label>
+              <select
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white"
+                value={subSupplyType}
+                onChange={(e) => setSubSupplyType(e.target.value as EWayBillSubSupplyType)}
+              >
+                <option value="supply">1 - Regular Supply (Sale)</option>
+                <option value="job_work">4 - Job Work</option>
+                <option value="skd_ckd">9 - SKD / CKD / Lots</option>
+                <option value="own_use">5 - For Own Use</option>
+                <option value="export">3 - Export</option>
+                <option value="others">8 - Others</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Ship-To GSTIN (2026 Rule)</label>
+              <input
+                type="text"
+                maxLength={15}
+                placeholder="URP or 15-char GSTIN"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono uppercase text-slate-900 bg-white"
+                value={shipToGstin}
+                onChange={(e) => setShipToGstin(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15))}
+              />
+            </div>
+          </div>
+
+          {readiness.warnings.length > 0 && (
+            <div className="p-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-[11px] font-medium">
+              {readiness.warnings.map((w, idx) => (
+                <div key={idx}>⚠️ {w}</div>
+              ))}
+            </div>
+          )}
+
           {/* Dispatch Readiness Checklist */}
           <div
             className={`p-3 rounded-xl border flex flex-col gap-1.5 ${
@@ -370,6 +446,15 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
               />
             </div>
             <div>
+              <label className="text-[11px] font-bold text-slate-700 block mb-1">Delivery Date</label>
+              <input
+                type="date"
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white"
+                value={deliveryDate ? dateStringToIso(deliveryDate) : ''}
+                onChange={(e) => setDeliveryDate(isoToDisplayDate(e.target.value))}
+              />
+            </div>
+            <div>
               <label className="text-[11px] font-bold text-slate-700 block mb-1">Trans. Doc Date</label>
               <input
                 type="text"
@@ -430,16 +515,26 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
           )}
         </div>
 
-        {/* Footer Actions */}
+          {/* Footer Actions */}
         <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleDownloadJson}
-            className="h-9 px-3.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-blue-600" />
-            <span>Download NIC JSON</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadJson}
+              className="h-9 px-3 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600" />
+              <span>NIC JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintSlip}
+              className="h-9 px-3 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 text-amber-600" />
+              <span>View / Print EWB Slip</span>
+            </button>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button

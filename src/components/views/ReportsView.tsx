@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AuditEvent,
   BusinessProfile,
+  CreditDebitNote,
   Invoice,
   PurchaseCategory,
   PurchaseEntry,
@@ -11,10 +13,15 @@ import {
   buildGstr1SalesRows,
   buildHsnSummaryRows,
   buildPartyReceivableRows,
+  buildRateWiseGstRows,
   buildReceiptRegisterRows,
+  exportAuditLogCsv,
+  exportCreditDebitNotesCsv,
+  exportEwayBillRegisterCsv,
   exportGstr1Csv,
   exportHsnSummaryCsv,
   exportPurchaseItcCsv,
+  exportRateWiseGstCsv,
   exportReceiptsCsv,
   exportReceivablesCsv,
   generateCaAuditReportHtml,
@@ -44,6 +51,8 @@ import {
 interface ReportsViewProps {
   invoices: Invoice[];
   purchases: PurchaseEntry[];
+  notes?: CreditDebitNote[];
+  auditLogs?: AuditEvent[];
   businessProfile: BusinessProfile;
   gstRate?: number;
   hsnCode?: string;
@@ -52,7 +61,7 @@ interface ReportsViewProps {
   onDeletePurchase: (id: string) => void;
 }
 
-type ReportTab = 'gstr1' | 'hsn' | 'purchases' | 'receipts';
+type ReportTab = 'gstr1' | 'hsn' | 'purchases' | 'receipts' | 'notes_ewb';
 
 const PURCHASE_CATEGORIES: PurchaseCategory[] = [
   'Profiles & Extrusions',
@@ -66,6 +75,8 @@ const PURCHASE_CATEGORIES: PurchaseCategory[] = [
 export const ReportsView: React.FC<ReportsViewProps> = ({
   invoices,
   purchases,
+  notes = [],
+  auditLogs = [],
   businessProfile,
   gstRate = 18,
   hsnCode = '39252000',
@@ -132,13 +143,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [filteredInvoices]
   );
 
-  // Aggregate KPI Totals
-  const outTaxable = roundCurrency(salesRows.reduce((s, r) => s + r.taxableValue, 0));
-  const outCgst = roundCurrency(salesRows.reduce((s, r) => s + r.cgst, 0));
-  const outSgst = roundCurrency(salesRows.reduce((s, r) => s + r.sgst, 0));
-  const outIgst = roundCurrency(salesRows.reduce((s, r) => s + r.igst, 0));
+  const rateWiseRows = useMemo(() => buildRateWiseGstRows(salesRows), [salesRows]);
+
+  const filteredNotes = useMemo(
+    () => notes.filter((n) => n.status !== 'cancelled' && isDateInRange(n.noteDate, range)),
+    [notes, range]
+  );
+
+  const ewbInvoices = useMemo(
+    () => filteredInvoices.filter((i) => i.status !== 'draft' && (i.eWayBillNumber || i.vehicleNumber)),
+    [filteredInvoices]
+  );
+
+  const noteDeltaTaxable = filteredNotes.reduce(
+    (s, n) => s + (n.type === 'credit' ? -n.taxableAmount : n.taxableAmount),
+    0
+  );
+  const noteDeltaCgst = filteredNotes.reduce(
+    (s, n) => s + (n.type === 'credit' ? -n.cgst : n.cgst),
+    0
+  );
+  const noteDeltaSgst = filteredNotes.reduce(
+    (s, n) => s + (n.type === 'credit' ? -n.sgst : n.sgst),
+    0
+  );
+  const noteDeltaIgst = filteredNotes.reduce(
+    (s, n) => s + (n.type === 'credit' ? -n.igst : n.igst),
+    0
+  );
+
+  // Aggregate KPI Totals (Sales adjusted for Credit/Debit Notes)
+  const outTaxable = roundCurrency(salesRows.reduce((s, r) => s + r.taxableValue, 0) + noteDeltaTaxable);
+  const outCgst = roundCurrency(salesRows.reduce((s, r) => s + r.cgst, 0) + noteDeltaCgst);
+  const outSgst = roundCurrency(salesRows.reduce((s, r) => s + r.sgst, 0) + noteDeltaSgst);
+  const outIgst = roundCurrency(salesRows.reduce((s, r) => s + r.igst, 0) + noteDeltaIgst);
   const outTaxTotal = roundCurrency(outCgst + outSgst + outIgst);
-  const outGross = roundCurrency(salesRows.reduce((s, r) => s + r.invoiceTotal, 0));
+  const outGross = roundCurrency(
+    salesRows.reduce((s, r) => s + r.invoiceTotal, 0) +
+      filteredNotes.reduce((s, n) => s + (n.type === 'credit' ? -n.totalAmount : n.totalAmount), 0)
+  );
 
   const eligiblePurchases = filteredPurchases.filter((p) => p.itcEligible);
   const inTaxable = roundCurrency(filteredPurchases.reduce((s, p) => s + p.taxableAmount, 0));
@@ -310,6 +353,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {auditLogs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => exportAuditLogCsv(auditLogs, range.label)}
+              className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              title="Download document audit trail CSV"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-600" />
+              <span>Audit Log CSV ({auditLogs.length})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSaveAuditPdf}
@@ -435,14 +489,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </div>
 
+      {/* Return Preparation Disclaimer */}
+      <div className="px-4 py-2.5 rounded-xl bg-blue-50/80 border border-blue-200 text-[11px] text-blue-900">
+        <strong>GST Return Preparation Exports Only (Not a Filed Return):</strong> Verify outward tax slabs, Credit/Debit Notes, and Input Tax Credit eligibility against your portal GSTR-2B &amp; Section 16/17(5) rules with your Chartered Accountant before filing.
+      </div>
+
       {/* Report Selector Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         {(
           [
-            ['gstr1', `1. GSTR-1 Sales Register (${salesRows.length})`],
+            ['gstr1', `1. GSTR-1 & Rate Breakup (${salesRows.length})`],
             ['hsn', `2. HSN / SAC Summary (${hsnRows.length})`],
-            ['purchases', `3. Purchase / Input ITC Ledger (${filteredPurchases.length})`],
-            ['receipts', `4. Payment Receipts & Receivables (${receiptRows.length})`],
+            ['purchases', `3. Purchase / ITC Ledger (${filteredPurchases.length})`],
+            ['receipts', `4. Receipts & Ageing (${receiptRows.length})`],
+            ['notes_ewb', `5. Notes (${filteredNotes.length}) & E-Way Bills (${ewbInvoices.length})`],
           ] as [ReportTab, string][]
         ).map(([id, label]) => (
           <button
@@ -462,10 +522,65 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* ==================== TAB 1: GSTR-1 SALES REGISTER ==================== */}
       {activeTab === 'gstr1' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="space-y-6">
+          {/* Rate-Wise GST Breakup Summary */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">GST Rate-Wise Outward Summary (Slab Breakup)</h3>
+                <p className="text-[11px] text-slate-500">Taxable value, CGST, SGST, IGST grouped by GST rate for {range.label}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => exportRateWiseGstCsv(rateWiseRows, range.label)}
+                className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Rate-Wise CSV</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase text-[10.5px] font-bold border-b border-slate-200">
+                    <th className="py-2 px-4">GST Slab</th>
+                    <th className="py-2 px-3">Tax Category</th>
+                    <th className="py-2 px-3 text-center">Invoices</th>
+                    <th className="py-2 px-3 text-right">Taxable Value</th>
+                    <th className="py-2 px-3 text-right">CGST</th>
+                    <th className="py-2 px-3 text-right">SGST</th>
+                    <th className="py-2 px-3 text-right">IGST</th>
+                    <th className="py-2 px-4 text-right">Total Tax</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rateWiseRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-6 text-center text-slate-400">No outward GST slabs in {range.label}.</td>
+                    </tr>
+                  ) : (
+                    rateWiseRows.map((rb) => (
+                      <tr key={rb.gstRate} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-bold text-blue-700">{rb.gstRate}%</td>
+                        <td className="py-2.5 px-3 text-slate-700">{rb.taxCategory}</td>
+                        <td className="py-2.5 px-3 text-center font-mono">{rb.invoiceCount}</td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold">{formatINR(rb.taxableValue)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(rb.cgst)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(rb.sgst)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(rb.igst)}</td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">{formatINR(rb.totalTax)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">GSTR-1 Outward Supplies Sales Register</h3>
+              <h3 className="text-sm font-bold text-slate-900">GSTR-1 Outward Supplies Sales Register (Rate-Split Rows)</h3>
               <p className="text-[11px] text-slate-500">
                 Includes B2B / B2C classification, Place of Supply, Reverse Charge, CGST / SGST / IGST, Round Off, and E-Way Bill No.
               </p>
@@ -540,6 +655,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 
@@ -1003,16 +1119,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <thead>
                   <tr className="bg-slate-100 text-slate-600 uppercase text-[10.5px] font-bold border-b border-slate-200">
                     <th className="py-2.5 px-3">Customer / Party</th>
-                    <th className="py-2.5 px-3 text-center">Inv</th>
-                    <th className="py-2.5 px-3 text-right">Billed</th>
-                    <th className="py-2.5 px-3 text-right">Paid</th>
-                    <th className="py-2.5 px-3 text-right">Due</th>
+                    <th className="py-2.5 px-2 text-center">Inv</th>
+                    <th className="py-2.5 px-2 text-right">Billed</th>
+                    <th className="py-2.5 px-2 text-right">Due</th>
+                    <th className="py-2.5 px-2 text-right">0-30d</th>
+                    <th className="py-2.5 px-2 text-right">31-60d</th>
+                    <th className="py-2.5 px-2 text-right">61+d</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {receivableRows.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                      <td colSpan={7} className="py-8 text-center text-slate-400">
                         No party balances in {range.label}.
                       </td>
                     </tr>
@@ -1023,12 +1141,128 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           <div className="font-semibold text-slate-900">{r.customerName}</div>
                           <div className="font-mono text-[10px] text-slate-500">{r.gstin}</div>
                         </td>
-                        <td className="py-2.5 px-3 text-center font-mono">{r.invoiceCount}</td>
-                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(r.totalBilled)}</td>
-                        <td className="py-2.5 px-3 text-right font-mono text-emerald-700">{formatINR(r.totalReceived)}</td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-800">
+                        <td className="py-2.5 px-2 text-center font-mono">{r.invoiceCount}</td>
+                        <td className="py-2.5 px-2 text-right font-mono">{formatINR(r.totalBilled)}</td>
+                        <td className="py-2.5 px-2 text-right font-mono font-bold text-amber-800">
                           {formatINR(r.balanceDue)}
                         </td>
+                        <td className="py-2.5 px-2 text-right font-mono text-[11px]">{formatINR(r.bucket0to30)}</td>
+                        <td className="py-2.5 px-2 text-right font-mono text-[11px]">{formatINR(r.bucket31to60)}</td>
+                        <td className="py-2.5 px-2 text-right font-mono text-[11px] text-rose-700 font-semibold">
+                          {formatINR(roundCurrency(r.bucket61to90 + r.bucket90Plus))}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 5: CREDIT/DEBIT NOTES & E-WAY BILL REGISTER ==================== */}
+      {activeTab === 'notes_ewb' && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Credit &amp; Debit Notes Register (GSTR-1 CDNR/CDNUR)</h3>
+                <p className="text-[11px] text-slate-500">Tax adjustments linked to original invoices in {range.label}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => exportCreditDebitNotesCsv(filteredNotes, range.label)}
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Notes CSV</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase text-[10.5px] font-bold border-b border-slate-200">
+                    <th className="py-2.5 px-4">Note #</th>
+                    <th className="py-2.5 px-3">Type</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Orig Inv #</th>
+                    <th className="py-2.5 px-3">Customer &amp; Reason</th>
+                    <th className="py-2.5 px-3 text-right">Taxable</th>
+                    <th className="py-2.5 px-3 text-right">GST</th>
+                    <th className="py-2.5 px-4 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredNotes.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 text-center text-slate-400">No Credit or Debit Notes in {range.label}.</td>
+                    </tr>
+                  ) : (
+                    filteredNotes.map((n) => (
+                      <tr key={n.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-bold text-slate-900">{n.noteNumber}</td>
+                        <td className="py-2.5 px-3 uppercase font-bold text-[10.5px]">{n.type}</td>
+                        <td className="py-2.5 px-3 font-mono">{n.noteDate}</td>
+                        <td className="py-2.5 px-3 font-mono text-blue-700 font-bold">{n.originalInvoiceNumber}</td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-slate-900">{n.customerName}</div>
+                          <div className="text-[11px] text-slate-500">{n.reason}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(n.taxableAmount)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatINR(n.cgst + n.sgst + n.igst)}</td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold">{formatINR(n.totalAmount)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">E-Way Bill &amp; Dispatch Register</h3>
+                <p className="text-[11px] text-slate-500">All consignments with EWB / vehicle details in {range.label}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => exportEwayBillRegisterCsv(filteredInvoices, range.label)}
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>EWB Register CSV</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase text-[10.5px] font-bold border-b border-slate-200">
+                    <th className="py-2.5 px-4">Invoice #</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Party</th>
+                    <th className="py-2.5 px-3">E-Way Bill No.</th>
+                    <th className="py-2.5 px-3">Part / Reason</th>
+                    <th className="py-2.5 px-3">Vehicle &amp; Mode</th>
+                    <th className="py-2.5 px-4 text-right">Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {ewbInvoices.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400">No E-Way Bill dispatch records in {range.label}.</td>
+                    </tr>
+                  ) : (
+                    ewbInvoices.map((i) => (
+                      <tr key={i.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-bold text-blue-700">{i.invoiceNumber}</td>
+                        <td className="py-2.5 px-3 font-mono">{i.date}</td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">{i.customer.companyName || i.customer.name}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">{i.eWayBillNumber || 'Pending EBN'}</td>
+                        <td className="py-2.5 px-3 text-[11px]">{i.eWayBillPartMode || 'combined'} • {i.eWayBillSubSupplyType || 'supply'}</td>
+                        <td className="py-2.5 px-3 font-mono">{i.vehicleNumber || '-'} ({i.transportMode || 'Road'})</td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold">{formatINR(i.totalAmount)}</td>
                       </tr>
                     ))
                   )}

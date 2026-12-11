@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   AppSettings,
+  AuditEvent,
   BusinessProfile,
   Customer,
   EWayBillGspProvider,
@@ -10,6 +11,7 @@ import {
   MeasurementUnit,
   ProfileBrandOption,
   ProfileFoilColor,
+  TaxpayerScheme,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import {
@@ -63,8 +65,10 @@ interface SettingsViewProps {
   quotations: Quotation[];
   invoices: Invoice[];
   customers?: Customer[];
+  auditLogs?: AuditEvent[];
   onUpdateProfile: (p: BusinessProfile) => void;
   onUpdateAppSettings: (s: AppSettings) => void;
+  onRestoreBackup?: (jsonText: string) => { success: boolean; error?: string };
   initialTab?: SettingsTab;
   theme?: ThemeMode;
   onSelectTheme?: (t: ThemeMode) => void;
@@ -76,8 +80,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   quotations,
   invoices,
   customers,
+  auditLogs = [],
   onUpdateProfile,
   onUpdateAppSettings,
+  onRestoreBackup,
   initialTab = 'quotation',
   theme = 'light',
   onSelectTheme,
@@ -143,6 +149,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.download = `upvc_craft_pro_backup_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
+
+  const handleRestoreFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const content = String(ev.target?.result || '');
+      if (onRestoreBackup) {
+        const res = onRestoreBackup(content);
+        setRestoreFeedback(
+          res.success
+            ? 'Backup restored successfully!'
+            : res.error || 'Could not restore backup file.'
+        );
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handleResetData = () => {
@@ -881,15 +909,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-[11px] text-slate-500 max-w-lg">
                   Every quote you save is automatically indexed. When you create your next quotation, the system increments the sequence without duplicate collision.
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={restoreInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={handleRestoreFileChange}
+                  />
                   <button
                     type="button"
                     onClick={handleExportBackup}
                     className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Export Database Backup (JSON)</span>
+                    <span>Export Backup (JSON)</span>
                   </button>
+                  {onRestoreBackup && (
+                    <button
+                      type="button"
+                      onClick={() => restoreInputRef.current?.click()}
+                      className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Restore Backup (JSON)</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleResetData}
@@ -899,6 +944,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>Reset to Demo Data</span>
                   </button>
                 </div>
+                {restoreFeedback && (
+                  <p className="w-full text-xs font-semibold text-blue-700 mt-1">{restoreFeedback}</p>
+                )}
               </div>
             </div>
           </div>
@@ -957,6 +1005,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) => handleInvoiceSettingChange('hsnCode', e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1 text-[11px]">Credit Note Prefix</label>
+                  <input
+                    type="text"
+                    value={settingsData.invoice.creditNotePrefix || 'CN'}
+                    onChange={(e) => handleInvoiceSettingChange('creditNotePrefix', e.target.value.toUpperCase())}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 uppercase text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1 text-[11px]">Debit Note Prefix</label>
+                  <input
+                    type="text"
+                    value={settingsData.invoice.debitNotePrefix || 'DN'}
+                    onChange={(e) => handleInvoiceSettingChange('debitNotePrefix', e.target.value.toUpperCase())}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 uppercase text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1 text-[11px]">Note Start Seq #</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={settingsData.invoice.startingNoteSequence ?? 1}
+                    onChange={(e) => handleInvoiceSettingChange('startingNoteSequence', parseInt(e.target.value, 10) || 1)}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1 text-xs">Shop GST Taxpayer Scheme</label>
+                  <select
+                    value={settingsData.invoice.taxpayerScheme || profileData.taxpayerScheme || 'regular'}
+                    onChange={(e) => {
+                      const val = e.target.value as TaxpayerScheme;
+                      handleInvoiceSettingChange('taxpayerScheme', val);
+                      handleProfileChange('taxpayerScheme', val);
+                    }}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white"
+                  >
+                    <option value="regular">Regular Taxpayer (Tax Invoice + GST)</option>
+                    <option value="composition">Composition Dealer (Bill of Supply, 0 GST)</option>
+                    <option value="unregistered">Unregistered Shop (Commercial Bill)</option>
+                  </select>
+                </div>
+                <div className="flex flex-col justify-center">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settingsData.invoice.eInvoiceEnabled ?? profileData.eInvoiceEnabled)}
+                      onChange={(e) => {
+                        handleInvoiceSettingChange('eInvoiceEnabled', e.target.checked);
+                        handleProfileChange('eInvoiceEnabled', e.target.checked);
+                      }}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>E-Invoicing (IRN / QR) Enabled</span>
+                  </label>
+                  <span className="text-[10.5px] text-slate-500 mt-0.5 pl-6">
+                    Enable for mandatory (₹5 Cr+) or voluntarily enabled GSTINs
+                  </span>
                 </div>
               </div>
 
@@ -1474,15 +1589,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-[11px] text-slate-500 max-w-lg">
                   Every quote you save is automatically indexed. When you create your next quotation, the system increments the sequence without duplicate collision.
                 </p>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={restoreInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={handleRestoreFileChange}
+                  />
                   <button
                     type="button"
                     onClick={handleExportBackup}
                     className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Export Database Backup (JSON)</span>
+                    <span>Export Backup (JSON)</span>
                   </button>
+                  {onRestoreBackup && (
+                    <button
+                      type="button"
+                      onClick={() => restoreInputRef.current?.click()}
+                      className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Restore Backup (JSON)</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleResetData}
@@ -1492,6 +1624,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>Reset to Demo Data</span>
                   </button>
                 </div>
+                {restoreFeedback && (
+                  <p className="w-full text-xs font-semibold text-blue-700 mt-1">{restoreFeedback}</p>
+                )}
               </div>
             </div>
           </div>
@@ -1714,6 +1849,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         });
                       }}
                     />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">GST Taxpayer Scheme</label>
+                    <select
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      value={profileData.taxpayerScheme || 'regular'}
+                      onChange={(e) => handleProfileChange('taxpayerScheme', e.target.value as TaxpayerScheme)}
+                    >
+                      <option value="regular">Regular GST Taxpayer (Issues Tax Invoice)</option>
+                      <option value="composition">Composition Scheme (Issues Bill of Supply)</option>
+                      <option value="unregistered">Unregistered Dealer (Non-GST Bill)</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-col justify-center">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(profileData.eInvoiceEnabled)}
+                        onChange={(e) => handleProfileChange('eInvoiceEnabled', e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>E-Invoicing (IRN &amp; QR) Active</span>
+                    </label>
+                    <span className="text-[10.5px] text-slate-500 mt-0.5 pl-6">
+                      Shows IRN / Ack No / QR fields on Tax Invoices ({auditLogs.length} audit events logged)
+                    </span>
                   </div>
                 </div>
 

@@ -4,6 +4,7 @@ import {
   AdminUserAccount,
   AppSettings,
   BusinessProfile,
+  CreditDebitNote,
   Customer,
   Invoice,
   PaymentRecord,
@@ -105,10 +106,14 @@ function mapCustomerSnapshotOrJoined(joined: any, snap: any, fallbackCustomerId?
       address: joined.address || '',
       city: joined.city || '',
       gstin: joined.gstin || undefined,
-      shippingAddress: joined.shipping_address || undefined,
-      shippingCity: joined.shipping_city || undefined,
-      shippingState: joined.shipping_state || undefined,
-      sameAsBilling: joined.same_as_billing ?? true,
+      shippingAddress: joined.shipping_address || snap?.shippingAddress || undefined,
+      shippingCity: joined.shipping_city || snap?.shippingCity || undefined,
+      shippingState: joined.shipping_state || snap?.shippingState || undefined,
+      shippingPinCode: snap?.shippingPinCode || undefined,
+      shippingGstin: snap?.shippingGstin || undefined,
+      customerType: snap?.customerType || undefined,
+      state: snap?.state || undefined,
+      sameAsBilling: joined.same_as_billing ?? snap?.sameAsBilling ?? true,
     };
   }
   const s = snap || {};
@@ -120,11 +125,14 @@ function mapCustomerSnapshotOrJoined(joined: any, snap: any, fallbackCustomerId?
     email: s.email || undefined,
     address: s.address || '',
     city: s.city || '',
+    state: s.state || undefined,
     gstin: s.gstin || undefined,
+    customerType: s.customerType || undefined,
     shippingAddress: s.shippingAddress || undefined,
     shippingCity: s.shippingCity || undefined,
     shippingState: s.shippingState || undefined,
     shippingPinCode: s.shippingPinCode || undefined,
+    shippingGstin: s.shippingGstin || undefined,
     sameAsBilling: s.sameAsBilling ?? true,
   };
 }
@@ -134,6 +142,12 @@ function mapLineItemRow(i: any) {
   delete rawAcc.__pricingMode;
   delete rawAcc.__fixedUnitPrice;
   delete rawAcc.__hsnCode;
+  delete rawAcc.__gstRate;
+  delete rawAcc.__taxCategory;
+  delete rawAcc.__taxPricingMode;
+  delete rawAcc.__discountType;
+  delete rawAcc.__discountValue;
+  delete rawAcc.__uqc;
   return {
     id: i.id,
     itemNumber: i.item_number,
@@ -156,6 +170,12 @@ function mapLineItemRow(i: any) {
     pricingMode: i.accessories?.__pricingMode || 'auto',
     fixedUnitPrice: i.accessories?.__fixedUnitPrice !== undefined ? Number(i.accessories.__fixedUnitPrice) : undefined,
     hsnCode: i.hsn_code || i.accessories?.__hsnCode || undefined,
+    gstRate: i.accessories?.__gstRate !== undefined ? Number(i.accessories.__gstRate) : undefined,
+    taxCategory: i.accessories?.__taxCategory || undefined,
+    taxPricingMode: i.accessories?.__taxPricingMode || undefined,
+    discountType: i.accessories?.__discountType || undefined,
+    discountValue: i.accessories?.__discountValue !== undefined ? Number(i.accessories.__discountValue) : undefined,
+    uqc: i.accessories?.__uqc || undefined,
     ratePerSqFt: Number(i.rate_per_sqft),
     hardwareCostPerUnit: Number(i.hardware_cost_per_unit),
     fittingCostPerSqFt: Number(i.fitting_cost_per_sqft),
@@ -316,6 +336,12 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
           ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
           ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
           ...(i.hsnCode ? { __hsnCode: i.hsnCode } : {}),
+          ...(i.gstRate !== undefined ? { __gstRate: i.gstRate } : {}),
+          ...(i.taxCategory ? { __taxCategory: i.taxCategory } : {}),
+          ...(i.taxPricingMode ? { __taxPricingMode: i.taxPricingMode } : {}),
+          ...(i.discountType ? { __discountType: i.discountType } : {}),
+          ...(i.discountValue !== undefined ? { __discountValue: i.discountValue } : {}),
+          ...(i.uqc ? { __uqc: i.uqc } : {}),
         },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
@@ -454,6 +480,10 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
           : undefined,
       transportMode: (row.transport_mode || row.customer_snapshot?.__transportMode || undefined) as Invoice['transportMode'],
       vehicleType: (row.vehicle_type || row.customer_snapshot?.__vehicleType || undefined) as Invoice['vehicleType'],
+      eWayBillPartMode: row.customer_snapshot?.__eWayBillPartMode || undefined,
+      eWayBillSubSupplyType: row.customer_snapshot?.__eWayBillSubSupplyType || undefined,
+      deliveryDate: row.customer_snapshot?.__deliveryDate || undefined,
+      shipToGstin: row.customer_snapshot?.__shipToGstin || undefined,
       transporterId: (row.transporter_id || row.customer_snapshot?.__transporterId || undefined) as string | undefined,
       transporterName: (row.transporter_name || row.customer_snapshot?.__transporterName || undefined) as string | undefined,
       transDocNo: (row.trans_doc_no || row.customer_snapshot?.__transDocNo || undefined) as string | undefined,
@@ -463,7 +493,20 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
       totalAmount: Number(row.total_amount),
       advanceReceived: Number(row.advance_received),
       balanceDue: Number(row.balance_due),
-      status: row.status,
+      status: row.customer_snapshot?.__isDraft ? 'draft' : row.status,
+      isDraft: Boolean(row.customer_snapshot?.__isDraft || row.status === 'draft'),
+      documentType: row.customer_snapshot?.__documentType || undefined,
+      issuedAt: row.customer_snapshot?.__issuedAt || undefined,
+      cancelledAt: row.customer_snapshot?.__cancelledAt || undefined,
+      cancelReason: row.customer_snapshot?.__cancelReason || undefined,
+      discountType: row.customer_snapshot?.__discountType || undefined,
+      discountValue: row.customer_snapshot?.__discountValue !== undefined ? Number(row.customer_snapshot.__discountValue) : undefined,
+      taxSnapshot: row.customer_snapshot?.__taxSnapshot || undefined,
+      irn: row.customer_snapshot?.__irn || undefined,
+      ackNo: row.customer_snapshot?.__ackNo || undefined,
+      ackDate: row.customer_snapshot?.__ackDate || undefined,
+      signedQrData: row.customer_snapshot?.__signedQrData || undefined,
+      eInvoiceStatus: row.customer_snapshot?.__eInvoiceStatus || undefined,
       notes: row.notes || undefined,
       extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
       customer: mapCustomerSnapshotOrJoined(row.customer, row.customer_snapshot, row.customer_id),
@@ -496,43 +539,43 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
     const trimmedVehicle = inv.vehicleNumber?.trim().toUpperCase();
     const trimmedPlaceOfSupply = inv.placeOfSupply?.trim();
     const trimmedEway = inv.eWayBillNumber?.trim().toUpperCase();
-    const hasCustomSnapMeta = Boolean(
-      trimmedVehicle ||
-        trimmedPlaceOfSupply ||
-        trimmedEway ||
-        inv.eWayBillDate ||
-        inv.eWayBillValidUpto ||
-        inv.eWayBillDistanceKm !== undefined ||
-        inv.transportMode ||
-        inv.vehicleType ||
-        inv.transporterId ||
-        inv.transporterName ||
-        inv.transDocNo ||
-        inv.transDocDate ||
-        inv.reverseCharge ||
-        inv.roundOff !== undefined
-    );
-    const customerSnapshot = hasCustomSnapMeta
-      ? {
-          ...inv.customer,
-          ...(trimmedVehicle ? { __vehicleNumber: trimmedVehicle } : {}),
-          ...(trimmedPlaceOfSupply ? { __placeOfSupply: trimmedPlaceOfSupply } : {}),
-          ...(trimmedEway ? { __eWayBillNumber: trimmedEway } : {}),
-          ...(inv.eWayBillDate ? { __eWayBillDate: inv.eWayBillDate } : {}),
-          ...(inv.eWayBillValidUpto ? { __eWayBillValidUpto: inv.eWayBillValidUpto } : {}),
-          ...(inv.eWayBillDistanceKm !== undefined ? { __eWayBillDistanceKm: inv.eWayBillDistanceKm } : {}),
-          ...(inv.transportMode ? { __transportMode: inv.transportMode } : {}),
-          ...(inv.vehicleType ? { __vehicleType: inv.vehicleType } : {}),
-          ...(inv.transporterId ? { __transporterId: inv.transporterId } : {}),
-          ...(inv.transporterName ? { __transporterName: inv.transporterName } : {}),
-          ...(inv.transDocNo ? { __transDocNo: inv.transDocNo } : {}),
-          ...(inv.transDocDate ? { __transDocDate: inv.transDocDate } : {}),
-          ...(inv.reverseCharge ? { __reverseCharge: true } : {}),
-          ...(inv.roundOff !== undefined ? { __roundOff: inv.roundOff } : {}),
-        }
-      : inv.customer;
+    const isDraftFlag = inv.status === 'draft' || Boolean(inv.isDraft);
+    const customerSnapshot = {
+      ...inv.customer,
+      ...(trimmedVehicle ? { __vehicleNumber: trimmedVehicle } : {}),
+      ...(trimmedPlaceOfSupply ? { __placeOfSupply: trimmedPlaceOfSupply } : {}),
+      ...(trimmedEway ? { __eWayBillNumber: trimmedEway } : {}),
+      ...(inv.eWayBillDate ? { __eWayBillDate: inv.eWayBillDate } : {}),
+      ...(inv.eWayBillValidUpto ? { __eWayBillValidUpto: inv.eWayBillValidUpto } : {}),
+      ...(inv.eWayBillDistanceKm !== undefined ? { __eWayBillDistanceKm: inv.eWayBillDistanceKm } : {}),
+      ...(inv.transportMode ? { __transportMode: inv.transportMode } : {}),
+      ...(inv.vehicleType ? { __vehicleType: inv.vehicleType } : {}),
+      ...(inv.eWayBillPartMode ? { __eWayBillPartMode: inv.eWayBillPartMode } : {}),
+      ...(inv.eWayBillSubSupplyType ? { __eWayBillSubSupplyType: inv.eWayBillSubSupplyType } : {}),
+      ...(inv.deliveryDate ? { __deliveryDate: inv.deliveryDate } : {}),
+      ...(inv.shipToGstin ? { __shipToGstin: inv.shipToGstin } : {}),
+      ...(inv.transporterId ? { __transporterId: inv.transporterId } : {}),
+      ...(inv.transporterName ? { __transporterName: inv.transporterName } : {}),
+      ...(inv.transDocNo ? { __transDocNo: inv.transDocNo } : {}),
+      ...(inv.transDocDate ? { __transDocDate: inv.transDocDate } : {}),
+      ...(inv.reverseCharge ? { __reverseCharge: true } : {}),
+      ...(inv.roundOff !== undefined ? { __roundOff: inv.roundOff } : {}),
+      ...(isDraftFlag ? { __isDraft: true } : {}),
+      ...(inv.documentType ? { __documentType: inv.documentType } : {}),
+      ...(inv.issuedAt ? { __issuedAt: inv.issuedAt } : {}),
+      ...(inv.cancelledAt ? { __cancelledAt: inv.cancelledAt } : {}),
+      ...(inv.cancelReason ? { __cancelReason: inv.cancelReason } : {}),
+      ...(inv.discountType ? { __discountType: inv.discountType } : {}),
+      ...(inv.discountValue !== undefined ? { __discountValue: inv.discountValue } : {}),
+      ...(inv.taxSnapshot ? { __taxSnapshot: inv.taxSnapshot } : {}),
+      ...(inv.irn ? { __irn: inv.irn } : {}),
+      ...(inv.ackNo ? { __ackNo: inv.ackNo } : {}),
+      ...(inv.ackDate ? { __ackDate: inv.ackDate } : {}),
+      ...(inv.signedQrData ? { __signedQrData: inv.signedQrData } : {}),
+      ...(inv.eInvoiceStatus ? { __eInvoiceStatus: inv.eInvoiceStatus } : {}),
+    };
 
-    const { error: invErr } = await supabase.from('invoices').upsert({
+    const baseRow = {
       id: inv.id,
       user_id: userId,
       invoice_number: inv.invoiceNumber,
@@ -548,7 +591,13 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
       status: inv.status,
       notes: inv.notes || null,
       extra_charges: inv.extraCharges || [],
-    });
+    };
+    let { error: invErr } = await supabase.from('invoices').upsert(baseRow);
+    if (invErr && isDraftFlag && String(invErr.code || '') === '23514') {
+      // Fallback for older databases whose status check doesn't include 'draft' yet
+      const retry = await supabase.from('invoices').upsert({ ...baseRow, status: 'pending' });
+      invErr = retry.error;
+    }
     if (invErr) throw invErr;
 
     await supabase.from('invoice_items').delete().eq('invoice_id', inv.id);
@@ -577,6 +626,12 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
           ...(i.pricingMode && i.pricingMode !== 'auto' ? { __pricingMode: i.pricingMode } : {}),
           ...(i.fixedUnitPrice !== undefined ? { __fixedUnitPrice: i.fixedUnitPrice } : {}),
           ...(i.hsnCode ? { __hsnCode: i.hsnCode } : {}),
+          ...(i.gstRate !== undefined ? { __gstRate: i.gstRate } : {}),
+          ...(i.taxCategory ? { __taxCategory: i.taxCategory } : {}),
+          ...(i.taxPricingMode ? { __taxPricingMode: i.taxPricingMode } : {}),
+          ...(i.discountType ? { __discountType: i.discountType } : {}),
+          ...(i.discountValue !== undefined ? { __discountValue: i.discountValue } : {}),
+          ...(i.uqc ? { __uqc: i.uqc } : {}),
         },
         rate_per_sqft: i.ratePerSqFt,
         hardware_cost_per_unit: i.hardwareCostPerUnit,
@@ -869,6 +924,98 @@ export async function dbDeletePurchase(userId: string, purchaseId: string): Prom
     return true;
   } catch (err) {
     console.warn('[Supabase] Failed to delete purchase entry:', err);
+    return false;
+  }
+}
+
+// ================= CREDIT / DEBIT NOTES =================
+
+export async function dbFetchNotes(userId: string): Promise<CreditDebitNote[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('credit_debit_notes')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map((row) => ({
+      id: row.id,
+      noteNumber: row.note_number,
+      type: row.note_type === 'debit' ? 'debit' : 'credit',
+      noteDate: row.note_date,
+      originalInvoiceId: row.original_invoice_id,
+      originalInvoiceNumber: row.original_invoice_number,
+      originalInvoiceDate: row.original_invoice_date,
+      customerName: row.customer_name,
+      customerGstin: row.customer_gstin || undefined,
+      placeOfSupply: row.place_of_supply || undefined,
+      supplyType: (row.supply_type as CreditDebitNote['supplyType']) || 'intra',
+      hsnCode: row.hsn_code || '39252000',
+      reason: row.reason,
+      taxableAmount: Number(row.taxable_amount || 0),
+      gstRate: Number(row.gst_rate || 18),
+      cgst: Number(row.cgst || 0),
+      sgst: Number(row.sgst || 0),
+      igst: Number(row.igst || 0),
+      totalAmount: Number(row.total_amount || 0),
+      status: row.status === 'cancelled' ? 'cancelled' : 'issued',
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch credit/debit notes:', err);
+    return null;
+  }
+}
+
+export async function dbSaveNote(userId: string, note: CreditDebitNote): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('credit_debit_notes').upsert({
+      id: note.id,
+      user_id: userId,
+      note_number: note.noteNumber,
+      note_type: note.type,
+      note_date: note.noteDate,
+      original_invoice_id: note.originalInvoiceId,
+      original_invoice_number: note.originalInvoiceNumber,
+      original_invoice_date: note.originalInvoiceDate,
+      customer_name: note.customerName,
+      customer_gstin: note.customerGstin || null,
+      place_of_supply: note.placeOfSupply || null,
+      supply_type: note.supplyType,
+      hsn_code: note.hsnCode,
+      reason: note.reason,
+      taxable_amount: note.taxableAmount,
+      gst_rate: note.gstRate,
+      cgst: note.cgst,
+      sgst: note.sgst,
+      igst: note.igst,
+      total_amount: note.totalAmount,
+      status: note.status,
+      notes: note.notes || null,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save credit/debit note:', err);
+    return false;
+  }
+}
+
+export async function dbDeleteNote(userId: string, noteId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase
+      .from('credit_debit_notes')
+      .delete()
+      .eq('id', noteId)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete credit/debit note:', err);
     return false;
   }
 }
