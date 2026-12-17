@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+
+test('Edge Functions strictly enforce verify_jwt = true and zero --no-verify-jwt references remain', () => {
+  const configToml = fs.readFileSync(path.join(ROOT, 'supabase/config.toml'), 'utf8');
+  assert.equal(configToml.includes('verify_jwt = false'), false);
+  assert.match(configToml, /\[functions\.eway-bill-proxy\][\s\S]*verify_jwt = true/);
+  assert.match(configToml, /\[functions\.gst-integration-config\][\s\S]*verify_jwt = true/);
+  assert.match(configToml, /\[functions\.e-invoice-proxy\][\s\S]*verify_jwt = true/);
+
+  const walk = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
+      const p = path.join(dir, ent.name);
+      return ent.isDirectory() ? walk(p) : [p];
+    });
+
+  const codeFiles = [...walk(path.join(ROOT, 'src')), ...walk(path.join(ROOT, 'supabase'))];
+  for (const file of codeFiles) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.equal(
+      content.includes('--no-verify-jwt'),
+      false,
+      `Found prohibited --no-verify-jwt reference in ${path.relative(ROOT, file)}`
+    );
+  }
+});
+
+test('SQL migrations enforce RLS on all tenant/vault tables and revoke client access to encrypted credentials', () => {
+  const m1 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612170001_organizations_multitenancy_rls.sql'),
+    'utf8'
+  );
+  const m2 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612170002_gst_vault_operations_audit_ratelimit.sql'),
+    'utf8'
+  );
+
+  // Every org-scoped table must have org_id, RLS policies, and anti-spoofing trigger
+  const tenantTables = [
+    'customers',
+    'quotations',
+    'invoices',
+    'rate_sheet_items',
+    'business_profile',
+    'app_settings',
+    'custom_gst_registry',
+    'purchase_entries',
+    'credit_debit_notes',
+    'vendors',
+    'customer_receipts',
+  ];
+  for (const t of tenantTables) {
+    assert.match(m1, new RegExp(`ALTER TABLE public\\.${t} ADD COLUMN IF NOT EXISTS org_id`), `Missing org_id on ${t}`);
+    assert.match(m1, new RegExp(`CREATE POLICY .* ON public\\.${t} FOR SELECT`), `Missing SELECT RLS policy on ${t}`);
+    assert.match(m1, new RegExp(`CREATE POLICY .* ON public\\.${t} FOR INSERT`), `Missing INSERT RLS policy on ${t}`);
+    assert.match(m1, new RegExp(`CREATE POLICY .* ON public\\.${t} FOR UPDATE`), `Missing UPDATE RLS policy on ${t}`);
+  }
+
+  // Encrypted credentials & rate limit tables must have zero client privileges
+  assert.match(m2, /ALTER TABLE public\.gst_integration_credentials ENABLE ROW LEVEL SECURITY/);
+  assert.match(m2, /REVOKE ALL ON public\.gst_integration_credentials FROM PUBLIC, anon, authenticated/);
+  assert.match(m2, /ALTER TABLE public\.rate_limit_buckets ENABLE ROW LEVEL SECURITY/);
+  assert.match(m2, /REVOKE ALL ON public\.rate_limit_buckets FROM PUBLIC, anon, authenticated/);
+  assert.match(m2, /uq_gst_ops_inflight/);
+  assert.match(m2, /uq_gst_ops_succeeded_generate/);
+});

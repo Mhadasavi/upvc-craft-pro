@@ -47,6 +47,7 @@ import {
   getScopedKey,
   loadFromStorage,
   restoreDatabaseBackup,
+  sanitizeAppSettingsForStorage,
   saveToStorage,
   setActiveStorageUser,
   STORAGE_KEYS,
@@ -61,6 +62,7 @@ import {
   dbDeleteReceipt,
   dbDeleteVendor,
   dbFetchAppSettings,
+  dbFetchAuditLogs,
   dbFetchBusinessProfile,
   dbFetchCustomers,
   dbFetchInvoices,
@@ -71,6 +73,7 @@ import {
   dbFetchReceipts,
   dbFetchVendors,
   dbSaveAppSettings,
+  dbSaveAuditLog,
   dbSaveBusinessProfile,
   dbSaveCustomer,
   dbSaveInvoice,
@@ -303,6 +306,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         cloudNotes,
         cloudVendors,
         cloudReceipts,
+        cloudAuditLogs,
       ] = await Promise.all([
         dbFetchAppSettings(user.id),
         dbFetchRateSheet(user.id),
@@ -313,6 +317,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         dbFetchNotes(user.id),
         dbFetchVendors(user.id),
         dbFetchReceipts(user.id),
+        dbFetchAuditLogs(user.orgId),
       ]);
 
       if (!active) return;
@@ -366,6 +371,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (cloudNotes !== null) setCreditDebitNotes(cloudNotes);
       if (cloudVendors !== null) setVendors(cloudVendors);
       if (cloudReceipts !== null) setCustomerReceipts(cloudReceipts);
+      if (cloudAuditLogs && cloudAuditLogs.length > 0) setAuditLogs(cloudAuditLogs);
     })();
 
     return () => {
@@ -454,14 +460,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
 
   const handleUpdateAppSettings = (newSettings: AppSettings) => {
-    setAppSettings(newSettings);
-    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), newSettings);
-    if (useCloud) dbSaveAppSettings(user.id, newSettings);
+    const clean = sanitizeAppSettingsForStorage(newSettings);
+    setAppSettings(clean);
+    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), clean);
+    if (useCloud) dbSaveAppSettings(user.id, clean);
 
     // If active quote is not yet saved in database, update it to the new format immediately
     const alreadySaved = quotations.some((q) => q.quoteNumber === activeQuoteNumber);
     if (!alreadySaved) {
-      const nextNumber = getNextQuotationNumber(quotations, newSettings.quotation);
+      const nextNumber = getNextQuotationNumber(quotations, clean.quotation);
       setActiveQuoteNumber(nextNumber);
     }
     showToast('Application Settings saved & database updated!');
@@ -751,13 +758,18 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     const evt: AuditEvent = {
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
+      orgId: user.orgId,
       entityType,
       entityId,
       entityLabel,
       action,
+      outcome: 'success',
       details,
     };
     setAuditLogs((prev) => [evt, ...prev].slice(0, 500));
+    if (useCloud) {
+      void dbSaveAuditLog(user.id, user.orgId, evt);
+    }
   };
 
   // Direct create invoice handler from CreateInvoiceView
@@ -1551,6 +1563,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'invoices' && (
             <InvoicesView
+              orgId={user.orgId}
               invoices={invoices}
               notes={creditDebitNotes}
               businessProfile={businessProfile}
@@ -1602,6 +1615,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'settings' && (
             <SettingsView
+              orgId={user.orgId}
               profile={businessProfile}
               appSettings={appSettings}
               quotations={quotations}

@@ -38,12 +38,43 @@ export function getScopedKey(baseKey: string, userId?: string | null): string {
   return `${baseKey}__${effectiveUser}`;
 }
 
+import type { AppSettings } from '../types';
+
+/**
+ * Removes sensitive GST/GSP/NIC credential fields so secrets are never persisted
+ * in browser localStorage, database settings JSONB, or exported backup files.
+ */
+export function sanitizeAppSettingsForStorage(settings: AppSettings): AppSettings {
+  if (!settings || typeof settings !== 'object') return settings;
+  const rawGsp = settings.invoice?.ewayGsp;
+  if (!rawGsp) return settings;
+  const safeProvider = rawGsp.provider === 'custom' ? 'sandbox' : rawGsp.provider || 'sandbox';
+  return {
+    ...settings,
+    invoice: {
+      ...settings.invoice,
+      ewayGsp: {
+        enabled: Boolean(rawGsp.enabled),
+        provider: safeProvider,
+        environment: rawGsp.environment === 'production' ? 'production' : 'sandbox',
+        defaultDistanceKm: Number(rawGsp.defaultDistanceKm) || 25,
+      },
+    },
+  };
+}
+
 export function loadFromStorage<T>(key: string, defaultValue: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return defaultValue;
     const parsed = JSON.parse(raw);
-    return parsed !== null && parsed !== undefined ? parsed : defaultValue;
+    if (parsed !== null && parsed !== undefined) {
+      if (key === STORAGE_KEYS.SETTINGS || key.startsWith(`${STORAGE_KEYS.SETTINGS}__`)) {
+        return sanitizeAppSettingsForStorage(parsed as AppSettings) as unknown as T;
+      }
+      return parsed;
+    }
+    return defaultValue;
   } catch (err) {
     console.warn(`[uPVC Storage] Failed to load key "${key}" from localStorage:`, err);
     return defaultValue;
@@ -52,7 +83,11 @@ export function loadFromStorage<T>(key: string, defaultValue: T): T {
 
 export function saveToStorage<T>(key: string, value: T): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    const toStore =
+      key === STORAGE_KEYS.SETTINGS || key.startsWith(`${STORAGE_KEYS.SETTINGS}__`)
+        ? sanitizeAppSettingsForStorage(value as unknown as AppSettings)
+        : value;
+    localStorage.setItem(key, JSON.stringify(toStore));
   } catch (err) {
     console.error(`[uPVC Storage] Failed to persist key "${key}" to localStorage:`, err);
   }
@@ -75,7 +110,10 @@ export function exportDatabaseBackup(userId?: string | null): string {
     try {
       const scoped = getScopedKey(k, userId);
       const item = localStorage.getItem(scoped);
-      if (item) backup[k] = JSON.parse(item);
+      if (item) {
+        const parsed = JSON.parse(item);
+        backup[k] = k === STORAGE_KEYS.SETTINGS ? sanitizeAppSettingsForStorage(parsed) : parsed;
+      }
     } catch {}
   });
   return JSON.stringify(backup, null, 2);

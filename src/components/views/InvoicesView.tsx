@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 
 interface InvoicesViewProps {
+  orgId?: string;
   invoices: Invoice[];
   notes?: CreditDebitNote[];
   customers?: Customer[];
@@ -67,6 +68,7 @@ interface InvoicesViewProps {
 }
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
+  orgId,
   invoices,
   notes = [],
   customers = [],
@@ -681,6 +683,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       {activeModalInvoice && (
         <InvoiceDetailModal
           isOpen={true}
+          orgId={orgId}
           invoice={activeModalInvoice}
           businessProfile={businessProfile}
           onClose={() => {
@@ -788,6 +791,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       {ewayTargetInvoice && (
         <GenerateEWayBillModal
           isOpen={true}
+          orgId={orgId}
           invoice={invoices.find((i) => i.id === ewayTargetInvoice.id) || ewayTargetInvoice}
           businessProfile={businessProfile}
           invoiceSettings={invoiceSettings}

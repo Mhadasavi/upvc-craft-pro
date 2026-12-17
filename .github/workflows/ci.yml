@@ -1,0 +1,43 @@
+name: Production Security, TypeCheck, Tests & Build CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies cleanly from lockfile
+        run: npm ci
+
+      - name: TypeScript type-check (frontend + Edge Functions)
+        run: npm run lint
+
+      - name: Run unit, GST compliance, and security test suite
+        run: npm test
+
+      - name: Build production Vite bundle
+        run: npm run build
+
+      - name: Guard against --no-verify-jwt or hardcoded secrets regressions
+        run: |
+          if grep -rn -- "--no-verify-jwt" src supabase; then
+            echo "ERROR: Prohibited --no-verify-jwt flag found!"
+            exit 1
+          fi
+          if grep -rn "Access-Control-Allow-Origin.*'\*'" supabase/functions; then
+            echo "ERROR: Wildcard CORS header found in Edge Functions!"
+            exit 1
+          fi

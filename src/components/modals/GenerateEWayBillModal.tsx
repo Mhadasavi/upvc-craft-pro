@@ -14,6 +14,7 @@ import {
   downloadNicEwayBillJson,
   generateEwayBillSlipHtml,
   generateEwayBillViaGsp,
+  reconcileEwayBillOperation,
   validateEwayBillReadiness,
 } from '../../utils/ewayBillService';
 import { printDocument } from '../../utils/printDocument';
@@ -32,6 +33,7 @@ import {
 
 interface GenerateEWayBillModalProps {
   isOpen: boolean;
+  orgId?: string;
   invoice: Invoice;
   businessProfile: BusinessProfile;
   invoiceSettings?: InvoiceSettings;
@@ -41,6 +43,7 @@ interface GenerateEWayBillModalProps {
 
 export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
   isOpen,
+  orgId,
   invoice,
   businessProfile,
   invoiceSettings,
@@ -77,8 +80,9 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
   const [manualEbn, setManualEbn] = useState(invoice.eWayBillNumber || '');
 
   const [isCallingApi, setIsCallingApi] = useState(false);
+  const [uncertainOpId, setUncertainOpId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
-    type: 'success' | 'error' | 'info';
+    type: 'success' | 'error' | 'info' | 'warning';
     text: string;
   } | null>(null);
 
@@ -145,6 +149,7 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
 
     try {
       const result = await generateEwayBillViaGsp({
+        orgId,
         invoice: draftInvoice,
         profile: businessProfile,
         gspConfig: invoiceSettings?.ewayGsp,
@@ -153,6 +158,7 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
       });
 
       if (result.success && result.ewayBillNo) {
+        setUncertainOpId(null);
         setManualEbn(result.ewayBillNo);
         const saved = buildUpdatedInvoice({
           eWayBillNumber: result.ewayBillNo,
@@ -163,6 +169,12 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
         setStatusMessage({
           type: 'success',
           text: `${result.message}${result.validUpto ? ` Valid up to: ${result.validUpto}` : ''}`,
+        });
+      } else if (result.status === 'outcome_unknown' && result.operationId) {
+        setUncertainOpId(result.operationId);
+        setStatusMessage({
+          type: 'warning',
+          text: result.message,
         });
       } else {
         setStatusMessage({
@@ -502,15 +514,71 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
 
           {statusMessage && (
             <div
-              className={`p-3 rounded-xl border text-xs font-medium ${
+              className={`p-3 rounded-xl border text-xs font-medium space-y-2 ${
                 statusMessage.type === 'success'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : statusMessage.type === 'warning'
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
                   : statusMessage.type === 'error'
                   ? 'bg-red-50 border-red-200 text-red-900'
                   : 'bg-blue-50 border-blue-200 text-blue-900'
               }`}
             >
-              {statusMessage.text}
+              <div>{statusMessage.text}</div>
+              {uncertainOpId && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-200">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const clean = manualEbn.trim();
+                      if (!isValidEWayBillNumber(clean)) {
+                        setStatusMessage({
+                          type: 'error',
+                          text: 'Enter the 12-digit E-Way Bill No. confirmed on NIC Portal above before marking succeeded.',
+                        });
+                        return;
+                      }
+                      const res = await reconcileEwayBillOperation({
+                        orgId,
+                        invoiceId: invoice.id,
+                        operationId: uncertainOpId,
+                        resolvedStatus: 'succeeded',
+                        ewayBillNo: clean,
+                      });
+                      if (res.ok) {
+                        setUncertainOpId(null);
+                        onSaveInvoice(buildUpdatedInvoice({ eWayBillNumber: clean }));
+                        setStatusMessage({ type: 'success', text: res.message });
+                      } else {
+                        setStatusMessage({ type: 'error', text: res.message });
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md bg-emerald-700 text-white font-bold text-[11px] cursor-pointer"
+                  >
+                    Reconcile with 12-digit EBN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await reconcileEwayBillOperation({
+                        orgId,
+                        invoiceId: invoice.id,
+                        operationId: uncertainOpId,
+                        resolvedStatus: 'failed',
+                      });
+                      if (res.ok) {
+                        setUncertainOpId(null);
+                        setStatusMessage({ type: 'info', text: res.message });
+                      } else {
+                        setStatusMessage({ type: 'error', text: res.message });
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md bg-white border border-amber-400 text-amber-900 font-bold text-[11px] cursor-pointer"
+                  >
+                    Confirm Not Generated on Portal (Allow Retry)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

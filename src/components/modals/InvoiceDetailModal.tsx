@@ -74,6 +74,7 @@ import {
 } from 'lucide-react';
 
 interface InvoiceDetailModalProps {
+  orgId?: string;
   invoice: Invoice;
   businessProfile: BusinessProfile;
   isOpen: boolean;
@@ -120,6 +121,7 @@ const INVOICE_TEMPLATES: {
 ];
 
 export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
+  orgId,
   invoice,
   businessProfile,
   isOpen,
@@ -2337,6 +2339,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       {showEwayModal && (
         <GenerateEWayBillModal
           isOpen={showEwayModal}
+          orgId={orgId}
           invoice={invoice}
           businessProfile={businessProfile}
           invoiceSettings={invoiceSettings}
