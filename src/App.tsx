@@ -303,11 +303,19 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
       if (cloudSettings) {
         setAppSettings(cloudSettings);
-        if (cloudSettings.invoice?.taxpayerScheme || cloudSettings.invoice?.eInvoiceEnabled !== undefined) {
+        if (
+          cloudSettings.invoice?.taxpayerScheme ||
+          cloudSettings.invoice?.eInvoiceEnabled !== undefined ||
+          cloudSettings.invoice?.eInvoiceConfig
+        ) {
           setBusinessProfile((prev) => ({
             ...prev,
             taxpayerScheme: cloudSettings.invoice.taxpayerScheme || prev.taxpayerScheme || 'regular',
-            eInvoiceEnabled: cloudSettings.invoice.eInvoiceEnabled ?? prev.eInvoiceEnabled ?? false,
+            eInvoiceEnabled:
+              cloudSettings.invoice.eInvoiceConfig
+                ? cloudSettings.invoice.eInvoiceConfig.mode !== 'disabled'
+                : cloudSettings.invoice.eInvoiceEnabled ?? prev.eInvoiceEnabled ?? false,
+            eInvoiceConfig: cloudSettings.invoice.eInvoiceConfig || prev.eInvoiceConfig,
           }));
         }
       } else {
@@ -1472,32 +1480,34 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               }}
               onUpdateProfile={(p) => {
                 handleProfileUpdate(p, 'Shop Profile and Settings updated!');
-                if (p.taxpayerScheme !== undefined || p.eInvoiceEnabled !== undefined) {
-                  handleUpdateAppSettings({
-                    ...appSettings,
-                    invoice: {
-                      ...appSettings.invoice,
-                      taxpayerScheme: p.taxpayerScheme ?? appSettings.invoice.taxpayerScheme,
-                      eInvoiceEnabled: p.eInvoiceEnabled ?? appSettings.invoice.eInvoiceEnabled,
-                    },
-                  });
-                }
               }}
               onUpdateAppSettings={(nextSettings) => {
                 handleUpdateAppSettings(nextSettings);
-                if (
-                  nextSettings.invoice.taxpayerScheme !== businessProfile.taxpayerScheme ||
-                  nextSettings.invoice.eInvoiceEnabled !== businessProfile.eInvoiceEnabled
-                ) {
-                  handleProfileUpdate(
-                    {
-                      ...businessProfile,
-                      taxpayerScheme: nextSettings.invoice.taxpayerScheme ?? businessProfile.taxpayerScheme,
-                      eInvoiceEnabled: nextSettings.invoice.eInvoiceEnabled ?? businessProfile.eInvoiceEnabled,
-                    },
-                    'Tax & Business Profile settings updated!'
-                  );
-                }
+                setBusinessProfile((prev) => {
+                  const nextEnabled =
+                    nextSettings.invoice.eInvoiceConfig !== undefined
+                      ? nextSettings.invoice.eInvoiceConfig.mode !== 'disabled'
+                      : nextSettings.invoice.eInvoiceEnabled ?? prev.eInvoiceEnabled;
+                  const nextScheme = nextSettings.invoice.taxpayerScheme ?? prev.taxpayerScheme;
+                  const nextCfg = nextSettings.invoice.eInvoiceConfig ?? prev.eInvoiceConfig;
+                  if (
+                    nextScheme === prev.taxpayerScheme &&
+                    nextEnabled === prev.eInvoiceEnabled &&
+                    JSON.stringify(nextCfg) === JSON.stringify(prev.eInvoiceConfig)
+                  ) {
+                    return prev;
+                  }
+                  const synced: BusinessProfile = {
+                    ...prev,
+                    taxpayerScheme: nextScheme,
+                    eInvoiceEnabled: nextEnabled,
+                    eInvoiceConfig: nextCfg,
+                  };
+                  if (useCloud) {
+                    void dbSaveBusinessProfile(user.id, synced);
+                  }
+                  return synced;
+                });
               }}
               onRestoreBackup={handleRestoreBackup}
             />

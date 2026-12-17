@@ -4,6 +4,9 @@ import {
   CustomerType,
   DimensionDisplayMode,
   DiscountType,
+  EInvoiceConfig,
+  EInvoiceEnforcementPolicy,
+  EInvoiceStatus,
   ExtraCharge,
   InvoiceDocumentType,
   InvoiceRateBreakupRow,
@@ -1086,4 +1089,149 @@ export function getNextNoteNumber(
       }
     });
   return `${effectivePrefix}-${shortFY}-${String(Math.max(1, maxSeq + 1)).padStart(3, '0')}`;
+}
+
+export const DEFAULT_EINVOICE_CONFIG: EInvoiceConfig = {
+  mode: 'disabled',
+  generationMode: 'manual',
+  enforcement: 'flexible',
+  includeB2B: true,
+  includeSezExport: true,
+  includeCreditDebitNotes: true,
+  autoSkipB2C: true,
+  showUpiQrOnB2C: false,
+};
+
+/**
+ * Resolves effective SaaS E-Invoicing configuration across BusinessProfile & InvoiceSettings,
+ * maintaining backward compatibility with the legacy `eInvoiceEnabled` boolean toggle.
+ */
+export function resolveEInvoiceConfig(
+  profile?: Partial<BusinessProfile>,
+  invoiceSettings?: Partial<InvoiceSettings>
+): EInvoiceConfig {
+  const rawCfg = invoiceSettings?.eInvoiceConfig ?? profile?.eInvoiceConfig;
+  const legacyEnabled = Boolean(invoiceSettings?.eInvoiceEnabled ?? profile?.eInvoiceEnabled);
+  const mode = rawCfg?.mode ?? (legacyEnabled ? 'voluntary' : 'disabled');
+  return {
+    ...DEFAULT_EINVOICE_CONFIG,
+    ...rawCfg,
+    mode,
+  };
+}
+
+/**
+ * Evaluates whether a specific invoice is eligible/required for IRP E-Invoicing (IRN/QR)
+ * based on the tenant's GST scheme, E-Invoicing applicability mode, and buyer transaction type.
+ */
+export function evaluateInvoiceEInvoiceApplicability(params: {
+  taxpayerScheme?: TaxpayerScheme;
+  documentType?: InvoiceDocumentType;
+  customerType?: CustomerType;
+  customerGstin?: string;
+  eInvoiceConfig: EInvoiceConfig;
+  irn?: string;
+}): {
+  applicable: boolean;
+  supplyCategory: 'b2b' | 'sez_export' | 'b2c' | 'exempt_doc';
+  reason: string;
+  status: EInvoiceStatus;
+  enforcement: EInvoiceEnforcementPolicy;
+} {
+  const scheme = params.taxpayerScheme || 'regular';
+  const docType = params.documentType || 'tax_invoice';
+  const cfg = params.eInvoiceConfig;
+  const enforcement: EInvoiceEnforcementPolicy = cfg.enforcement || 'flexible';
+  const hasIrn = Boolean((params.irn || '').trim());
+
+  if (scheme !== 'regular' || docType !== 'tax_invoice') {
+    return {
+      applicable: false,
+      supplyCategory: 'exempt_doc',
+      reason:
+        docType === 'bill_of_supply'
+          ? 'Bill of Supply (Composition / Exempt) — IRP E-Invoicing is not applicable.'
+          : 'Commercial Non-GST Bill — IRP E-Invoicing is not applicable.',
+      status: 'not_applicable',
+      enforcement,
+    };
+  }
+
+  if (cfg.mode === 'disabled') {
+    return {
+      applicable: false,
+      supplyCategory: 'exempt_doc',
+      reason: 'E-Invoicing (IRN) is turned off in Shop GST Settings.',
+      status: 'not_applicable',
+      enforcement,
+    };
+  }
+
+  const cleanGst = (params.customerGstin || '').trim().toUpperCase();
+  const cType = params.customerType;
+  const isSezOrExport = cType === 'sez' || cType === 'export';
+  const isB2B = !isSezOrExport && (cleanGst.length === 15 || cType === 'registered' || cType === 'composition');
+
+  if (isSezOrExport) {
+    if (cfg.includeSezExport === false) {
+      return {
+        applicable: false,
+        supplyCategory: 'sez_export',
+        reason: 'SEZ / Export E-Invoicing is unchecked in Shop Settings.',
+        status: 'not_applicable',
+        enforcement,
+      };
+    }
+    return {
+      applicable: true,
+      supplyCategory: 'sez_export',
+      reason:
+        cfg.mode === 'mandatory'
+          ? 'Mandatory E-Invoice (AATO ≥ ₹5 Cr) applies to SEZ / Export Tax Invoices.'
+          : 'Voluntary E-Invoice active on GSTIN — IRN applies to SEZ / Export Tax Invoices.',
+      status: hasIrn ? 'generated' : 'pending',
+      enforcement,
+    };
+  }
+
+  if (isB2B) {
+    if (cfg.includeB2B === false) {
+      return {
+        applicable: false,
+        supplyCategory: 'b2b',
+        reason: 'B2B E-Invoicing is unchecked in Shop Settings.',
+        status: 'not_applicable',
+        enforcement,
+      };
+    }
+    return {
+      applicable: true,
+      supplyCategory: 'b2b',
+      reason:
+        cfg.mode === 'mandatory'
+          ? 'Mandatory E-Invoice (AATO ≥ ₹5 Cr) applies to this B2B Tax Invoice.'
+          : 'Voluntary E-Invoice active on GSTIN — IRN applies to B2B Tax Invoices until disabled on IRP.',
+      status: hasIrn ? 'generated' : 'pending',
+      enforcement,
+    };
+  }
+
+  // B2C Unregistered buyer
+  if (cfg.autoSkipB2C !== false) {
+    return {
+      applicable: false,
+      supplyCategory: 'b2c',
+      reason: 'B2C retail supply (Unregistered buyer) — exempt from IRP E-Invoicing under GST rules.',
+      status: 'not_applicable',
+      enforcement,
+    };
+  }
+
+  return {
+    applicable: true,
+    supplyCategory: 'b2c',
+    reason: 'B2C auto-skip is disabled in Settings — IRN tracking enabled for this invoice.',
+    status: hasIrn ? 'generated' : 'pending',
+    enforcement,
+  };
 }

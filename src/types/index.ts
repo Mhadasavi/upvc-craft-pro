@@ -49,6 +49,23 @@ export type InvoiceDocumentType = 'tax_invoice' | 'bill_of_supply' | 'commercial
 
 export type EInvoiceStatus = 'not_applicable' | 'pending' | 'generated' | 'failed' | 'cancelled';
 
+export type EInvoiceApplicabilityMode = 'disabled' | 'voluntary' | 'mandatory';
+
+export type EInvoiceGenerationMode = 'manual' | 'nic_json' | 'gsp_api';
+
+export type EInvoiceEnforcementPolicy = 'flexible' | 'strict';
+
+export interface EInvoiceConfig {
+  mode: EInvoiceApplicabilityMode;
+  generationMode?: EInvoiceGenerationMode;
+  enforcement?: EInvoiceEnforcementPolicy;
+  includeB2B?: boolean;
+  includeSezExport?: boolean;
+  includeCreditDebitNotes?: boolean;
+  autoSkipB2C?: boolean;
+  showUpiQrOnB2C?: boolean;
+}
+
 export interface ProductTypologyMeta {
   id: ProductTypologyId;
   name: string;
@@ -364,6 +381,7 @@ export interface BusinessProfile {
   rateTier: string;
   taxpayerScheme?: TaxpayerScheme;
   eInvoiceEnabled?: boolean;
+  eInvoiceConfig?: EInvoiceConfig;
   termsAndConditions: string[];
   logoUrl?: string;
   companyLogoUrl?: string; // Official company logo printed on quotations and invoices
@@ -440,6 +458,7 @@ export interface InvoiceSettings {
   ewayGsp?: EWayBillGspConfig;
   taxpayerScheme?: TaxpayerScheme;
   eInvoiceEnabled?: boolean;
+  eInvoiceConfig?: EInvoiceConfig;
   creditNotePrefix?: string;
   debitNotePrefix?: string;
   startingNoteSequence?: number;
