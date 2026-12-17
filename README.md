@@ -49,7 +49,9 @@ The application is built using a modern web stack supporting both **Supabase Pos
 | **Parametric CAD Elevation Engine** | Real-time SVG window/door elevations with frame miters, sashes, sliding arrows, openable swing lines, foil colors, and zoom/pan controls. |
 | **Workshop Cut-List Optimizer** | Automated 45° miter saw cut-lists with welding burn-off allowance, steel reinforcement lengths, and glass daylight sizes. |
 | **GSTIN Intelligence & PAN Decoder** | Pan-India GST state detection, PAN entity-type identification, persistent customer directory, and separate Shipping / Site Address support. |
-| **GST Rule 46 Invoice Wizard & Payment Ledger** | Full-screen 3-step Create & Edit Invoice workflow with Product Catalog dropdown, 4-unit dimension entry (`in`, `mm`, `cm`, `ft`), per-item **HSN / SAC** codes for mixed bills, **Place of Supply** selector, **12-digit E-Way Bill** & **Vehicle No.** check (>₹50,000), Reverse Charge (`Yes/No`), Amount Chargeable in Words, statutory declaration, **Round Off (Nearest ₹1)**, duplicate-safe extra charges (Freight, Crane, Loading), and payment history (UPI, NEFT, Cash, Cheque). |
+| **GST Rule 46 Invoice Wizard & Payment Ledger** | Full-screen 3-step Create & Edit Invoice workflow with `Regular` / `Composition` / `Unregistered` schemes (auto-switching *Tax Invoice*, *Bill of Supply*, *Commercial Bill*), Product Catalog dropdown, 4-unit dimension entry (`in`, `mm`, `cm`, `ft`), per-item **HSN / SAC** & GST slabs, Tax-Exclusive/Inclusive pricing, item & bill-level discounts, **Place of Supply** selector, **12-digit E-Way Bill** & **Vehicle No.** check (>₹50,000), Reverse Charge (`Yes/No`), Amount Chargeable in Words, statutory declaration, **Round Off (Nearest ₹1)**, duplicate-safe extra charges, and payment history (UPI, NEFT, Cash, Cheque). |
+| **Multi-Tenant SaaS E-Invoicing (IRN / QR)** | Per-shop E-Invoicing modes (`Disabled`, `Voluntary Enabled < ₹5 Cr`, `Mandatory ≥ ₹5 Cr`) with direct `einvoice1.gst.gov.in` lookup, automatic B2B/SEZ/Export vs. B2C filtering, `Flexible` vs. `Strict` policy, **NIC e-Invoice JSON (`v1.1`)** export (`eInvoiceService.ts`), post-issue IRN/`SignedQRCode` attachment, pure-SVG QR rendering (`qrSvg.ts`) on all 3 invoice templates, and optional **Scan & Pay UPI QR**. |
+| **E-Way Bill, Credit/Debit Notes & CA Reports** | NIC v1.04 E-Way Bill JSON & GSP proxy (`ewayBillService.ts`), GST **Credit & Debit Notes** (`CreateNoteModal.tsx`), Purchase ITC Ledger & GSTR-3B net liability, Rate-Wise GST, HSN Table 12, and GSTR-1 CSV (with `IRN` & `E-Invoice Status`) exports (`ReportsView.tsx`, `caReports.ts`). |
 | **Print Templates, Dimension Toggle & PDF Naming** | 4 quotation layouts (*Architectural CAD*, *Executive B2B*, *Luxury Proposal*, *Workshop Slip*) and 3 invoice layouts (*Standard GST*, *Executive B2B*, *Luxury Tax Bill*) with per-item HSN/SAC column, selectable dimension units (`in + mm`, `all`, `in`, `mm`, `ft`), and `{Number}_{Customer Name}.pdf` saving. |
 | **Bilingual UI & Theme Engine** | Instant **English / हिंदी (Hindi)** switching across Dashboard, Header, Sidebar, and Settings, plus persistent **Light / Dark Mode**. |
 
@@ -60,6 +62,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 ```
 ├── architecture.md                    # System architecture, formulas & schemas
 ├── CHANGELOG.md                       # Chronological release & change log
+├── docs/                              # PM/BA/CA scope & GST compliance review docs
 ├── index.html                         # Application HTML shell
 ├── package.json                       # Dependencies & scripts
 ├── supabase_schema.sql                # PostgreSQL schema, triggers, RPCs & RLS policies
@@ -79,12 +82,16 @@ The application is built using a modern web stack supporting both **Supabase Pos
     ├── types/
     │   └── index.ts                   # Domain TypeScript interfaces
     ├── utils/
-    │   ├── calculations.ts            # Area, pricing, round-off, INR words & cut-list math
+    │   ├── calculations.ts            # Area, pricing, round-off, e-Invoice rules & cut-list math
+    │   ├── caReports.ts               # GSTR-1, HSN Table 12, ITC & CA audit CSV/PDF exports
+    │   ├── eInvoiceService.ts         # NIC e-Invoice JSON v1.1 payload builder & validator
     │   ├── elevationSvg.ts            # Standalone SVG CAD generator for print exports
+    │   ├── ewayBillService.ts         # NIC v1.04 E-Way Bill JSON & GSP proxy client
     │   ├── gstLookup.ts               # Indian GSTIN, Place of Supply, E-Way Bill & HSN presets
     │   ├── language.ts                # Translation dictionary (EN / HI)
     │   ├── pdfShare.ts                # Client-side PDF generation & WhatsApp sharing
     │   ├── printDocument.ts           # Print/PDF dispatcher, filename builder & HTML templates
+    │   ├── qrSvg.ts                   # Pure-TS ISO 18004 QR SVG generator (IRP & UPI QR)
     │   ├── storage.ts                 # User-scoped localStorage persistence
     │   ├── supabaseClient.ts          # Initialized Supabase client helper
     │   └── theme.ts                   # Light / Dark theme persistence
@@ -92,9 +99,9 @@ The application is built using a modern web stack supporting both **Supabase Pos
         ├── auth/                      # Login/Signup (`AuthScreen`) & Pending/Suspended gate
         ├── diagram/                   # Parametric SVG CAD elevations & thumbnails
         ├── layout/                    # Persistent Header & Sidebar navigation
-        ├── modals/                    # Customer, Cut-List, Invoice Detail & Print Quote modals
+        ├── modals/                    # Customer, Cut-List, EWB, Notes, Invoice Detail & Print modals
         ├── quotation/                 # Configurator, LivePricingCard, ProductSelector & SummaryBar
-        └── views/                     # Dashboard, Builder, Invoices, CRM, Rates, Settings & Admin
+        └── views/                     # Dashboard, Builder, Invoices, CRM, Rates, Reports, Settings & Admin
 ```
 
 ---
