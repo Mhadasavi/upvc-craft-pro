@@ -20,10 +20,12 @@ import {
   formatRoundOff,
   getItemDimensionDisplays,
   numberToIndianCurrencyWords,
+  resolveEInvoiceConfig,
   roundCurrency,
 } from './calculations';
 import { generateElevationSvgString } from './elevationSvg';
 import { parseGstinStructure, resolvePlaceOfSupply } from './gstLookup';
+import { generateQrSvgString } from './qrSvg';
 
 function formatShopFullAddress(profile: BusinessProfile): string {
   const cityState = [profile.city, profile.state]
@@ -362,6 +364,61 @@ export function generateInvoicePrintHtml(
     ).trim()
   );
 
+  // Statutory E-Invoice (IRN / Ack / Signed QR) block + optional B2C UPI Scan & Pay QR
+  const eInvCfg = resolveEInvoiceConfig(profile);
+  const hasIrnMetadata = Boolean(
+    taxSnap.documentType === 'tax_invoice' &&
+      (invoice.irn?.trim() || invoice.ackNo?.trim() || invoice.signedQrData?.trim())
+  );
+  const signedQrSvg =
+    taxSnap.documentType === 'tax_invoice' && invoice.signedQrData?.trim()
+      ? generateQrSvgString(invoice.signedQrData.trim(), { sizePx: 88, ecc: 'L', quietZone: 2 })
+      : '';
+  const eInvoiceBlockHtml = hasIrnMetadata
+    ? `
+      <div style="margin-bottom: 12px; padding: 8px 12px; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+        <div style="flex: 1; font-size: 10.5px; line-height: 1.45; min-width: 0;">
+          <div style="font-size: 9.5px; font-weight: 800; color: #1e40af; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 2px;">
+            GST e-Invoice (IRP Statutory Verification)
+          </div>
+          ${invoice.irn ? `<div style="word-break: break-all;"><strong>IRN:</strong> <span class="font-mono">${escapeHtml(invoice.irn)}</span></div>` : ''}
+          <div>
+            ${invoice.ackNo ? `<strong>Ack No.:</strong> <span class="font-mono">${escapeHtml(invoice.ackNo)}</span>` : ''}
+            ${invoice.ackNo && invoice.ackDate ? ' &nbsp;|&nbsp; ' : ''}
+            ${invoice.ackDate ? `<strong>Ack Date:</strong> <span class="font-mono">${escapeHtml(invoice.ackDate)}</span>` : ''}
+          </div>
+          ${!signedQrSvg ? '<div style="font-size: 9.5px; color: #475569; margin-top: 2px;">IRP Signed QR not attached on this copy.</div>' : ''}
+        </div>
+        ${
+          signedQrSvg
+            ? `<div style="text-align: center; flex-shrink: 0; background: #ffffff; padding: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+                ${signedQrSvg}
+                <div style="font-size: 8px; font-weight: 700; color: #1e3a8a; margin-top: 2px; text-transform: uppercase;">IRP Signed QR</div>
+              </div>`
+            : ''
+        }
+      </div>
+    `
+    : '';
+
+  const showUpiQr =
+    !signedQrSvg &&
+    Boolean(eInvCfg.showUpiQrOnB2C) &&
+    Boolean(profile.upiId?.trim()) &&
+    netBalanceDue > 0 &&
+    invoice.status !== 'cancelled' &&
+    invoice.status !== 'draft';
+  const upiUri = showUpiQr
+    ? `upi://pay?pa=${encodeURIComponent(profile.upiId.trim())}&pn=${encodeURIComponent(profile.shopName || 'Merchant')}&am=${netBalanceDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Inv ${invoice.invoiceNumber}`)}`
+    : '';
+  const upiQrSvg = upiUri ? generateQrSvgString(upiUri, { sizePx: 76, ecc: 'M', quietZone: 2 }) : '';
+  const upiQrHtml = upiQrSvg
+    ? `<div style="text-align: center; flex-shrink: 0; background: #ffffff; padding: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        ${upiQrSvg}
+        <div style="font-size: 8px; font-weight: 700; color: #047857; margin-top: 2px;">SCAN &amp; PAY UPI</div>
+      </div>`
+    : '';
+
   // --- ITEM ROWS FOR STANDARD & COMPACT ---
   const itemRows = invoice.items
     .map((item, idx) => {
@@ -481,6 +538,8 @@ export function generateInvoicePrintHtml(
         </div>
       </div>
 
+      ${eInvoiceBlockHtml}
+
       <table style="margin-bottom: 12px;">
         <thead>
           <tr style="background: #0f172a; color: white; font-size: 10px; text-transform: uppercase;">
@@ -503,10 +562,13 @@ export function generateInvoicePrintHtml(
             showBank
               ? `
             <div style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Bank Settlement Details:</div>
-            <div style="font-size: 10.5px; line-height: 1.4;">
-              <div>Bank: <strong>${profile.bankName}</strong></div>
-              <div>A/C: <strong class="font-mono">${profile.accountNo}</strong> | IFSC: <strong class="font-mono">${profile.ifscCode}</strong></div>
-              <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+              <div style="font-size: 10.5px; line-height: 1.4;">
+                <div>Bank: <strong>${profile.bankName}</strong></div>
+                <div>A/C: <strong class="font-mono">${profile.accountNo}</strong> | IFSC: <strong class="font-mono">${profile.ifscCode}</strong></div>
+                <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+              </div>
+              ${upiQrHtml}
             </div>
             `
               : ''
@@ -693,6 +755,8 @@ export function generateInvoicePrintHtml(
         </div>
       </div>
 
+      ${eInvoiceBlockHtml}
+
       <div style="margin-bottom: 16px;">
         <table>
           <thead>
@@ -717,11 +781,14 @@ export function generateInvoicePrintHtml(
             showBank
               ? `
             <div style="font-size: 10px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-bottom: 6px;">Bank Settlement Details:</div>
-            <div style="font-size: 11px; line-height: 1.5;">
-              <div>Bank: <strong>${profile.bankName}</strong></div>
-              <div>A/C Number: <strong class="font-mono">${profile.accountNo}</strong></div>
-              <div>IFSC Code: <strong class="font-mono">${profile.ifscCode}</strong></div>
-              <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+              <div style="font-size: 11px; line-height: 1.5;">
+                <div>Bank: <strong>${profile.bankName}</strong></div>
+                <div>A/C Number: <strong class="font-mono">${profile.accountNo}</strong></div>
+                <div>IFSC Code: <strong class="font-mono">${profile.ifscCode}</strong></div>
+                <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+              </div>
+              ${upiQrHtml}
             </div>
             `
               : ''
@@ -893,6 +960,8 @@ export function generateInvoicePrintHtml(
         </div>
       </div>
 
+      ${eInvoiceBlockHtml}
+
       <div style="margin-bottom: 16px;">
         <div style="font-weight: bold; font-size: 11px; text-transform: uppercase; margin-bottom: 6px; color: #334155;">Fenestration Item Schedule</div>
         <table>
@@ -920,11 +989,14 @@ export function generateInvoicePrintHtml(
             showBank
               ? `
           <div style="font-size: 10px; font-weight: bold; color: #64748b; text-transform: uppercase; margin-bottom: 4px;">Bank Settlement Details:</div>
-          <div style="font-size: 11px; line-height: 1.5;">
-            <div>Bank: <strong>${profile.bankName}</strong></div>
-            <div>A/C Number: <strong class="font-mono">${profile.accountNo}</strong></div>
-            <div>IFSC Code: <strong class="font-mono">${profile.ifscCode}</strong></div>
-            <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+            <div style="font-size: 11px; line-height: 1.5;">
+              <div>Bank: <strong>${profile.bankName}</strong></div>
+              <div>A/C Number: <strong class="font-mono">${profile.accountNo}</strong></div>
+              <div>IFSC Code: <strong class="font-mono">${profile.ifscCode}</strong></div>
+              <div>UPI ID: <strong class="font-mono" style="color: #047857;">${profile.upiId}</strong></div>
+            </div>
+            ${upiQrHtml}
           </div>
           `
               : ''

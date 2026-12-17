@@ -167,6 +167,8 @@ export interface Gstr1SalesRow {
   received: number;
   balanceDue: number;
   eWayBillNumber: string;
+  irn: string;
+  eInvoiceStatus: string;
   status: string;
 }
 
@@ -278,6 +280,8 @@ export function buildGstr1SalesRows(
           received: idx === 0 ? roundCurrency(inv.advanceReceived) : 0,
           balanceDue: idx === 0 ? roundCurrency(inv.balanceDue) : 0,
           eWayBillNumber: inv.eWayBillNumber || '',
+          irn: inv.irn || '',
+          eInvoiceStatus: inv.eInvoiceStatus || '',
           status: inv.status,
         });
       });
@@ -568,6 +572,8 @@ export function exportGstr1Csv(rows: Gstr1SalesRow[], periodLabel: string): void
       'Payments Received (INR)',
       'Balance Due (INR)',
       'E-Way Bill No.',
+      'IRN',
+      'E-Invoice Status',
       'Status',
     ],
     rows.map((r) => [
@@ -588,6 +594,8 @@ export function exportGstr1Csv(rows: Gstr1SalesRow[], periodLabel: string): void
       r.received.toFixed(2),
       r.balanceDue.toFixed(2),
       r.eWayBillNumber,
+      r.irn,
+      r.eInvoiceStatus,
       r.status.toUpperCase(),
     ]),
     `GSTR1_Sales_Register_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`

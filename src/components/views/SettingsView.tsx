@@ -4,6 +4,10 @@ import {
   AuditEvent,
   BusinessProfile,
   Customer,
+  EInvoiceApplicabilityMode,
+  EInvoiceConfig,
+  EInvoiceEnforcementPolicy,
+  EInvoiceGenerationMode,
   EWayBillGspProvider,
   Invoice,
   Quotation,
@@ -43,6 +47,8 @@ import {
   Printer,
   Languages,
   Truck,
+  ExternalLink,
+  QrCode,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
@@ -52,6 +58,7 @@ import {
   isoToDisplayDate,
   calculateValidUntilDate,
   getFinancialYearString,
+  resolveEInvoiceConfig,
 } from '../../utils/calculations';
 import { exportDatabaseBackup, clearAllStorageData } from '../../utils/storage';
 import { ThemeMode } from '../../utils/theme';
@@ -94,6 +101,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSaved, setIsSaved] = useState(false);
   const { language, setLanguage, t } = useLanguage();
   const isProfileDirtyRef = useRef(false);
+  const isSettingsDirtyRef = useRef(false);
   const profileDataRef = useRef<BusinessProfile>(profileData);
   profileDataRef.current = profileData;
   const [newBrandInput, setNewBrandInput] = useState('');
@@ -139,6 +147,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setProfileData(profile);
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!isSettingsDirtyRef.current) {
+      setSettingsData(appSettings);
+    }
+  }, [appSettings]);
 
   const handleExportBackup = () => {
     const jsonStr = exportDatabaseBackup();
@@ -260,6 +274,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleQuotationSettingChange = (field: keyof AppSettings['quotation'], value: any) => {
+    isSettingsDirtyRef.current = true;
     setSettingsData((prev) => ({
       ...prev,
       quotation: {
@@ -270,6 +285,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleInvoiceSettingChange = (field: keyof AppSettings['invoice'], value: any) => {
+    isSettingsDirtyRef.current = true;
     setSettingsData((prev) => ({
       ...prev,
       invoice: {
@@ -279,7 +295,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }));
   };
 
+  const activeScheme: TaxpayerScheme =
+    settingsData.invoice.taxpayerScheme || profileData.taxpayerScheme || 'regular';
+  const activeEInvoiceConfig: EInvoiceConfig = resolveEInvoiceConfig(
+    profileData,
+    settingsData.invoice
+  );
+
+  const handleUpdateEInvoiceConfig = (patch: Partial<EInvoiceConfig>) => {
+    const nextCfg: EInvoiceConfig = {
+      ...activeEInvoiceConfig,
+      ...patch,
+    };
+    const isEnabled = nextCfg.mode !== 'disabled';
+    isSettingsDirtyRef.current = true;
+    setSettingsData((prev) => ({
+      ...prev,
+      invoice: {
+        ...prev.invoice,
+        eInvoiceEnabled: isEnabled,
+        eInvoiceConfig: nextCfg,
+      },
+    }));
+    isProfileDirtyRef.current = true;
+    setProfileData((prev) => {
+      const next = {
+        ...prev,
+        eInvoiceEnabled: isEnabled,
+        eInvoiceConfig: nextCfg,
+      };
+      profileDataRef.current = next;
+      return next;
+    });
+  };
+
   const handleProductSettingChange = (field: keyof AppSettings['product'], value: any) => {
+    isSettingsDirtyRef.current = true;
     setSettingsData((prev) => ({
       ...prev,
       product: {
@@ -290,6 +341,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleCustomerSettingChange = (field: keyof AppSettings['customer'], value: any) => {
+    isSettingsDirtyRef.current = true;
     setSettingsData((prev) => ({
       ...prev,
       customer: {
@@ -302,6 +354,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     isProfileDirtyRef.current = false;
+    isSettingsDirtyRef.current = false;
     onUpdateProfile(profileDataRef.current);
     onUpdateAppSettings(settingsData);
     setIsSaved(true);
@@ -1039,39 +1092,167 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <div>
-                  <label className="font-bold text-slate-800 block mb-1 text-xs">Shop GST Taxpayer Scheme</label>
-                  <select
-                    value={settingsData.invoice.taxpayerScheme || profileData.taxpayerScheme || 'regular'}
-                    onChange={(e) => {
-                      const val = e.target.value as TaxpayerScheme;
-                      handleInvoiceSettingChange('taxpayerScheme', val);
-                      handleProfileChange('taxpayerScheme', val);
-                    }}
-                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white"
-                  >
-                    <option value="regular">Regular Taxpayer (Tax Invoice + GST)</option>
-                    <option value="composition">Composition Dealer (Bill of Supply, 0 GST)</option>
-                    <option value="unregistered">Unregistered Shop (Commercial Bill)</option>
-                  </select>
+              <div className="flex flex-col gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1 text-xs">Shop GST Taxpayer Scheme</label>
+                    <select
+                      value={activeScheme}
+                      onChange={(e) => {
+                        const val = e.target.value as TaxpayerScheme;
+                        handleInvoiceSettingChange('taxpayerScheme', val);
+                        handleProfileChange('taxpayerScheme', val);
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white"
+                    >
+                      <option value="regular">Regular Taxpayer (Tax Invoice + GST)</option>
+                      <option value="composition">Composition Dealer (Bill of Supply, 0 GST)</option>
+                      <option value="unregistered">Unregistered Shop (Commercial Bill)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="font-bold text-slate-800 text-xs">E-Invoicing (IRN &amp; QR) Applicability</label>
+                      <a
+                        href="https://einvoice1.gst.gov.in/Others/TaxpayerSearch"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[10.5px] font-bold text-blue-700 hover:underline"
+                      >
+                        <span>Check GSTIN Status</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    <select
+                      disabled={activeScheme !== 'regular'}
+                      value={activeScheme !== 'regular' ? 'disabled' : activeEInvoiceConfig.mode}
+                      onChange={(e) =>
+                        handleUpdateEInvoiceConfig({
+                          mode: e.target.value as EInvoiceApplicabilityMode,
+                        })
+                      }
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white disabled:bg-slate-100 disabled:text-slate-400"
+                    >
+                      <option value="disabled">Disabled / Not Applicable (AATO &lt; ₹5 Cr)</option>
+                      <option value="voluntary">Voluntary Enabled (AATO &lt; ₹5 Cr on IRP)</option>
+                      <option value="mandatory">Mandatory (AATO ≥ ₹5 Cr Statutory IRN)</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="flex flex-col justify-center">
-                  <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+
+                {activeScheme !== 'regular' ? (
+                  <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium">
+                    IRP E-Invoicing applies only to Regular GST Taxpayers issuing Tax Invoices.{' '}
+                    {activeScheme === 'composition' ? 'Composition Bills of Supply' : 'Unregistered Commercial Bills'} automatically skip IRN.
+                  </div>
+                ) : activeEInvoiceConfig.mode !== 'disabled' ? (
+                  <div className="pt-2.5 border-t border-slate-200 flex flex-col gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="font-bold text-slate-800 block mb-1 text-[11px]">IRN Generation Workflow</label>
+                        <select
+                          value={activeEInvoiceConfig.generationMode || 'manual'}
+                          onChange={(e) =>
+                            handleUpdateEInvoiceConfig({
+                              generationMode: e.target.value as EInvoiceGenerationMode,
+                            })
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-semibold text-xs text-slate-900 bg-white"
+                        >
+                          <option value="manual">Manual Entry (Paste IRN / Ack / Signed QR)</option>
+                          <option value="nic_json">NIC Offline JSON v1.1 Export (Free Portal Upload)</option>
+                          <option value="gsp_api">Live IRP / GSP API (Phase 2 Edge Proxy)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="font-bold text-slate-800 block mb-1 text-[11px]">Finalization Policy</label>
+                        <select
+                          value={activeEInvoiceConfig.enforcement || 'flexible'}
+                          onChange={(e) =>
+                            handleUpdateEInvoiceConfig({
+                              enforcement: e.target.value as EInvoiceEnforcementPolicy,
+                            })
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-semibold text-xs text-slate-900 bg-white"
+                        >
+                          <option value="flexible">Flexible (Allow issuing as Pending IRN &amp; update later)</option>
+                          <option value="strict">Strict (Require IRN before finalizing B2B / SEZ Tax Invoice)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="font-bold text-slate-700 text-[11px] block mb-1.5">
+                        Transaction Scope Rules (Choose what requires IRN):
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeEInvoiceConfig.includeB2B !== false}
+                            onChange={(e) => handleUpdateEInvoiceConfig({ includeB2B: e.target.checked })}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>B2B Supplies (Registered GSTIN buyers)</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeEInvoiceConfig.includeSezExport !== false}
+                            onChange={(e) => handleUpdateEInvoiceConfig({ includeSezExport: e.target.checked })}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>SEZ &amp; Export Supplies</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeEInvoiceConfig.includeCreditDebitNotes !== false}
+                            onChange={(e) =>
+                              handleUpdateEInvoiceConfig({ includeCreditDebitNotes: e.target.checked })
+                            }
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>B2B Credit &amp; Debit Notes</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeEInvoiceConfig.autoSkipB2C !== false}
+                            onChange={(e) => handleUpdateEInvoiceConfig({ autoSkipB2C: e.target.checked })}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>Auto-skip B2C Retail Invoices (Recommended)</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {activeEInvoiceConfig.mode === 'voluntary' && (
+                      <div className="text-[10.5px] text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1.5">
+                        <strong>Voluntary Mode Tip:</strong> If your GSTIN is voluntarily enabled on{' '}
+                        <code className="font-mono">einvoice1.gst.gov.in</code>, B2B Tax Invoices require IRN + Signed QR until you deactivate voluntary e-Invoicing on the GST portal.
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-[10.5px] text-slate-500">
+                    Enable only if your business turnover exceeds ₹5 Cr (Mandatory) or your GSTIN is voluntarily enabled on the IRP portal.
+                  </span>
+                )}
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-[11px] font-bold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={Boolean(settingsData.invoice.eInvoiceEnabled ?? profileData.eInvoiceEnabled)}
-                      onChange={(e) => {
-                        handleInvoiceSettingChange('eInvoiceEnabled', e.target.checked);
-                        handleProfileChange('eInvoiceEnabled', e.target.checked);
-                      }}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      checked={Boolean(activeEInvoiceConfig.showUpiQrOnB2C)}
+                      onChange={(e) => handleUpdateEInvoiceConfig({ showUpiQrOnB2C: e.target.checked })}
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                     />
-                    <span>E-Invoicing (IRN / QR) Enabled</span>
+                    <QrCode className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Print UPI Scan &amp; Pay QR Code on Invoices (when no IRP Signed QR is present)</span>
                   </label>
-                  <span className="text-[10.5px] text-slate-500 mt-0.5 pl-6">
-                    Enable for mandatory (₹5 Cr+) or voluntarily enabled GSTINs
-                  </span>
                 </div>
               </div>
 
@@ -1858,7 +2039,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <select
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                       value={profileData.taxpayerScheme || 'regular'}
-                      onChange={(e) => handleProfileChange('taxpayerScheme', e.target.value as TaxpayerScheme)}
+                      onChange={(e) => {
+                        const val = e.target.value as TaxpayerScheme;
+                        handleProfileChange('taxpayerScheme', val);
+                        handleInvoiceSettingChange('taxpayerScheme', val);
+                      }}
                     >
                       <option value="regular">Regular GST Taxpayer (Issues Tax Invoice)</option>
                       <option value="composition">Composition Scheme (Issues Bill of Supply)</option>
@@ -1866,17 +2051,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </select>
                   </div>
                   <div className="flex flex-col justify-center">
-                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(profileData.eInvoiceEnabled)}
-                        onChange={(e) => handleProfileChange('eInvoiceEnabled', e.target.checked)}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <span>E-Invoicing (IRN &amp; QR) Active</span>
-                    </label>
-                    <span className="text-[10.5px] text-slate-500 mt-0.5 pl-6">
-                      Shows IRN / Ack No / QR fields on Tax Invoices ({auditLogs.length} audit events logged)
+                    <label className="font-bold text-slate-800 block mb-1 text-xs">E-Invoicing (IRN &amp; QR) Mode</label>
+                    <select
+                      disabled={activeScheme !== 'regular'}
+                      value={activeScheme !== 'regular' ? 'disabled' : activeEInvoiceConfig.mode}
+                      onChange={(e) =>
+                        handleUpdateEInvoiceConfig({
+                          mode: e.target.value as EInvoiceApplicabilityMode,
+                        })
+                      }
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-bold text-xs text-slate-900 bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="disabled">Disabled / Not Applicable</option>
+                      <option value="voluntary">Voluntary Enabled (AATO &lt; ₹5 Cr)</option>
+                      <option value="mandatory">Mandatory (AATO ≥ ₹5 Cr)</option>
+                    </select>
+                    <span className="text-[10.5px] text-slate-500 mt-1">
+                      Configure B2B/B2C rules &amp; NIC JSON workflow in <strong>Invoice Rules</strong> tab ({auditLogs.length} audit events logged)
                     </span>
                   </div>
                 </div>

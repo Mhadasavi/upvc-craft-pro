@@ -27,6 +27,15 @@ import {
   generateEwayBillViaGsp,
 } from '../../utils/ewayBillService';
 import {
+  downloadNicEInvoiceJson,
+  validateEInvoiceReadiness,
+} from '../../utils/eInvoiceService';
+import {
+  buildDocumentFilename,
+  generateInvoicePrintHtml,
+  printDocument,
+} from '../../utils/printDocument';
+import {
   formatINR,
   formatRoundOff,
   getNextInvoiceNumber,
@@ -34,6 +43,8 @@ import {
   isoToDisplayDate,
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
+  resolveEInvoiceConfig,
+  evaluateInvoiceEInvoiceApplicability,
   roundCurrency,
   calculateAreaSqFt,
   numberToIndianCurrencyWords,
@@ -137,7 +148,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const hsnCode = (invoiceSettings?.hsnCode || '39252000').trim();
   const defaultDueDays = invoiceSettings?.defaultDueDays ?? 14;
   const taxpayerScheme = businessProfile.taxpayerScheme || invoiceSettings?.taxpayerScheme || 'regular';
-  const eInvoiceEnabled = Boolean(businessProfile.eInvoiceEnabled ?? invoiceSettings?.eInvoiceEnabled);
+  const eInvoiceConfig = resolveEInvoiceConfig(businessProfile, invoiceSettings);
+  const eInvoiceEnabled = eInvoiceConfig.mode !== 'disabled';
   const profileDefaultState = (
     businessProfile.state ||
     (businessProfile.gstin ? parseGstinStructure(businessProfile.gstin)?.stateName : '') ||
@@ -194,6 +206,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [irnInput, setIrnInput] = useState<string>(initialInvoice?.irn || '');
   const [ackNoInput, setAckNoInput] = useState<string>(initialInvoice?.ackNo || '');
   const [ackDateInput, setAckDateInput] = useState<string>(initialInvoice?.ackDate || '');
+  const [signedQrInput, setSignedQrInput] = useState<string>(initialInvoice?.signedQrData || '');
+  const [eInvFeedback, setEInvFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [billDiscountType, setBillDiscountType] = useState<DiscountType>(
     initialInvoice?.discountType || 'percent'
   );
@@ -213,6 +227,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // Customer & GST Auto-fill states
   const [gstinInput, setGstinInput] = useState(initialInvoice?.customer.gstin || '');
+  const [customerTypeInput, setCustomerTypeInput] = useState<CustomerType>(
+    initialInvoice?.customer.customerType ||
+      (initialInvoice?.customer.gstin?.trim().length === 15 ? 'registered' : 'unregistered')
+  );
   const [gstVerifiedMessage, setGstVerifiedMessage] = useState<string | null>(null);
   const [gstStructure, setGstStructure] = useState<{
     stateCode: string;
@@ -788,6 +806,13 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     resolvePlaceOfSupply(sameAsBilling ? customerState : shippingState || customerState, gstinInput) ||
     resolvePlaceOfSupply(shopStateName, businessProfile.gstin) ||
     '';
+  const resolvedCustomerType: CustomerType =
+    customerTypeInput === 'sez' || customerTypeInput === 'export' || customerTypeInput === 'composition'
+      ? customerTypeInput
+      : gstinInput.trim().length === 15
+      ? 'registered'
+      : customerTypeInput;
+
   const supplyTreatment = explainSupplyTaxTreatment({
     sellerGstin: businessProfile.gstin,
     sellerState: shopStateName,
@@ -795,7 +820,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     shipToGstin: sameAsBilling ? gstinInput : shipToGstin || gstinInput,
     customerState: sameAsBilling ? customerState : shippingState || customerState,
     placeOfSupply: resolvedPlaceOfSupply,
-    customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
+    customerType: resolvedCustomerType,
     taxpayerScheme,
   });
   const isInterState = supplyTreatment.supplyType === 'inter';
@@ -825,6 +850,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const gstAmount = taxSnapshot.totalGst;
   const roundOff = taxSnapshot.roundOff;
   const grandTotal = taxSnapshot.grandTotal;
+  const eInvoiceCheck = evaluateInvoiceEInvoiceApplicability({
+    taxpayerScheme,
+    documentType: taxSnapshot.documentType,
+    customerType: resolvedCustomerType,
+    customerGstin: gstinInput,
+    eInvoiceConfig,
+    irn: irnInput,
+  });
   const rule46Check = validateRule46InvoiceNumber(invoiceNumber);
   const existingPaidAmount = initialInvoice ? roundCurrency(initialInvoice.advanceReceived) : 0;
   const effectivePaidAmount = isEditMode ? existingPaidAmount : advanceAmount;
@@ -884,7 +917,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       city: customerCity,
       state: customerState || undefined,
       gstin: gstinInput || undefined,
-      customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
+      customerType: resolvedCustomerType,
       shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
       shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
@@ -912,6 +945,12 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       discountValue: item.discountValue,
     })),
     extraCharges: extraCharges.length > 0 ? extraCharges : undefined,
+    notes: invoiceNotes.trim() || undefined,
+    irn: irnInput.trim().toUpperCase() || undefined,
+    ackNo: ackNoInput.trim() || undefined,
+    ackDate: ackDateInput.trim() || undefined,
+    signedQrData: signedQrInput.trim() || undefined,
+    eInvoiceStatus: eInvoiceCheck.status,
     totalAmount: grandTotal,
     advanceReceived: effectivePaidAmount,
     balanceDue,
@@ -989,6 +1028,18 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       alert(msg);
       return;
     }
+    if (
+      !saveAsDraft &&
+      eInvoiceCheck.applicable &&
+      eInvoiceCheck.enforcement === 'strict' &&
+      !irnInput.trim()
+    ) {
+      const msg =
+        'Strict E-Invoicing Policy is active: Enter the 64-character IRP IRN before finalizing this B2B/SEZ/Export Tax Invoice (or save as Draft).';
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
     if (!isEditMode && advanceAmount > grandTotal) {
       setFormError(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
       alert(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
@@ -1028,7 +1079,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       city: customerCity,
       state: customerState || undefined,
       gstin: gstinInput || undefined,
-      customerType: gstinInput.trim().length === 15 ? 'registered' : 'unregistered',
+      customerType: resolvedCustomerType,
       shippingAddress: sameAsBilling ? customerAddress : (shippingAddress.trim() || customerAddress),
       shippingCity: sameAsBilling ? customerCity : (shippingCity.trim() || customerCity),
       shippingState: sameAsBilling ? customerState : (shippingState.trim() || customerState),
@@ -1103,11 +1154,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       };
     });
 
-    const resolvedIrnStatus: EInvoiceStatus | undefined = eInvoiceEnabled
-      ? irnInput.trim()
-        ? 'generated'
-        : 'pending'
-      : undefined;
+    const resolvedIrnStatus: EInvoiceStatus | undefined = eInvoiceCheck.status;
 
     if (isEditMode && initialInvoice && onUpdateInvoice) {
       const nextStatus: Invoice['status'] = saveAsDraft
@@ -1154,6 +1201,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         irn: irnInput.trim().toUpperCase() || undefined,
         ackNo: ackNoInput.trim() || undefined,
         ackDate: ackDateInput.trim() || undefined,
+        signedQrData: signedQrInput.trim() || undefined,
         eInvoiceStatus: resolvedIrnStatus,
         totalAmount: grandTotal,
         advanceReceived: existingPaidAmount,
@@ -1221,6 +1269,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       irn: irnInput.trim().toUpperCase() || undefined,
       ackNo: ackNoInput.trim() || undefined,
       ackDate: ackDateInput.trim() || undefined,
+      signedQrData: signedQrInput.trim() || undefined,
       eInvoiceStatus: resolvedIrnStatus,
       totalAmount: grandTotal,
       advanceReceived: advanceAmount,
@@ -1675,6 +1724,13 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         setShippingState(c.shippingState || '');
                         setSameAsBilling(c.sameAsBilling !== false);
                         setPlaceOfSupply('');
+                        if (c.customerType) {
+                          setCustomerTypeInput(c.customerType);
+                        } else if (c.gstin && c.gstin.trim().length === 15) {
+                          setCustomerTypeInput('registered');
+                        } else {
+                          setCustomerTypeInput('unregistered');
+                        }
                         if (c.gstin) {
                           handleGstChange(c.gstin, true);
                           setCustomerState(c.shippingState || parseGstinStructure(c.gstin)?.stateName || '');
@@ -1728,7 +1784,16 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       placeholder="e.g. 09AAACL2718E1ZE"
                       className="w-full h-10 pl-3 pr-20 rounded-lg bg-slate-50 border-2 border-blue-400 font-mono text-sm font-bold uppercase text-blue-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
                       value={gstinInput}
-                      onChange={(e) => handleGstChange(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        handleGstChange(val);
+                        const cleaned = val.trim().toUpperCase();
+                        if (cleaned.length === 15 && customerTypeInput === 'unregistered') {
+                          setCustomerTypeInput('registered');
+                        } else if (cleaned.length === 0 && customerTypeInput === 'registered') {
+                          setCustomerTypeInput('unregistered');
+                        }
+                      }}
                     />
                     <button
                       type="button"
@@ -1737,6 +1802,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     >
                       Verify
                     </button>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-slate-600 shrink-0">Buyer Tax Category:</label>
+                    <select
+                      value={resolvedCustomerType}
+                      onChange={(e) => setCustomerTypeInput(e.target.value as CustomerType)}
+                      className="flex-1 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                    >
+                      <option value="unregistered">Unregistered / Retail Consumer (B2C)</option>
+                      <option value="registered">Registered Regular Taxpayer (B2B)</option>
+                      <option value="composition">Registered Composition Dealer (B2B)</option>
+                      <option value="sez">SEZ Unit / Developer (IGST)</option>
+                      <option value="export">Export Customer (IGST)</option>
+                    </select>
                   </div>
                 </div>
 
@@ -2975,6 +3054,157 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 </div>
               </div>
 
+              {/* SaaS E-Invoicing (IRN / Signed QR / NIC JSON) Card — Always Above the Fold */}
+              {!eInvoiceEnabled &&
+                taxSnapshot.documentType === 'tax_invoice' &&
+                (gstinInput.trim().length === 15 ||
+                  resolvedCustomerType === 'sez' ||
+                  resolvedCustomerType === 'export') && (
+                  <div className="bg-slate-50 rounded-xl border border-slate-200 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] text-slate-600">
+                      <strong className="text-slate-800">E-Invoicing (IRN):</strong> Currently <strong>Disabled</strong> in{' '}
+                      <span className="font-semibold">Settings → Invoice &amp; GST</span>. Enable Voluntary or Mandatory mode if your GSTIN uses IRP.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draftInv = buildDraftInvoiceForEwb();
+                        const check = validateEInvoiceReadiness(draftInv, businessProfile);
+                        if (!check.valid) {
+                          setEInvFeedback({ type: 'error', text: check.errors[0] });
+                          return;
+                        }
+                        downloadNicEInvoiceJson(draftInv, businessProfile, { gstRate, defaultHsn: hsnCode });
+                        setEInvFeedback({
+                          type: check.warnings.length > 0 ? 'info' : 'success',
+                          text:
+                            check.warnings[0] ||
+                            'Downloaded NIC e-Invoice JSON (v1.1) for upload on einvoice1.gst.gov.in.',
+                        });
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-slate-700 font-bold text-[11px] cursor-pointer shrink-0"
+                    >
+                      Download NIC e-Invoice JSON
+                    </button>
+                    {eInvFeedback && (
+                      <div className="w-full text-[11px] text-amber-800 pt-1">{eInvFeedback.text}</div>
+                    )}
+                  </div>
+                )}
+
+              {eInvoiceEnabled && !eInvoiceCheck.applicable && (
+                <div className="bg-slate-50 rounded-xl border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 flex items-center justify-between gap-2">
+                  <span>
+                    <strong className="text-slate-800">E-Invoicing Auto-Skipped:</strong> {eInvoiceCheck.reason}
+                  </span>
+                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">
+                    Not Applicable
+                  </span>
+                </div>
+              )}
+
+              {eInvoiceCheck.applicable && (
+                <div className="bg-white rounded-2xl shadow-xs border border-blue-200 p-4 text-xs flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-800 uppercase tracking-wide">
+                        E-Invoicing (IRN / IRP Reference)
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                        {eInvoiceConfig.mode === 'mandatory' ? 'Mandatory (₹5 Cr+)' : 'Voluntary Mode'}
+                        {eInvoiceCheck.enforcement === 'strict' ? ' • Strict' : ' • Flexible'}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
+                        irnInput.trim()
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+                      }`}
+                    >
+                      {irnInput.trim() ? 'IRN Recorded' : 'Pending IRP Registration'}
+                    </span>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600">{eInvoiceCheck.reason}</p>
+
+                  <input
+                    type="text"
+                    placeholder="64-character IRP Invoice Reference Number (IRN) — leave blank until generated on IRP"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] uppercase bg-white text-slate-900"
+                    value={irnInput}
+                    onChange={(e) => setIrnInput(e.target.value.toUpperCase().replace(/[^A-F0-9]/g, '').slice(0, 64))}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Ack No."
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white text-slate-900"
+                      value={ackNoInput}
+                      onChange={(e) => setAckNoInput(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Ack Date (DD-MM-YYYY)"
+                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white text-slate-900"
+                      value={ackDateInput}
+                      onChange={(e) => setAckDateInput(e.target.value)}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Optional IRP SignedQRCode string (renders official statutory QR on printed Tax Invoice)"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[10.5px] bg-white text-slate-900"
+                    value={signedQrInput}
+                    onChange={(e) => setSignedQrInput(e.target.value)}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draftInv = buildDraftInvoiceForEwb();
+                        const check = validateEInvoiceReadiness(draftInv, businessProfile);
+                        if (!check.valid) {
+                          setEInvFeedback({ type: 'error', text: check.errors[0] });
+                          return;
+                        }
+                        downloadNicEInvoiceJson(draftInv, businessProfile, { gstRate, defaultHsn: hsnCode });
+                        setEInvFeedback({
+                          type: check.warnings.length > 0 ? 'info' : 'success',
+                          text:
+                            check.warnings[0] ||
+                            'Downloaded NIC e-Invoice JSON (v1.1) for upload on einvoice1.gst.gov.in.',
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold text-[11px] cursor-pointer"
+                    >
+                      Download NIC e-Invoice JSON (v1.1)
+                    </button>
+                    <a
+                      href="https://einvoice1.gst.gov.in/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-bold text-blue-700 hover:underline"
+                    >
+                      Open IRP Portal ↗
+                    </a>
+                  </div>
+                  {eInvFeedback && (
+                    <div
+                      className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                        eInvFeedback.type === 'error'
+                          ? 'bg-red-50 border-red-200 text-red-800'
+                          : eInvFeedback.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      {eInvFeedback.text}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Invoice Notes & Special Terms Card */}
               <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-1">
@@ -3000,43 +3230,6 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     Statutory Invoice Declaration
                   </span>
                   <p className="text-slate-700 leading-relaxed">{invoiceSettings.declaration}</p>
-                </div>
-              )}
-
-              {/* Optional E-Invoicing (IRN / QR) Details for Enabled GSTINs */}
-              {eInvoiceEnabled && taxSnapshot.documentType === 'tax_invoice' && (
-                <div className="bg-white rounded-2xl shadow-xs border border-blue-200 p-4 text-xs flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-800 uppercase tracking-wide">
-                      E-Invoicing (IRN / IRP Reference)
-                    </span>
-                    <span className="text-[10px] font-mono bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold">
-                      {irnInput.trim() ? 'IRN Recorded' : 'Pending IRP Registration'}
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="64-character IRP Invoice Reference Number (IRN) — leave blank until generated on IRP"
-                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] uppercase bg-white"
-                    value={irnInput}
-                    onChange={(e) => setIrnInput(e.target.value.toUpperCase().replace(/[^A-F0-9]/g, '').slice(0, 64))}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Ack No."
-                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white"
-                      value={ackNoInput}
-                      onChange={(e) => setAckNoInput(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Ack Date (DD-MM-YYYY)"
-                      className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white"
-                      value={ackDateInput}
-                      onChange={(e) => setAckDateInput(e.target.value)}
-                    />
-                  </div>
                 </div>
               )}
             </div>
@@ -3341,7 +3534,26 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 <div className="pt-1 flex flex-wrap justify-between items-center gap-2 font-sans">
                   <button
                     type="button"
-                    onClick={() => window.print()}
+                    onClick={() => {
+                      const previewInv = buildDraftInvoiceForEwb();
+                      const html = generateInvoicePrintHtml(
+                        previewInv,
+                        businessProfile,
+                        invoiceSettings?.defaultTemplate || 'standard',
+                        {
+                          gstRate,
+                          hsnCode,
+                          declaration: invoiceSettings?.declaration,
+                        }
+                      );
+                      printDocument(
+                        html,
+                        buildDocumentFilename(
+                          previewInv.customer.companyName || previewInv.customer.name,
+                          previewInv.invoiceNumber
+                        )
+                      );
+                    }}
                     className="h-10 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <Printer className="w-4 h-4 text-slate-600" />

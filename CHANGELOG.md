@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-17]
+
+### Added
+- **Multi-Tenant SaaS E-Invoicing Configurability (`Setup-1` & Track A1 Foundation)**:
+  - Added `EInvoiceConfig`, `EInvoiceApplicabilityMode` (`disabled` | `voluntary` | `mandatory`), `EInvoiceGenerationMode` (`manual` | `nic_json` | `gsp_api`), and `EInvoiceEnforcementPolicy` (`flexible` | `strict`) in [`src/types/index.ts`](src/types/index.ts) and [`initialData.ts`](src/data/initialData.ts).
+  - Added `resolveEInvoiceConfig()` and `evaluateInvoiceEInvoiceApplicability()` in [`calculations.ts`](src/utils/calculations.ts) to automatically determine IRN eligibility per document (`Tax Invoice` B2B/SEZ/Export vs. auto-skipped `B2C`, `Bill of Supply`, and `Commercial Bill`).
+  - Upgraded [`SettingsView.tsx`](src/components/views/SettingsView.tsx) with per-shop E-Invoicing applicability mode, direct `einvoice1.gst.gov.in` GSTIN verification link, IRN generation workflow, Flexible/Strict policy, transaction scope checkboxes (`B2B`, `SEZ/Export`, `Credit/Debit Notes`, `Auto-skip B2C`), and an optional **Print UPI Scan & Pay QR Code** toggle.
+- **NIC e-Invoice JSON (`v1.1`) Export & Pure-TS QR Rendering**:
+  - Created [`eInvoiceService.ts`](src/utils/eInvoiceService.ts) (`validateEInvoiceReadiness`, `buildNicEInvoicePayload`, `downloadNicEInvoiceJson`) for free portal bulk upload on `einvoice1.gst.gov.in`.
+  - Created pure-TypeScript ISO/IEC 18004 QR SVG generator [`qrSvg.ts`](src/utils/qrSvg.ts) supporting both UPI payment URIs and long IRP `SignedQRCode` JWT payloads with zero external runtime dependencies.
+  - Updated all 3 invoice templates (`standard`, `compact`, `premium`) in [`printDocument.ts`](src/utils/printDocument.ts) to render the statutory **GST e-Invoice (IRN / Ack No. / Ack Date / IRP Signed QR)** block (never fabricating fake QR codes when `signedQrData` is absent) and optional **SCAN & PAY UPI** QR inside Bank Settlement Details.
+- **Invoice Creation, Post-Issue IRN Controls & GSTR-1 Export**:
+  - Added Buyer Tax Category selector (`Unregistered B2C`, `Registered B2B`, `Composition`, `SEZ`, `Export`), above-the-fold Step 3 **E-Invoicing** card (`IRN`, `Ack No.`, `Ack Date`, `SignedQRCode`, `Download NIC e-Invoice JSON`), and Strict-mode finalization check in [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx).
+  - Added top toolbar **`e-Invoice / IRN`** button and top-of-modal **GST e-Invoice** drawer (`NIC e-Invoice JSON` + `+ Attach IRN / QR`) in [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx).
+  - Added `IRN` and `E-Invoice Status` columns to GSTR-1 Sales CSV exports in [`caReports.ts`](src/utils/caReports.ts) and updated [`docs/PM_BA_CA_Review_Remaining_Scope.md`](docs/PM_BA_CA_Review_Remaining_Scope.md).
+
+### Fixed
+- **Settings State Sync & Config Resolution**: Fixed `resolveEInvoiceConfig` priority and removed stale-closure overwrites between `onUpdateProfile` and `onUpdateAppSettings` in [`App.tsx`](src/App.tsx) and [`SettingsView.tsx`](src/components/views/SettingsView.tsx).
+- **Invoice Modal Close (`X`) Button Overflow**: Separated the modal title + `X` Close button from the wrapping action toolbar in [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx) so `X` is never clipped off-screen, and added `Esc` key / backdrop-click closing.
+- **Step 3 Print Format**: Replaced raw `window.print()` on the Step 3 **Print** button in [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx) with `generateInvoicePrintHtml` + `printDocument` so Step 3 prints the formatted A4 Tax Invoice instead of the dark-mode wizard UI.
+
+---
+
 ## [2026-12-06]
 
 ### Added

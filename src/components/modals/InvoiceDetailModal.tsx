@@ -20,9 +20,15 @@ import {
   isoToDisplayDate,
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
+  resolveEInvoiceConfig,
+  evaluateInvoiceEInvoiceApplicability,
   roundCurrency,
   numberToIndianCurrencyWords,
 } from '../../utils/calculations';
+import {
+  downloadNicEInvoiceJson,
+  validateEInvoiceReadiness,
+} from '../../utils/eInvoiceService';
 import { lookupGstDetails, parseGstinStructure, resolvePlaceOfSupply, isValidEWayBillNumber, PLACE_OF_SUPPLY_OPTIONS, COMMON_HSN_CODES } from '../../utils/gstLookup';
 import {
   buildDocumentFilename,
@@ -149,6 +155,12 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [editEWayBillNumber, setEditEWayBillNumber] = useState(invoice.eWayBillNumber || '');
   const [editPlaceOfSupply, setEditPlaceOfSupply] = useState(invoice.placeOfSupply || '');
   const [editReverseCharge, setEditReverseCharge] = useState<boolean>(Boolean(invoice.reverseCharge));
+  const [editIrn, setEditIrn] = useState(invoice.irn || '');
+  const [editAckNo, setEditAckNo] = useState(invoice.ackNo || '');
+  const [editAckDate, setEditAckDate] = useState(invoice.ackDate || '');
+  const [editSignedQr, setEditSignedQr] = useState(invoice.signedQrData || '');
+  const [showIrnPanel, setShowIrnPanel] = useState(false);
+  const [irnFeedback, setIrnFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [editAutoRoundOff, setEditAutoRoundOff] = useState<boolean>(Boolean(invoice.roundOff && invoice.roundOff !== 0));
   const [editStatus, setEditStatus] = useState(invoice.status);
   const [editNotes, setEditNotes] = useState(invoice.notes || '');
@@ -193,6 +205,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     setEditEWayBillNumber(invoice.eWayBillNumber || '');
     setEditPlaceOfSupply(invoice.placeOfSupply || '');
     setEditReverseCharge(Boolean(invoice.reverseCharge));
+    setEditIrn(invoice.irn || '');
+    setEditAckNo(invoice.ackNo || '');
+    setEditAckDate(invoice.ackDate || '');
+    setEditSignedQr(invoice.signedQrData || '');
+    setIrnFeedback(null);
     setEditAutoRoundOff(Boolean(invoice.roundOff && invoice.roundOff !== 0));
     setEditStatus(invoice.status);
     setEditNotes(invoice.notes || '');
@@ -247,6 +264,15 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const handleRemoveExtraCharge = (id: string) => {
     setEditExtraCharges((prev) => prev.filter((c) => c.id !== id));
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -308,6 +334,27 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
   const currentGst = modalTaxSnap.totalGst;
   const currentRoundOff = isEditing ? (editAutoRoundOff ? modalTaxSnap.roundOff : 0) : (invoice.roundOff ?? modalTaxSnap.roundOff);
+  const activeEInvoiceCfg = resolveEInvoiceConfig(businessProfile, invoiceSettings);
+  const modalEInvoiceCheck = evaluateInvoiceEInvoiceApplicability({
+    taxpayerScheme: modalScheme,
+    documentType: modalTaxSnap.documentType,
+    customerType: invoice.customer.customerType,
+    customerGstin: isEditing ? custGstin : invoice.customer.gstin,
+    eInvoiceConfig: activeEInvoiceCfg,
+    irn: isEditing ? editIrn : invoice.irn,
+  });
+  const isB2BOrExportTaxInvoice =
+    modalTaxSnap.documentType === 'tax_invoice' &&
+    (((isEditing ? custGstin : invoice.customer.gstin) || '').trim().length === 15 ||
+      invoice.customer.customerType === 'registered' ||
+      invoice.customer.customerType === 'composition' ||
+      invoice.customer.customerType === 'sez' ||
+      invoice.customer.customerType === 'export');
+  const showEInvoiceSection =
+    modalEInvoiceCheck.applicable ||
+    Boolean(invoice.irn) ||
+    Boolean(invoice.signedQrData) ||
+    isB2BOrExportTaxInvoice;
   const currentGrandTotal = isEditing
     ? roundCurrency(modalTaxSnap.taxableSubtotal + currentGst + currentRoundOff)
     : invoice.totalAmount;
@@ -439,6 +486,15 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       eWayBillNumber: cleanEway || undefined,
       placeOfSupply: editPlaceOfSupply.trim() || undefined,
       reverseCharge: editReverseCharge,
+      irn: editIrn.trim().toUpperCase() || undefined,
+      ackNo: editAckNo.trim() || undefined,
+      ackDate: editAckDate.trim() || undefined,
+      signedQrData: editSignedQr.trim() || undefined,
+      eInvoiceStatus: modalEInvoiceCheck.applicable
+        ? editIrn.trim()
+          ? 'generated'
+          : 'pending'
+        : invoice.eInvoiceStatus,
       status: currentBalanceDue <= 0 ? 'paid' : currentReceived > 0 ? 'partially_paid' : editStatus,
       notes: editNotes.trim() || undefined,
       customer: {
@@ -591,6 +647,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       eWayBillNumber: editEWayBillNumber.trim().toUpperCase() || undefined,
       placeOfSupply: editPlaceOfSupply.trim() || undefined,
       reverseCharge: editReverseCharge,
+      irn: editIrn.trim().toUpperCase() || undefined,
+      ackNo: editAckNo.trim() || undefined,
+      ackDate: editAckDate.trim() || undefined,
+      signedQrData: editSignedQr.trim() || undefined,
       status: currentBalanceDue <= 0 ? 'paid' : currentReceived > 0 ? 'partially_paid' : editStatus,
       notes: editNotes.trim() || undefined,
       customer: {
@@ -662,40 +722,58 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-y-auto animate-in fade-in printable-modal-overlay">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl overflow-hidden flex flex-col my-auto max-h-[92vh] printable-modal-container">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-y-auto animate-in fade-in printable-modal-overlay"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden flex flex-col my-auto max-h-[92vh] printable-modal-container"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Top Control Header Bar */}
-        <div className="p-4 sm:px-6 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
-              <FileCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-base font-bold text-white">{invoice.invoiceNumber}</span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold uppercase ${
-                    invoice.status === 'paid'
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : invoice.status === 'partially_paid'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : 'bg-red-500/20 text-red-300 border border-red-500/40'
-                  }`}
-                >
-                  {invoice.status.replace('_', ' ')}
-                </span>
-                {invoice.quoteNumber && (
-                  <span className="text-xs text-slate-400 font-mono hidden sm:inline">
-                    Quote: {invoice.quoteNumber}
-                  </span>
-                )}
+        <div className="p-3.5 sm:px-5 bg-slate-900 text-white flex flex-col gap-2.5 shrink-0 no-print">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
+                <FileCheck className="w-5 h-5" />
               </div>
-              <p className="text-xs text-slate-300">GST Tax Invoice &amp; Payment Ledger</p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-base font-bold text-white">{invoice.invoiceNumber}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-bold uppercase ${
+                      invoice.status === 'paid'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                        : invoice.status === 'partially_paid'
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                    }`}
+                  >
+                    {invoice.status.replace('_', ' ')}
+                  </span>
+                  {invoice.quoteNumber && (
+                    <span className="text-xs text-slate-400 font-mono hidden sm:inline">
+                      Quote: {invoice.quoteNumber}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-300 truncate">GST Tax Invoice &amp; Payment Ledger</p>
+              </div>
             </div>
+
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 hover:text-white transition-colors shrink-0 cursor-pointer"
+              title="Close (Esc)"
+              aria-label="Close"
+              type="button"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 [&>button]:whitespace-nowrap [&>button]:shrink-0">
             {!isEditing ? (
               <>
                 <button
@@ -727,6 +805,22 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <Truck className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{invoice.eWayBillNumber ? 'E-Way Bill ✓' : 'E-Way Bill'}</span>
                 </button>
+
+                {showEInvoiceSection && (
+                  <button
+                    onClick={() => setShowIrnPanel((p) => !p)}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      invoice.irn
+                        ? 'bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-600/30'
+                        : 'bg-blue-500/20 border border-blue-400/40 text-blue-200 hover:bg-blue-500/30'
+                    }`}
+                    type="button"
+                    title="Attach IRN / Signed QR or Download NIC e-Invoice JSON"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{invoice.irn ? 'e-Invoice ✓' : 'e-Invoice / IRN'}</span>
+                  </button>
+                )}
 
                 {roundCurrency(invoice.balanceDue) > 0 && (
                   <button
@@ -852,14 +946,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </button>
               </>
             )}
-
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors ml-1"
-              type="button"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
         </div>
 
@@ -1112,6 +1198,158 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
         {/* Scrollable Invoice Sheet Body */}
         <div className="p-6 overflow-y-auto space-y-6 text-slate-800 text-xs">
+          {/* GST e-Invoice (IRN / Signed QR / NIC JSON) Panel — Visible at Top for B2B/SEZ/Export */}
+          {showEInvoiceSection && (
+            <div className="bg-blue-50/70 rounded-xl border border-blue-200 p-3.5 text-xs flex flex-col gap-2.5 no-print">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-blue-700" />
+                  <span className="font-bold text-slate-900 uppercase tracking-wide text-[11px]">
+                    GST e-Invoice (IRN &amp; Signed QR)
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+                      invoice.irn
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : modalEInvoiceCheck.applicable
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {invoice.irn
+                      ? 'IRN Recorded'
+                      : modalEInvoiceCheck.applicable
+                      ? `Pending IRP (${activeEInvoiceCfg.mode === 'mandatory' ? 'Mandatory' : 'Voluntary'})`
+                      : 'Optional (Disabled in Settings)'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = getEffectiveInvoice();
+                      const check = validateEInvoiceReadiness(target, businessProfile);
+                      if (!check.valid) {
+                        setIrnFeedback({ type: 'error', text: check.errors[0] });
+                        return;
+                      }
+                      downloadNicEInvoiceJson(target, businessProfile, { gstRate, defaultHsn: hsnCode });
+                      setIrnFeedback({
+                        type: check.warnings.length > 0 ? 'info' : 'success',
+                        text:
+                          check.warnings[0] ||
+                          'Downloaded NIC e-Invoice JSON (v1.1) for bulk upload on einvoice1.gst.gov.in.',
+                      });
+                    }}
+                    className="h-7 px-2.5 rounded-lg bg-white hover:bg-blue-100 border border-blue-300 text-blue-800 font-bold text-[11px] cursor-pointer"
+                  >
+                    NIC e-Invoice JSON
+                  </button>
+                  {!isEditing && (
+                    <button
+                      type="button"
+                      onClick={() => setShowIrnPanel((p) => !p)}
+                      className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      {showIrnPanel ? 'Close IRN Edit' : invoice.irn ? 'Update IRN / QR' : '+ Attach IRN / QR'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {invoice.irn && !showIrnPanel && !isEditing && (
+                <div className="text-[11px] text-slate-700 font-mono break-all bg-white p-2 rounded-lg border border-blue-100">
+                  <div><strong>IRN:</strong> {invoice.irn}</div>
+                  {(invoice.ackNo || invoice.ackDate) && (
+                    <div className="mt-0.5">
+                      {invoice.ackNo ? `Ack No: ${invoice.ackNo}` : ''}
+                      {invoice.ackNo && invoice.ackDate ? ' • ' : ''}
+                      {invoice.ackDate ? `Ack Date: ${invoice.ackDate}` : ''}
+                    </div>
+                  )}
+                  <div className="text-[10px] font-sans text-slate-500 mt-0.5">
+                    {invoice.signedQrData
+                      ? '✓ IRP SignedQRCode attached (renders as statutory QR on PDF & Print)'
+                      : 'IRP SignedQRCode not attached yet — attach it to print the statutory QR.'}
+                  </div>
+                </div>
+              )}
+
+              {(showIrnPanel || isEditing) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="64-char IRP IRN"
+                    className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] uppercase bg-white text-slate-900"
+                    value={editIrn}
+                    onChange={(e) => setEditIrn(e.target.value.toUpperCase().replace(/[^A-F0-9]/g, '').slice(0, 64))}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Ack No."
+                    className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white text-slate-900"
+                    value={editAckNo}
+                    onChange={(e) => setEditAckNo(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Ack Date (DD-MM-YYYY)"
+                    className="h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] bg-white text-slate-900"
+                    value={editAckDate}
+                    onChange={(e) => setEditAckDate(e.target.value)}
+                  />
+                  <input
+                    type="text"
+                    placeholder="IRP SignedQRCode string (renders statutory QR on print/PDF)"
+                    className="sm:col-span-2 h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[10.5px] bg-white text-slate-900"
+                    value={editSignedQr}
+                    onChange={(e) => setEditSignedQr(e.target.value)}
+                  />
+                  {!isEditing && (
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateInvoice({
+                            ...invoice,
+                            irn: editIrn.trim().toUpperCase() || undefined,
+                            ackNo: editAckNo.trim() || undefined,
+                            ackDate: editAckDate.trim() || undefined,
+                            signedQrData: editSignedQr.trim() || undefined,
+                            eInvoiceStatus: modalEInvoiceCheck.applicable
+                              ? editIrn.trim()
+                                ? 'generated'
+                                : 'pending'
+                              : invoice.eInvoiceStatus,
+                          });
+                          setShowIrnPanel(false);
+                          setIrnFeedback({ type: 'success', text: 'Saved e-Invoice IRN & QR details to invoice.' });
+                        }}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+                      >
+                        Save IRN Details
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {irnFeedback && (
+                <div
+                  className={`text-[11px] px-2.5 py-1.5 rounded-lg border ${
+                    irnFeedback.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : irnFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  {irnFeedback.text}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Official Tax Invoice Sheet Card */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs flex flex-col gap-6 printable-sheet">
             {/* Header: Seller Business Info & Invoice Meta */}
