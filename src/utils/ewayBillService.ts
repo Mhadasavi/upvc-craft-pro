@@ -6,12 +6,16 @@ import {
   Invoice,
 } from '../types';
 import {
+  computeLineTaxDetails,
   computeMultiRateInvoiceSummary,
   dateStringToIso,
   formatINR,
+  fromPaise,
   roundCurrency,
+  toPaise,
+  allocatePaiseProportionally,
 } from './calculations';
-import { INDIAN_GST_STATES, parseGstinStructure } from './gstLookup';
+import { INDIAN_GST_STATES, parseGstinStructure, verifyGstinChecksum } from './gstLookup';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
 
 export interface NicEwayBillItem {
@@ -29,7 +33,7 @@ export interface NicEwayBillItem {
 
 export interface NicEwayBillDocument {
   supplyType: 'O';
-  subSupplyType: '1';
+  subSupplyType: '1' | '3' | '4' | '5' | '8' | '9';
   subSupplyDesc: string;
   docType: 'INV';
   docNo: string;
@@ -151,8 +155,16 @@ export function validateEwayBillReadiness(
   const transId = (invoice.transporterId || '').trim().toUpperCase();
   const transDocNo = (invoice.transDocNo || '').trim();
 
-  if (fromGstin.length !== 15) {
-    errors.push('Supplier Shop GSTIN (15 chars) is missing in Shop Settings.');
+  const fromGstinCheck = verifyGstinChecksum(fromGstin);
+  if (!fromGstinCheck.valid) {
+    errors.push(`Supplier Shop GSTIN invalid: ${fromGstinCheck.reason || '15-char GSTIN required in Shop Settings.'}`);
+  }
+  const toGstin = (invoice.shipToGstin || invoice.customer.shippingGstin || invoice.customer.gstin || '').trim().toUpperCase();
+  if (toGstin && toGstin !== 'URP') {
+    const toGstinCheck = verifyGstinChecksum(toGstin);
+    if (!toGstinCheck.valid) {
+      errors.push(`Recipient / Ship-To GSTIN invalid: ${toGstinCheck.reason || 'invalid 15-char GSTIN.'}`);
+    }
   }
   if (!/^\d{6}$/.test(fromPin)) {
     errors.push('Supplier From PIN Code (6 digits) is missing in Shop Settings.');
@@ -160,8 +172,8 @@ export function validateEwayBillReadiness(
   if (!/^\d{6}$/.test(toPin)) {
     errors.push('Delivery To PIN Code (6 digits) is required on the invoice.');
   }
-  if (!Number.isFinite(distance) || distance <= 0) {
-    errors.push('Approx. Transit Distance (km) must be greater than 0.');
+  if (!Number.isFinite(distance) || distance <= 0 || distance > 4000) {
+    errors.push('Approx. Transit Distance (km) must be between 1 and 4000.');
   }
   if (partMode === 'part_a') {
     if (!transId && !transDocNo) {
@@ -171,12 +183,23 @@ export function validateEwayBillReadiness(
     if (mode === 'Road' && !vehicle && !(transId && transDocNo)) {
       errors.push('For Road transport, enter Vehicle No. OR Transporter ID + LR/Doc No.');
     }
+    if (mode === 'Road' && vehicle && !/^[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{3,4}$/.test(vehicle)) {
+      errors.push('Vehicle No. format looks invalid (expected e.g. UP16AB1234).');
+    }
     if (mode !== 'Road' && !transDocNo) {
       errors.push(`Transporter / GR / Airway Doc No. is required for ${mode} transport.`);
     }
   }
   if (!invoice.items || invoice.items.length === 0) {
     errors.push('Invoice must contain at least one item.');
+  }
+  if (invoice.status === 'draft' || invoice.status === 'cancelled') {
+    errors.push(`Cannot generate an E-Way Bill for a ${invoice.status} invoice.`);
+  }
+  if (Number(invoice.totalAmount || 0) < 50000 && subSupplyTypeCheck(invoice.eWayBillSubSupplyType)) {
+    warnings.push(
+      'Consignment value is below ₹50,000. Under CGST Rule 138, E-Way Bill is generally optional unless inter-state job-work or voluntary compliance.'
+    );
   }
   if (invoice.date) {
     const iso = dateStringToIso(invoice.date);
@@ -196,6 +219,10 @@ export function validateEwayBillReadiness(
   };
 }
 
+function subSupplyTypeCheck(sub?: EWayBillSubSupplyType): boolean {
+  return sub !== 'job_work';
+}
+
 export function buildNicEwayBillPayload(
   invoice: Invoice,
   profile: BusinessProfile,
@@ -213,6 +240,8 @@ export function buildNicEwayBillPayload(
     fromStateCode
   );
   const isIntraState = fromStateCode === toStateCode;
+  const scheme = invoice.taxSnapshot?.taxpayerScheme || profile.taxpayerScheme || 'regular';
+  const zeroRatedUnderLut = Boolean(invoice.isSezWithoutTax) && scheme === 'regular';
 
   const snap =
     invoice.taxSnapshot ||
@@ -221,59 +250,85 @@ export function buildNicEwayBillPayload(
       extraCharges: invoice.extraCharges,
       billDiscountType: invoice.discountType,
       billDiscountValue: invoice.discountValue,
-      taxpayerScheme: profile.taxpayerScheme || 'regular',
+      taxpayerScheme: scheme,
       defaultGstRate: gstRate,
       isIntraState,
+      isSezWithoutTax: zeroRatedUnderLut,
       manualRoundOff: invoice.roundOff,
       profile,
       placeOfSupply: invoice.placeOfSupply,
     });
 
-  const taxableTotal = snap.taxableSubtotal;
-  const cgstValue = snap.cgstTotal;
-  const sgstValue = snap.sgstTotal;
-  const igstValue = snap.igstTotal;
-
-  const itemList: NicEwayBillItem[] = invoice.items.map((item) => {
-    const cleanHsn = parseInt((item.hsnCode || defaultHsn).replace(/\D/g, '') || defaultHsn, 10);
-    const itemRate =
-      item.taxCategory && item.taxCategory !== 'taxable'
-        ? 0
-        : item.gstRate !== undefined
-        ? item.gstRate
-        : gstRate;
-    return {
+  // Compute minor-unit pre-GST taxable per line including item discounts, inclusive tax extraction, and prorated bill discount
+  const rawLines = [
+    ...(invoice.items || []).map((item) => ({
       productName: item.name.slice(0, 100),
       productDesc: `${item.name} (${item.profileBrand || 'uPVC'})`.slice(0, 100),
-      hsnCode: cleanHsn,
-      quantity: item.totalAreaSqFt > 0 ? Number(item.totalAreaSqFt.toFixed(2)) : item.quantity,
-      qtyUnit: item.totalAreaSqFt > 0 ? 'SQF' : 'NOS',
-      taxableAmount: roundCurrency(item.itemTotal),
-      cgstRate: isIntraState ? itemRate / 2 : 0,
-      sgstRate: isIntraState ? itemRate / 2 : 0,
+      hsnCode: parseInt((item.hsnCode || defaultHsn).replace(/\D/g, '') || defaultHsn, 10),
+      quantity: item.totalAreaSqFt > 0 ? Number(item.totalAreaSqFt.toFixed(2)) : Math.max(1, item.quantity),
+      qtyUnit: (item.uqc || (item.totalAreaSqFt > 0 ? 'SQF' : 'NOS')).toUpperCase().slice(0, 6),
+      grossAmount: item.itemTotal,
+      gstRate: zeroRatedUnderLut ? 0 : item.gstRate !== undefined ? item.gstRate : gstRate,
+      taxCategory: zeroRatedUnderLut ? ('taxable' as const) : item.taxCategory,
+      taxPricingMode: zeroRatedUnderLut ? ('exclusive' as const) : item.taxPricingMode,
+      discountType: item.discountType,
+      discountValue: item.discountValue,
+    })),
+    ...(invoice.extraCharges || [])
+      .filter((c) => Number(c.amount) > 0)
+      .map((c) => ({
+        productName: (c.label || 'Freight, Loading & Hoisting Charges').slice(0, 100),
+        productDesc: (c.label || 'Extra Service Charge').slice(0, 100),
+        hsnCode: parseInt((c.hsnCode || '996511').replace(/\D/g, '') || '996511', 10),
+        quantity: 1,
+        qtyUnit: 'OTH',
+        grossAmount: Number(c.amount) || 0,
+        gstRate: zeroRatedUnderLut ? 0 : c.gstRate !== undefined ? c.gstRate : gstRate,
+        taxCategory: zeroRatedUnderLut ? ('taxable' as const) : c.taxCategory,
+        taxPricingMode: 'exclusive' as const,
+        discountType: undefined,
+        discountValue: 0,
+      })),
+  ];
+
+  const lineTaxes = rawLines.map((rl) =>
+    computeLineTaxDetails({
+      baseGrossAmount: rl.grossAmount,
+      gstRate: rl.gstRate,
+      taxCategory: rl.taxCategory,
+      taxPricingMode: rl.taxPricingMode,
+      discountType: rl.discountType,
+      discountValue: rl.discountValue,
+      taxpayerScheme: scheme,
+    })
+  );
+  const preBillWeightsPaise = lineTaxes.map((lt) => toPaise(lt.taxableBeforeBillDiscount));
+  const billDiscPaise = toPaise(snap.billDiscountAmount || 0);
+  const allocatedBillDiscPaise = allocatePaiseProportionally(billDiscPaise, preBillWeightsPaise);
+
+  const itemList: NicEwayBillItem[] = rawLines.map((rl, idx) => {
+    const netTaxablePaise = Math.max(0, preBillWeightsPaise[idx] - (allocatedBillDiscPaise[idx] || 0));
+    const itemRate = lineTaxes[idx].effectiveGstRate;
+    return {
+      productName: rl.productName,
+      productDesc: rl.productDesc,
+      hsnCode: rl.hsnCode,
+      quantity: rl.quantity,
+      qtyUnit: rl.qtyUnit,
+      taxableAmount: fromPaise(netTaxablePaise),
+      cgstRate: isIntraState ? roundCurrency(itemRate / 2) : 0,
+      sgstRate: isIntraState ? roundCurrency(itemRate / 2) : 0,
       igstRate: isIntraState ? 0 : itemRate,
       cessRate: 0,
     };
   });
 
-  const extraChargesTotal = (invoice.extraCharges || []).reduce(
-    (acc, c) => acc + (Number(c.amount) || 0),
-    0
-  );
-  if (extraChargesTotal > 0) {
-    itemList.push({
-      productName: 'Freight, Loading & Hoisting Charges',
-      productDesc: (invoice.extraCharges || []).map((c) => c.label).join(', ').slice(0, 100),
-      hsnCode: 996511,
-      quantity: 1,
-      qtyUnit: 'OTH',
-      taxableAmount: roundCurrency(extraChargesTotal),
-      cgstRate: isIntraState ? gstRate / 2 : 0,
-      sgstRate: isIntraState ? gstRate / 2 : 0,
-      igstRate: isIntraState ? 0 : gstRate,
-      cessRate: 0,
-    });
-  }
+  const taxableTotal = snap.taxableSubtotal;
+  const cgstValue = snap.cgstTotal;
+  const sgstValue = snap.sgstTotal;
+  const igstValue = snap.igstTotal;
+  const totInvValue = roundCurrency(invoice.totalAmount > 0 ? invoice.totalAmount : snap.grandTotal);
+  const otherValue = roundCurrency(totInvValue - (taxableTotal + cgstValue + sgstValue + igstValue));
 
   const fromPin = parseInt((profile.pinCode || '000000').replace(/\D/g, ''), 10) || 0;
   const toPin = parseInt((invoice.customer.shippingPinCode || '000000').replace(/\D/g, ''), 10) || 0;
@@ -282,7 +337,7 @@ export function buildNicEwayBillPayload(
   const isPartAOnly = invoice.eWayBillPartMode === 'part_a';
   const doc: NicEwayBillDocument = {
     supplyType: 'O',
-    subSupplyType: mapSubSupplyCode(invoice.eWayBillSubSupplyType) as any,
+    subSupplyType: mapSubSupplyCode(invoice.eWayBillSubSupplyType),
     subSupplyDesc: '',
     docType: 'INV',
     docNo: invoice.invoiceNumber,
@@ -312,8 +367,8 @@ export function buildNicEwayBillPayload(
     sgstValue,
     igstValue,
     cessValue: 0,
-    otherValue: Number(invoice.roundOff || 0),
-    totInvValue: roundCurrency(invoice.totalAmount),
+    otherValue,
+    totInvValue,
     transMode: mapTransModeCode(invoice.transportMode),
     transDistance: String(Math.max(1, Math.round(invoice.eWayBillDistanceKm || 25))),
     transporterId: (invoice.transporterId || '').trim().toUpperCase(),
@@ -351,6 +406,9 @@ export function downloadNicEwayBillJson(
 
 export interface LiveEwayBillApiResult {
   success: boolean;
+  status?: 'succeeded' | 'failed' | 'outcome_unknown';
+  operationId?: string;
+  idempotentReplay?: boolean;
   ewayBillNo?: string;
   ewayBillDate?: string;
   validUpto?: string;
@@ -359,152 +417,177 @@ export interface LiveEwayBillApiResult {
 }
 
 /**
- * Generates an official 12-digit E-Way Bill via configurable GSP Proxy
- * (Supabase Edge Function `eway-bill-proxy` OR custom GSP proxyUrl in Invoice Settings).
+ * Generates an official 12-digit E-Way Bill via authenticated Supabase Edge Function `eway-bill-proxy`.
+ * Never transmits client-side credentials or allows arbitrary unverified proxy URLs.
  */
 export async function generateEwayBillViaGsp(params: {
+  orgId?: string;
   invoice: Invoice;
   profile: BusinessProfile;
   gspConfig?: EWayBillGspConfig;
   gstRate?: number;
   defaultHsn?: string;
+  idempotencyKey?: string;
 }): Promise<LiveEwayBillApiResult> {
-  const { invoice, profile, gspConfig, gstRate, defaultHsn } = params;
+  const { orgId, invoice, profile, gspConfig, gstRate, defaultHsn, idempotencyKey } = params;
   const payload = buildNicEwayBillPayload(invoice, profile, { gstRate, defaultHsn });
   const readiness = validateEwayBillReadiness(invoice, profile);
 
   if (!readiness.valid) {
     return {
       success: false,
+      status: 'failed',
       message: readiness.errors.join(' '),
       payload,
     };
   }
 
-  const customProxy = (gspConfig?.proxyUrl || '').trim();
-  const hasClientCreds = Boolean(
-    (gspConfig?.apiKey || '').trim() ||
-      (gspConfig?.clientSecret || '').trim() ||
-      (gspConfig?.nicUsername || '').trim()
-  );
-  const isEdgeEnabled = Boolean(gspConfig?.enabled) || hasClientCreds;
+  const isEdgeEnabled = Boolean(gspConfig?.enabled);
   const bill = payload.billLists[0];
 
-  if (!customProxy && !isEdgeEnabled) {
+  if (!isEdgeEnabled) {
     return {
       success: false,
+      status: 'failed',
       message:
-        'Live E-Way Bill API is not enabled/configured yet. Enable Live GSP Proxy + add credentials in Settings → Tax & Invoices (and deploy "eway-bill-proxy" to Supabase), OR click "Download NIC JSON" below for ewaybillgst.gov.in.',
+        'Live E-Way Bill API is not enabled. Enable Live GSP Integration & store encrypted credentials in Settings → Tax & Invoices, OR click "Download NIC JSON" for ewaybillgst.gov.in.',
       payload,
     };
   }
 
-  try {
-    let data: any;
+  if (!isSupabaseConfigured || !supabase) {
+    return {
+      success: false,
+      status: 'failed',
+      message:
+        'Supabase authenticated cloud session is required for Live E-Way Bill generation. Use "Download NIC JSON" in offline/local mode.',
+      payload,
+    };
+  }
 
-    if (customProxy) {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (gspConfig?.apiKey) headers['x-api-key'] = gspConfig.apiKey;
-      const resp = await fetch(customProxy, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          provider: gspConfig?.provider || 'custom',
-          environment: gspConfig?.environment || 'sandbox',
-          credentials: {
-            clientId: gspConfig?.clientId,
-            clientSecret: gspConfig?.clientSecret,
-            apiKey: gspConfig?.apiKey,
-            nicUsername: gspConfig?.nicUsername,
-            nicPassword: gspConfig?.nicPassword,
-          },
-          bill,
-          payload,
-        }),
-      });
-      data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        return {
-          success: false,
-          message: data?.error || data?.message || `Proxy returned HTTP ${resp.status}`,
-          payload,
-        };
-      }
-    } else if (isSupabaseConfigured && supabase) {
-      const { data: fnData, error: fnError } = await supabase.functions.invoke('eway-bill-proxy', {
-        body: {
-          provider: gspConfig?.provider || 'sandbox',
-          environment: gspConfig?.environment || 'sandbox',
-          credentials: {
-            clientId: gspConfig?.clientId,
-            clientSecret: gspConfig?.clientSecret,
-            apiKey: gspConfig?.apiKey,
-            nicUsername: gspConfig?.nicUsername,
-            nicPassword: gspConfig?.nicPassword,
-          },
-          bill,
-          payload,
-        },
-      });
-      if (fnError) {
-        const rawMsg = fnError.message || '';
-        const isPreflightOrFetchError =
-          rawMsg.includes('Failed to send a request') ||
-          rawMsg.includes('FunctionsFetchError') ||
-          rawMsg.includes('Failed to fetch') ||
-          rawMsg.includes('CORS');
-        return {
-          success: false,
-          message: isPreflightOrFetchError
-            ? 'Supabase Edge Function "eway-bill-proxy" is not deployed or failed CORS preflight. Deploy it with: npx supabase functions deploy eway-bill-proxy --no-verify-jwt (or use "Download NIC JSON" below).'
-            : rawMsg ||
-              'Supabase Edge Function "eway-bill-proxy" returned an error. Deploy the function or download NIC JSON for manual upload.',
-          payload,
-        };
-      }
-      data = fnData;
-    } else {
+  const provider =
+    gspConfig?.provider && gspConfig.provider !== 'custom' ? gspConfig.provider : 'sandbox';
+  const environment = gspConfig?.environment || 'sandbox';
+  const reqIdemKey = idempotencyKey || `ewb:${orgId || 'default'}:${invoice.id}:${environment}`;
+
+  try {
+    const { data: fnData, error: fnError } = await supabase.functions.invoke('eway-bill-proxy', {
+      headers: {
+        'x-idempotency-key': reqIdemKey,
+      },
+      body: {
+        action: 'generate',
+        orgId,
+        invoiceId: invoice.id,
+        provider,
+        environment,
+        idempotencyKey: reqIdemKey,
+        gstin: bill.fromGstin,
+        bill,
+      },
+    });
+
+    const data = (fnData && typeof fnData === 'object' ? fnData : {}) as Record<string, any>;
+    if (fnError && !data?.code) {
+      const rawMsg = fnError.message || '';
+      const isPreflightOrFetchError =
+        rawMsg.includes('Failed to send a request') ||
+        rawMsg.includes('FunctionsFetchError') ||
+        rawMsg.includes('Failed to fetch');
       return {
         success: false,
-        message:
-          'No GSP Proxy URL or Supabase Edge Function configured. Add GSP credentials in Settings → Tax & Invoices or use "Download NIC EWB JSON".',
+        status: 'failed',
+        message: isPreflightOrFetchError
+          ? 'Could not reach authenticated Edge Function "eway-bill-proxy". Ensure it is deployed with JWT verification enabled (`supabase functions deploy eway-bill-proxy`) and CORS ALLOWED_ORIGINS includes this app origin.'
+          : rawMsg || 'Supabase Edge Function "eway-bill-proxy" returned an error.',
         payload,
       };
     }
 
-    const ebn = String(
-      data?.ewayBillNo || data?.eway_bill_no || data?.EwbNo || data?.data?.ewayBillNo || ''
-    ).replace(/\D/g, '');
-    if (!/^\d{12}$/.test(ebn)) {
+    if (data?.code === 'OUTCOME_UNKNOWN_RECONCILE_REQUIRED' || data?.status === 'outcome_unknown') {
       return {
         success: false,
+        status: 'outcome_unknown',
+        operationId: data?.operationId,
         message:
           data?.error ||
-          data?.message ||
-          'GSP API responded without a valid 12-digit E-Way Bill Number.',
+          'Previous E-Way Bill attempt timed out with uncertain outcome. Reconcile against NIC/GSP portal before retrying.',
+        payload,
+      };
+    }
+
+    const ebn = String(data?.ewayBillNo || '').replace(/\D/g, '');
+    if (!data?.ok || !/^\d{12}$/.test(ebn)) {
+      return {
+        success: false,
+        status: 'failed',
+        operationId: data?.operationId,
+        message: data?.error || 'GSP API responded without a valid 12-digit E-Way Bill Number.',
         payload,
       };
     }
 
     return {
       success: true,
+      status: 'succeeded',
+      operationId: data?.operationId,
+      idempotentReplay: Boolean(data?.idempotentReplay),
       ewayBillNo: ebn,
-      ewayBillDate: data?.ewayBillDate || data?.EwbDt || new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      validUpto: data?.validUpto || data?.EwbValidTill || undefined,
-      message: `Live E-Way Bill ${ebn} generated successfully.`,
+      ewayBillDate:
+        data?.ewayBillDate ||
+        new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+      validUpto: data?.validUpto || undefined,
+      message: data?.idempotentReplay
+        ? `Returned existing authoritative E-Way Bill ${ebn} (idempotent replay).`
+        : `Live E-Way Bill ${ebn} generated successfully.`,
       payload,
     };
   } catch (err: any) {
     return {
       success: false,
+      status: 'failed',
       message:
         err?.message ||
         'Network error reaching GSP Proxy. You can download the NIC EWB JSON below to generate on ewaybillgst.gov.in.',
       payload,
     };
   }
+}
+
+export async function reconcileEwayBillOperation(params: {
+  orgId?: string;
+  invoiceId: string;
+  operationId: string;
+  resolvedStatus: 'succeeded' | 'failed';
+  ewayBillNo?: string;
+  ewayBillDate?: string;
+  validUpto?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase cloud connection is required to reconcile server operations.' };
+  }
+  const { data, error } = await supabase.functions.invoke('eway-bill-proxy', {
+    body: {
+      action: 'reconcile',
+      orgId: params.orgId,
+      invoiceId: params.invoiceId,
+      operationId: params.operationId,
+      resolvedStatus: params.resolvedStatus,
+      ewayBillNo: params.ewayBillNo,
+      ewayBillDate: params.ewayBillDate,
+      validUpto: params.validUpto,
+    },
+  });
+  if (error || !data?.ok) {
+    return { ok: false, message: data?.error || error?.message || 'Reconciliation failed.' };
+  }
+  return {
+    ok: true,
+    message:
+      params.resolvedStatus === 'succeeded'
+        ? `Reconciled E-Way Bill ${params.ewayBillNo}.`
+        : 'Marked timed-out attempt as failed. You may safely retry generation.',
+  };
 }
 
 /**

@@ -128,12 +128,68 @@ export function getHardwareCostPerUnit(accessories: {
 }
 
 /**
- * Rounds any INR currency value cleanly to 2 decimal places (paise precision) to avoid IEEE-754 drift.
+ * Converts rupees to integer minor units (paise) using decimal string scaling
+ * to avoid IEEE-754 binary floating-point rounding drift (e.g. 1.005 -> 101 paise).
+ */
+export function toPaise(rupees: number): number {
+  const num = Number(rupees);
+  if (!Number.isFinite(num)) return 0;
+  const neg = num < 0;
+  const absFixed = Math.abs(num).toFixed(8);
+  const [intPart, fracPart = ''] = absFixed.split('.');
+  const wholePaise = BigInt(intPart) * 100n + BigInt(fracPart.slice(0, 2).padEnd(2, '0'));
+  const thirdDigit = parseInt(fracPart[2] || '0', 10);
+  const remainingDigits = fracPart.slice(3);
+  const roundUp = thirdDigit > 5 || (thirdDigit === 5 && /[1-9]/.test(remainingDigits)) || thirdDigit === 5;
+  const rounded = wholePaise + (roundUp ? 1n : 0n);
+  return neg ? -Number(rounded) : Number(rounded);
+}
+
+/**
+ * Converts integer paise back to rupees with exact 2-decimal precision.
+ */
+export function fromPaise(paise: number): number {
+  if (!Number.isFinite(paise)) return 0;
+  return Math.round(paise) / 100;
+}
+
+/**
+ * Allocates `totalPaise` across weighted lines using largest-remainder apportionment
+ * so the allocated shares always sum exactly to `totalPaise`.
+ */
+export function allocatePaiseProportionally(totalPaise: number, weightsPaise: number[]): number[] {
+  if (totalPaise <= 0 || weightsPaise.length === 0) return weightsPaise.map(() => 0);
+  const sumWeights = weightsPaise.reduce((s, w) => s + Math.max(0, w), 0);
+  if (sumWeights <= 0) return weightsPaise.map(() => 0);
+
+  const exactShares = weightsPaise.map((w) => {
+    const cleanW = Math.max(0, w);
+    const num = totalPaise * cleanW;
+    const base = Math.floor(num / sumWeights);
+    const rem = num % sumWeights;
+    return { base, rem };
+  });
+
+  let allocatedSum = exactShares.reduce((s, e) => s + e.base, 0);
+  const order = exactShares
+    .map((e, idx) => ({ idx, rem: e.rem }))
+    .sort((a, b) => b.rem - a.rem || a.idx - b.idx);
+
+  let cursor = 0;
+  while (allocatedSum < totalPaise && cursor < order.length) {
+    exactShares[order[cursor].idx].base += 1;
+    allocatedSum += 1;
+    cursor += 1;
+  }
+
+  return exactShares.map((e) => e.base);
+}
+
+/**
+ * Rounds any INR currency value cleanly to 2 decimal places (paise precision) via minor-unit scaling.
  */
 export function roundCurrency(value: number): number {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+  return fromPaise(toPaise(value));
 }
 
 const ONES_WORDS = [
@@ -227,11 +283,19 @@ export function computeGstTotals(
   applyRoundOff = false
 ): { gstRate: number; gstAmount: number; rawGrandTotal: number; roundOff: number; grandTotal: number } {
   const safeRate = Number.isFinite(gstRate) && gstRate >= 0 ? gstRate : 18;
-  const gstAmount = roundCurrency(taxableSubtotal * (safeRate / 100));
-  const rawGrandTotal = roundCurrency(taxableSubtotal + gstAmount);
-  const grandTotal = applyRoundOff ? Math.round(rawGrandTotal) : rawGrandTotal;
-  const roundOff = applyRoundOff ? roundCurrency(grandTotal - rawGrandTotal) : 0;
-  return { gstRate: safeRate, gstAmount, rawGrandTotal, roundOff, grandTotal };
+  const taxablePaise = toPaise(taxableSubtotal);
+  const gstPaise = Math.round((taxablePaise * safeRate) / 100);
+  const rawGrandPaise = taxablePaise + gstPaise;
+  const grandTotal = applyRoundOff ? Math.round(fromPaise(rawGrandPaise)) : fromPaise(rawGrandPaise);
+  const grandPaise = toPaise(grandTotal);
+  const roundOff = applyRoundOff ? fromPaise(grandPaise - rawGrandPaise) : 0;
+  return {
+    gstRate: safeRate,
+    gstAmount: fromPaise(gstPaise),
+    rawGrandTotal: fromPaise(rawGrandPaise),
+    roundOff,
+    grandTotal,
+  };
 }
 
 /**
@@ -776,6 +840,7 @@ export function validateRule46InvoiceNumber(invoiceNo: string): { valid: boolean
 export function computeLineTaxDetails(params: {
   baseGrossAmount: number;
   gstRate?: number;
+  cessRate?: number;
   taxCategory?: TaxCategory;
   taxPricingMode?: TaxPricingMode;
   discountType?: DiscountType;
@@ -786,9 +851,10 @@ export function computeLineTaxDetails(params: {
   discountAmount: number;
   taxableBeforeBillDiscount: number;
   effectiveGstRate: number;
+  effectiveCessRate: number;
   taxCategory: TaxCategory;
 } {
-  const gross = roundCurrency(Math.max(0, Number(params.baseGrossAmount) || 0));
+  const grossPaise = toPaise(Math.max(0, Number(params.baseGrossAmount) || 0));
   const scheme: TaxpayerScheme = params.taxpayerScheme || 'regular';
   const cat: TaxCategory =
     scheme === 'unregistered'
@@ -798,30 +864,33 @@ export function computeLineTaxDetails(params: {
       : params.taxCategory || 'taxable';
 
   const rawRate = Number.isFinite(Number(params.gstRate)) ? Math.max(0, Number(params.gstRate)) : 18;
+  const rawCess = Number.isFinite(Number(params.cessRate)) ? Math.max(0, Number(params.cessRate)) : 0;
   const effectiveGstRate = cat === 'taxable' && scheme === 'regular' ? rawRate : 0;
+  const effectiveCessRate = cat === 'taxable' && scheme === 'regular' ? rawCess : 0;
 
   const dVal = Math.max(0, Number(params.discountValue) || 0);
   const dType: DiscountType = params.discountType || 'percent';
-  const rawDiscount =
+  const discountPaise =
     dVal > 0
       ? dType === 'percent'
-        ? gross * (Math.min(100, dVal) / 100)
-        : Math.min(gross, dVal)
+        ? Math.min(grossPaise, Math.round((grossPaise * Math.min(100, dVal)) / 100))
+        : Math.min(grossPaise, toPaise(dVal))
       : 0;
-  const discountAmount = roundCurrency(Math.min(gross, rawDiscount));
-  const netAfterDiscount = roundCurrency(Math.max(0, gross - discountAmount));
+  const netAfterDiscountPaise = Math.max(0, grossPaise - discountPaise);
 
   const pricingMode: TaxPricingMode = params.taxPricingMode || 'exclusive';
-  const taxableBeforeBillDiscount =
-    pricingMode === 'inclusive' && effectiveGstRate > 0
-      ? roundCurrency(netAfterDiscount / (1 + effectiveGstRate / 100))
-      : netAfterDiscount;
+  const totalCombinedTaxRate = effectiveGstRate + effectiveCessRate;
+  const taxablePaise =
+    pricingMode === 'inclusive' && totalCombinedTaxRate > 0
+      ? Math.round((netAfterDiscountPaise * 100) / (100 + totalCombinedTaxRate))
+      : netAfterDiscountPaise;
 
   return {
-    grossAmount: gross,
-    discountAmount,
-    taxableBeforeBillDiscount,
+    grossAmount: fromPaise(grossPaise),
+    discountAmount: fromPaise(discountPaise),
+    taxableBeforeBillDiscount: fromPaise(taxablePaise),
     effectiveGstRate,
+    effectiveCessRate,
     taxCategory: cat,
   };
 }
@@ -928,6 +997,7 @@ export function computeMultiRateInvoiceSummary(params: {
   items: Array<{
     itemTotal: number;
     gstRate?: number;
+    cessRate?: number;
     taxCategory?: TaxCategory;
     taxPricingMode?: TaxPricingMode;
     discountType?: DiscountType;
@@ -955,6 +1025,7 @@ export function computeMultiRateInvoiceSummary(params: {
       computeLineTaxDetails({
         baseGrossAmount: it.itemTotal,
         gstRate: zeroRatedUnderLut ? 0 : it.gstRate !== undefined ? it.gstRate : defaultRate,
+        cessRate: zeroRatedUnderLut ? 0 : it.cessRate ?? 0,
         taxCategory: zeroRatedUnderLut ? 'taxable' : it.taxCategory,
         taxPricingMode: zeroRatedUnderLut ? 'exclusive' : it.taxPricingMode,
         discountType: it.discountType,
@@ -966,6 +1037,7 @@ export function computeMultiRateInvoiceSummary(params: {
       computeLineTaxDetails({
         baseGrossAmount: ch.amount,
         gstRate: zeroRatedUnderLut ? 0 : ch.gstRate !== undefined ? ch.gstRate : defaultRate,
+        cessRate: zeroRatedUnderLut ? 0 : ch.cessRate ?? 0,
         taxCategory: zeroRatedUnderLut ? 'taxable' : ch.taxCategory,
         taxPricingMode: 'exclusive',
         taxpayerScheme: scheme,
@@ -973,71 +1045,83 @@ export function computeMultiRateInvoiceSummary(params: {
     ),
   ];
 
-  const grossSubtotal = roundCurrency(lineEntries.reduce((s, l) => s + l.grossAmount, 0));
-  const itemDiscountTotal = roundCurrency(lineEntries.reduce((s, l) => s + l.discountAmount, 0));
-  const preBillTaxableTotal = roundCurrency(
-    lineEntries.reduce((s, l) => s + l.taxableBeforeBillDiscount, 0)
-  );
+  const grossSubtotalPaise = lineEntries.reduce((s, l) => s + toPaise(l.grossAmount), 0);
+  const itemDiscountPaise = lineEntries.reduce((s, l) => s + toPaise(l.discountAmount), 0);
+  const preBillWeightsPaise = lineEntries.map((l) => toPaise(l.taxableBeforeBillDiscount));
+  const preBillTaxablePaise = preBillWeightsPaise.reduce((s, w) => s + w, 0);
 
   const bVal = Math.max(0, Number(params.billDiscountValue) || 0);
   const bType: DiscountType = params.billDiscountType || 'percent';
-  const rawBillDiscount =
-    bVal > 0 && preBillTaxableTotal > 0
+  const billDiscountPaise =
+    bVal > 0 && preBillTaxablePaise > 0
       ? bType === 'percent'
-        ? preBillTaxableTotal * (Math.min(100, bVal) / 100)
-        : Math.min(preBillTaxableTotal, bVal)
+        ? Math.min(preBillTaxablePaise, Math.round((preBillTaxablePaise * Math.min(100, bVal)) / 100))
+        : Math.min(preBillTaxablePaise, toPaise(bVal))
       : 0;
-  const billDiscountAmount = roundCurrency(Math.min(preBillTaxableTotal, rawBillDiscount));
 
-  // Group into rate + taxCategory buckets and proportionately allocate bill discount
-  const bucketMap = new Map<string, { gstRate: number; taxCategory: TaxCategory; taxable: number }>();
-  lineEntries.forEach((l) => {
-    const key = `${l.taxCategory}__${l.effectiveGstRate}`;
+  const allocatedLineDiscounts = allocatePaiseProportionally(billDiscountPaise, preBillWeightsPaise);
+
+  // Group into rate + cess + taxCategory buckets after exact paise apportionment
+  const bucketMap = new Map<
+    string,
+    { gstRate: number; cessRate: number; taxCategory: TaxCategory; taxablePaise: number }
+  >();
+  lineEntries.forEach((l, idx) => {
+    const key = `${l.taxCategory}__${l.effectiveGstRate}__${l.effectiveCessRate}`;
     const existing = bucketMap.get(key) || {
       gstRate: l.effectiveGstRate,
+      cessRate: l.effectiveCessRate,
       taxCategory: l.taxCategory,
-      taxable: 0,
+      taxablePaise: 0,
     };
-    const shareRatio = preBillTaxableTotal > 0 ? l.taxableBeforeBillDiscount / preBillTaxableTotal : 0;
-    const allocatedDiscount = billDiscountAmount * shareRatio;
-    existing.taxable += Math.max(0, l.taxableBeforeBillDiscount - allocatedDiscount);
+    const netTaxableLinePaise = Math.max(0, preBillWeightsPaise[idx] - (allocatedLineDiscounts[idx] || 0));
+    existing.taxablePaise += netTaxableLinePaise;
     bucketMap.set(key, existing);
   });
 
   const rateBreakup: InvoiceRateBreakupRow[] = Array.from(bucketMap.values())
-    .sort((a, b) => a.gstRate - b.gstRate)
+    .sort((a, b) => a.gstRate - b.gstRate || a.cessRate - b.cessRate)
     .map((b) => {
-      const taxableValue = roundCurrency(b.taxable);
-      const totalTax =
+      const taxablePaise = b.taxablePaise;
+      const totalGstPaise =
         scheme === 'regular' && b.taxCategory === 'taxable' && b.gstRate > 0
-          ? roundCurrency(taxableValue * (b.gstRate / 100))
+          ? Math.round((taxablePaise * b.gstRate) / 100)
           : 0;
-      const half = params.isIntraState ? roundCurrency(totalTax / 2) : 0;
+      const cessPaise =
+        scheme === 'regular' && b.taxCategory === 'taxable' && b.cessRate > 0
+          ? Math.round((taxablePaise * b.cessRate) / 100)
+          : 0;
+      const halfPaise = params.isIntraState ? Math.round(totalGstPaise / 2) : 0;
+      const sgstPaise = params.isIntraState ? totalGstPaise - halfPaise : 0;
+      const igstPaise = params.isIntraState ? 0 : totalGstPaise;
       return {
         gstRate: b.gstRate,
+        ...(b.cessRate > 0 ? { cessRate: b.cessRate } : {}),
         taxCategory: b.taxCategory,
-        taxableValue,
-        cgstAmount: params.isIntraState ? half : 0,
-        sgstAmount: params.isIntraState ? roundCurrency(totalTax - half) : 0,
-        igstAmount: params.isIntraState ? 0 : totalTax,
-        totalTax,
+        taxableValue: fromPaise(taxablePaise),
+        cgstAmount: fromPaise(halfPaise),
+        sgstAmount: fromPaise(sgstPaise),
+        igstAmount: fromPaise(igstPaise),
+        ...(cessPaise > 0 ? { cessAmount: fromPaise(cessPaise) } : {}),
+        totalTax: fromPaise(totalGstPaise + cessPaise),
       };
     });
 
-  const taxableSubtotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.taxableValue, 0));
-  const cgstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.cgstAmount, 0));
-  const sgstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.sgstAmount, 0));
-  const igstTotal = roundCurrency(rateBreakup.reduce((s, r) => s + r.igstAmount, 0));
-  const totalGst = roundCurrency(cgstTotal + sgstTotal + igstTotal);
-  const rawGrand = roundCurrency(taxableSubtotal + totalGst);
+  const taxableSubtotalPaise = rateBreakup.reduce((s, r) => s + toPaise(r.taxableValue), 0);
+  const cgstTotalPaise = rateBreakup.reduce((s, r) => s + toPaise(r.cgstAmount), 0);
+  const sgstTotalPaise = rateBreakup.reduce((s, r) => s + toPaise(r.sgstAmount), 0);
+  const igstTotalPaise = rateBreakup.reduce((s, r) => s + toPaise(r.igstAmount), 0);
+  const cessTotalPaise = rateBreakup.reduce((s, r) => s + toPaise(r.cessAmount || 0), 0);
+  const totalGstPaise = cgstTotalPaise + sgstTotalPaise + igstTotalPaise + cessTotalPaise;
+  const rawGrandPaise = taxableSubtotalPaise + totalGstPaise;
 
-  const computedRoundOff =
+  const roundOffPaise =
     params.manualRoundOff !== undefined
-      ? roundCurrency(params.manualRoundOff)
+      ? toPaise(params.manualRoundOff)
       : params.applyRoundOff
-      ? roundCurrency(Math.round(rawGrand) - rawGrand)
+      ? toPaise(Math.round(fromPaise(rawGrandPaise))) - rawGrandPaise
       : 0;
-  const grandTotal = roundCurrency(rawGrand + computedRoundOff);
+  const grandTotalPaise = rawGrandPaise + roundOffPaise;
 
   const hasTaxableLines = rateBreakup.some((r) => r.taxCategory === 'taxable' && r.gstRate > 0);
   const documentType: InvoiceDocumentType =
@@ -1058,18 +1142,84 @@ export function computeMultiRateInvoiceSummary(params: {
     placeOfSupply: params.placeOfSupply || params.profile?.state || '',
     supplyType: scheme === 'regular' ? (params.isIntraState ? 'intra' : 'inter') : 'non_gst',
     supplyReason: params.supplyReason || '',
-    grossSubtotal,
-    itemDiscountTotal,
-    billDiscountAmount,
-    taxableSubtotal,
-    cgstTotal,
-    sgstTotal,
-    igstTotal,
-    totalGst,
-    roundOff: computedRoundOff,
-    grandTotal,
+    grossSubtotal: fromPaise(grossSubtotalPaise),
+    itemDiscountTotal: fromPaise(itemDiscountPaise),
+    billDiscountAmount: fromPaise(billDiscountPaise),
+    taxableSubtotal: fromPaise(taxableSubtotalPaise),
+    cgstTotal: fromPaise(cgstTotalPaise),
+    sgstTotal: fromPaise(sgstTotalPaise),
+    igstTotal: fromPaise(igstTotalPaise),
+    ...(cessTotalPaise > 0 ? { cessTotal: fromPaise(cessTotalPaise) } : {}),
+    totalGst: fromPaise(totalGstPaise),
+    roundOff: fromPaise(roundOffPaise),
+    grandTotal: fromPaise(grandTotalPaise),
     rateBreakup,
     frozenAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Shared minor-unit tax calculation for Credit & Debit Notes.
+ */
+export function computeCreditDebitNoteSummary(params: {
+  taxableAmount: number;
+  gstRate: number;
+  supplyType: 'intra' | 'inter' | 'non_gst';
+}): {
+  taxableAmount: number;
+  effectiveRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  totalGst: number;
+  totalAmount: number;
+} {
+  const taxablePaise = Math.max(0, toPaise(params.taxableAmount));
+  const effectiveRate =
+    params.supplyType === 'non_gst' ? 0 : Math.max(0, Number(params.gstRate) || 0);
+  const totalGstPaise = Math.round((taxablePaise * effectiveRate) / 100);
+  const cgstPaise = params.supplyType === 'intra' ? Math.round(totalGstPaise / 2) : 0;
+  const sgstPaise = params.supplyType === 'intra' ? totalGstPaise - cgstPaise : 0;
+  const igstPaise = params.supplyType === 'inter' ? totalGstPaise : 0;
+  return {
+    taxableAmount: fromPaise(taxablePaise),
+    effectiveRate,
+    cgst: fromPaise(cgstPaise),
+    sgst: fromPaise(sgstPaise),
+    igst: fromPaise(igstPaise),
+    totalGst: fromPaise(totalGstPaise),
+    totalAmount: fromPaise(taxablePaise + totalGstPaise),
+  };
+}
+
+/**
+ * Computes exact paid/balance totals and status for an invoice in paise.
+ */
+export function computeInvoiceBalanceTotals(params: {
+  totalAmount: number;
+  payments: Array<{ amount: number }>;
+  currentStatus?: Invoice['status'];
+}): {
+  advanceReceived: number;
+  balanceDue: number;
+  status: Invoice['status'];
+} {
+  const totalPaise = Math.max(0, toPaise(params.totalAmount));
+  const paidPaise = (params.payments || []).reduce((s, p) => s + Math.max(0, toPaise(p.amount)), 0);
+  const balancePaise = Math.max(0, totalPaise - paidPaise);
+  if (params.currentStatus === 'cancelled' || params.currentStatus === 'draft') {
+    return {
+      advanceReceived: fromPaise(paidPaise),
+      balanceDue: params.currentStatus === 'cancelled' ? 0 : fromPaise(balancePaise),
+      status: params.currentStatus,
+    };
+  }
+  const status: Invoice['status'] =
+    balancePaise <= 0 && totalPaise > 0 ? 'paid' : paidPaise > 0 ? 'partially_paid' : 'pending';
+  return {
+    advanceReceived: fromPaise(paidPaise),
+    balanceDue: fromPaise(balancePaise),
+    status,
   };
 }
 

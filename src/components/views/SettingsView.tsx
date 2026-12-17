@@ -64,10 +64,17 @@ import {
 import { exportDatabaseBackup, clearAllStorageData } from '../../utils/storage';
 import { ThemeMode } from '../../utils/theme';
 import { parseGstinStructure } from '../../utils/gstLookup';
+import {
+  disconnectGstIntegrationCredentials,
+  fetchGstIntegrationStatuses,
+  GstIntegrationStatusRecord,
+  saveGstIntegrationCredentials,
+} from '../../services/gstVaultService';
 
 type SettingsTab = 'quotation' | 'invoice' | 'product' | 'customer' | 'shop';
 
 interface SettingsViewProps {
+  orgId?: string;
   profile: BusinessProfile;
   appSettings: AppSettings;
   quotations: Quotation[];
@@ -83,6 +90,7 @@ interface SettingsViewProps {
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  orgId,
   profile,
   appSettings,
   quotations,
@@ -107,6 +115,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   profileDataRef.current = profileData;
   const [newBrandInput, setNewBrandInput] = useState('');
   const [newBrandFoil, setNewBrandFoil] = useState<ProfileFoilColor>('white');
+  // Ephemeral credential fields (never hydrated from localStorage or settings JSONB; sent only to server vault)
+  const [vaultApiKey, setVaultApiKey] = useState('');
+  const [vaultClientId, setVaultClientId] = useState('');
+  const [vaultClientSecret, setVaultClientSecret] = useState('');
+  const [vaultNicUsername, setVaultNicUsername] = useState('');
+  const [vaultNicPassword, setVaultNicPassword] = useState('');
+  const [vaultStatuses, setVaultStatuses] = useState<GstIntegrationStatusRecord[]>([]);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultMsg, setVaultMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadVaultStatus = async () => {
+    const res = await fetchGstIntegrationStatuses({ orgId, integrationKind: 'eway_bill' });
+    if (res.ok) setVaultStatuses(res.configs);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'invoice') {
+      void loadVaultStatus();
+    }
+  }, [activeTab, orgId]);
 
   const configuredBrands: ProfileBrandOption[] =
     settingsData.product.profileBrands && settingsData.product.profileBrands.length > 0
@@ -1365,12 +1393,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* E-Way Bill Live GSP API Configuration (Option B) */}
+            {/* E-Way Bill Live GSP API Configuration (Encrypted Server Vault) */}
             <div className="md:col-span-2 bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div className="flex items-center gap-2">
                   <Truck className="w-4 h-4 text-amber-600" />
-                  <h3 className="text-sm font-bold text-slate-900">E-Way Bill Live API Integration (GSP Proxy)</h3>
+                  <h3 className="text-sm font-bold text-slate-900">E-Way Bill Live API Integration (Encrypted Server Vault)</h3>
                 </div>
                 <div className="flex items-center gap-3">
                   <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
@@ -1385,19 +1413,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       }
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
-                    <span>Enable Live Edge Proxy (Supabase Secrets)</span>
+                    <span>Enable Authenticated Edge Proxy</span>
                   </label>
-                  <span className="text-[10.5px] font-mono font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                    CGST Rule 138 • NIC v1.04
+                  <span className="text-[10.5px] font-mono font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                    AES-256-GCM Server Vault
                   </span>
                 </div>
               </div>
 
+              {(() => {
+                const activeProv =
+                  settingsData.invoice.ewayGsp?.provider && settingsData.invoice.ewayGsp.provider !== 'custom'
+                    ? settingsData.invoice.ewayGsp.provider
+                    : 'sandbox';
+                const activeEnv = settingsData.invoice.ewayGsp?.environment === 'production' ? 'production' : 'sandbox';
+                const matchedStatus = vaultStatuses.find(
+                  (s) => s.provider === activeProv && s.environment === activeEnv
+                );
+                return (
+                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded font-mono font-bold text-[10.5px] uppercase ${
+                          matchedStatus?.connectionStatus === 'verified'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : matchedStatus?.connectionStatus === 'configured'
+                            ? 'bg-blue-100 text-blue-800'
+                            : matchedStatus?.connectionStatus === 'error'
+                            ? 'bg-red-100 text-red-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {matchedStatus?.connectionStatus || 'disconnected'}
+                      </span>
+                      <span className="text-slate-700 font-medium">
+                        {matchedStatus?.hasApiKey || matchedStatus?.hasClientSecret || matchedStatus?.hasNicPassword
+                          ? `Encrypted secrets stored (Key v${matchedStatus.keyVersion}${matchedStatus.credentialHint ? ` • Hint: ${matchedStatus.credentialHint}` : ''})`
+                          : 'No secrets stored in server vault for this provider/environment.'}
+                      </span>
+                    </div>
+                    {matchedStatus?.lastConnectedAt && (
+                      <span className="text-[10.5px] font-mono text-slate-500">
+                        Last Verified: {new Date(matchedStatus.lastConnectedAt).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">GSP API Provider</label>
+                  <label className="font-bold text-slate-800 block mb-1">Allowlisted GSP Provider</label>
                   <select
-                    value={settingsData.invoice.ewayGsp?.provider || 'sandbox'}
+                    value={
+                      settingsData.invoice.ewayGsp?.provider && settingsData.invoice.ewayGsp.provider !== 'custom'
+                        ? settingsData.invoice.ewayGsp.provider
+                        : 'sandbox'
+                    }
                     onChange={(e) =>
                       handleInvoiceSettingChange('ewayGsp', {
                         ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
@@ -1409,7 +1481,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <option value="sandbox">Sandbox GST API (api.sandbox.co.in)</option>
                     <option value="cleartax">ClearTax E-Way Bill API</option>
                     <option value="mastersindia">Masters India GSP API</option>
-                    <option value="custom">Custom REST Proxy URL</option>
                   </select>
                 </div>
 
@@ -1449,51 +1520,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">
-                    Custom GSP Proxy URL <span className="text-[10.5px] font-normal text-slate-400">(Leave blank for Supabase Edge Function `eway-bill-proxy`)</span>
-                  </label>
+                  <label className="font-bold text-slate-800 block mb-1">GSP API Key / Auth Token (Write-Only)</label>
                   <input
-                    type="url"
-                    placeholder="Optional https://your-proxy.example.com/eway-bill"
-                    value={settingsData.invoice.ewayGsp?.proxyUrl || ''}
-                    onChange={(e) =>
-                      handleInvoiceSettingChange('ewayGsp', {
-                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
-                        proxyUrl: e.target.value,
-                      })
-                    }
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Enter new API Key or leave blank to keep existing"
+                    value={vaultApiKey}
+                    onChange={(e) => setVaultApiKey(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">GSP API Key / Auth Token</label>
+                  <label className="font-bold text-slate-800 block mb-1">GSP Client Secret (Write-Only)</label>
                   <input
                     type="password"
-                    placeholder="GSP API Key or ClearTax Auth Token"
-                    value={settingsData.invoice.ewayGsp?.apiKey || ''}
-                    onChange={(e) =>
-                      handleInvoiceSettingChange('ewayGsp', {
-                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
-                        apiKey: e.target.value,
-                      })
-                    }
+                    autoComplete="new-password"
+                    placeholder="Enter new API Secret or leave blank to keep existing"
+                    value={vaultClientSecret}
+                    onChange={(e) => setVaultClientSecret(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">GSP Client Secret / Client ID</label>
+                  <label className="font-bold text-slate-800 block mb-1">GSP Client ID (Optional / Masters India)</label>
                   <input
-                    type="password"
-                    placeholder="API Secret (for Sandbox / Masters India)"
-                    value={settingsData.invoice.ewayGsp?.clientSecret || ''}
-                    onChange={(e) =>
-                      handleInvoiceSettingChange('ewayGsp', {
-                        ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
-                        clientSecret: e.target.value,
-                      })
-                    }
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Enter Client ID if required by provider"
+                    value={vaultClientId}
+                    onChange={(e) => setVaultClientId(e.target.value)}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -1503,14 +1560,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <label className="font-bold text-slate-800 block mb-1">NIC Portal Username</label>
                     <input
                       type="text"
+                      autoComplete="off"
                       placeholder="API sub-user"
-                      value={settingsData.invoice.ewayGsp?.nicUsername || ''}
-                      onChange={(e) =>
-                        handleInvoiceSettingChange('ewayGsp', {
-                          ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
-                          nicUsername: e.target.value,
-                        })
-                      }
+                      value={vaultNicUsername}
+                      onChange={(e) => setVaultNicUsername(e.target.value)}
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
@@ -1518,22 +1571,113 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <label className="font-bold text-slate-800 block mb-1">NIC Portal Password</label>
                     <input
                       type="password"
-                      placeholder="API password"
-                      value={settingsData.invoice.ewayGsp?.nicPassword || ''}
-                      onChange={(e) =>
-                        handleInvoiceSettingChange('ewayGsp', {
-                          ...(settingsData.invoice.ewayGsp || { provider: 'sandbox' }),
-                          nicPassword: e.target.value,
-                        })
-                      }
+                      autoComplete="new-password"
+                      placeholder="Write-only"
+                      value={vaultNicPassword}
+                      onChange={(e) => setVaultNicPassword(e.target.value)}
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 text-amber-900 text-[11px]">
-                <strong>Proxy Setup:</strong> Deploy the Edge Function with <code className="font-mono font-bold">npx supabase functions deploy eway-bill-proxy --no-verify-jwt</code> (or specify your Custom Proxy URL above). Even without live GSP credentials or an Edge Function, you can always download a validated <strong>NIC EWB JSON</strong> file from any invoice for direct upload on <code className="font-mono">ewaybillgst.gov.in</code>.
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={vaultBusy}
+                  onClick={async () => {
+                    setVaultBusy(true);
+                    setVaultMsg(null);
+                    const provider =
+                      settingsData.invoice.ewayGsp?.provider && settingsData.invoice.ewayGsp.provider !== 'custom'
+                        ? settingsData.invoice.ewayGsp.provider
+                        : 'sandbox';
+                    const environment =
+                      settingsData.invoice.ewayGsp?.environment === 'production' ? 'production' : 'sandbox';
+                    const res = await saveGstIntegrationCredentials({
+                      orgId,
+                      integrationKind: 'eway_bill',
+                      provider,
+                      environment,
+                      gstin: profileData.gstin || '',
+                      enabled: Boolean(settingsData.invoice.ewayGsp?.enabled),
+                      defaultDistanceKm: settingsData.invoice.ewayGsp?.defaultDistanceKm ?? 25,
+                      credentials: {
+                        apiKey: vaultApiKey || undefined,
+                        clientId: vaultClientId || undefined,
+                        clientSecret: vaultClientSecret || undefined,
+                        nicUsername: vaultNicUsername || undefined,
+                        nicPassword: vaultNicPassword || undefined,
+                      },
+                    });
+                    setVaultBusy(false);
+                    if (res.ok) {
+                      setVaultApiKey('');
+                      setVaultClientId('');
+                      setVaultClientSecret('');
+                      setVaultNicUsername('');
+                      setVaultNicPassword('');
+                      setVaultMsg({
+                        type: 'success',
+                        text: 'Credentials encrypted and saved in server vault (cleared from browser memory).',
+                      });
+                      await loadVaultStatus();
+                    } else {
+                      setVaultMsg({ type: 'error', text: res.error || 'Failed updating server vault.' });
+                    }
+                  }}
+                  className="h-9 px-4 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold text-xs cursor-pointer"
+                >
+                  {vaultBusy ? 'Encrypting...' : 'Encrypt & Save to Server Vault'}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={vaultBusy}
+                  onClick={async () => {
+                    const provider =
+                      settingsData.invoice.ewayGsp?.provider && settingsData.invoice.ewayGsp.provider !== 'custom'
+                        ? settingsData.invoice.ewayGsp.provider
+                        : 'sandbox';
+                    const environment =
+                      settingsData.invoice.ewayGsp?.environment === 'production' ? 'production' : 'sandbox';
+                    setVaultBusy(true);
+                    setVaultMsg(null);
+                    const res = await disconnectGstIntegrationCredentials({
+                      orgId,
+                      integrationKind: 'eway_bill',
+                      provider,
+                      environment,
+                      gstin: profileData.gstin || '',
+                    });
+                    setVaultBusy(false);
+                    if (res.ok) {
+                      setVaultMsg({ type: 'success', text: 'Cleared stored server vault credentials.' });
+                      await loadVaultStatus();
+                    } else {
+                      setVaultMsg({ type: 'error', text: res.error || 'Failed clearing credentials.' });
+                    }
+                  }}
+                  className="h-9 px-3 rounded-lg bg-white border border-red-300 text-red-700 hover:bg-red-50 font-bold text-xs cursor-pointer"
+                >
+                  Rotate / Clear Vault
+                </button>
+              </div>
+
+              {vaultMsg && (
+                <div
+                  className={`p-2.5 rounded-lg border text-xs font-medium ${
+                    vaultMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-red-50 border-red-200 text-red-900'
+                  }`}
+                >
+                  {vaultMsg.text}
+                </div>
+              )}
+
+              <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-blue-900 text-[11px]">
+                <strong>Security Notice:</strong> API keys and NIC credentials are never stored in browser localStorage or frontend settings. Deploy Edge Functions with JWT verification enabled (<code className="font-mono font-bold">supabase functions deploy eway-bill-proxy gst-integration-config</code>) and set server secret <code className="font-mono font-bold">GST_CREDENTIALS_ENCRYPTION_KEY</code>. Offline NIC JSON export on <code className="font-mono">ewaybillgst.gov.in</code> always remains available.
               </div>
             </div>
           </div>

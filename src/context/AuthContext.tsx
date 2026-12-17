@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { AdminUserAccount, AuthUser } from '../types';
+import { AdminUserAccount, AuthUser, OrgRole } from '../types';
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { getScopedKey, setActiveStorageUser, STORAGE_KEYS } from '../utils/storage';
 
@@ -57,15 +57,61 @@ const DEMO_USER: AuthUser = {
 async function hashPassword(raw: string): Promise<string> {
   try {
     if (typeof crypto !== 'undefined' && crypto.subtle) {
-      const encoded = new TextEncoder().encode(raw);
-      const digest = await crypto.subtle.digest('SHA-256', encoded);
-      return Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const saltHex = Array.from(salt).map((b) => b.toString(16).padStart(2, '0')).join('');
+      const baseKey = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(raw),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+        baseKey,
+        256
+      );
+      const hashHex = Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      return `pbkdf2_sha256$${saltHex}$${hashHex}`;
     }
   } catch {}
-  // Simple fallback if WebCrypto is unavailable in non-HTTPS contexts
   return btoa(unescape(encodeURIComponent(raw)));
+}
+
+async function verifyPasswordHash(raw: string, storedHash: string): Promise<boolean> {
+  if (storedHash.startsWith('pbkdf2_sha256$') && typeof crypto !== 'undefined' && crypto.subtle) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 3) return false;
+    const saltHex = parts[1];
+    const expectedHex = parts[2];
+    const salt = new Uint8Array(saltHex.length / 2);
+    for (let i = 0; i < salt.length; i++) {
+      salt[i] = parseInt(saltHex.slice(i * 2, i * 2 + 2), 16);
+    }
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(raw),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+      baseKey,
+      256
+    );
+    const actualHex = Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    return actualHex === expectedHex;
+  }
+  // Backward compatible verification for pre-hardening local accounts
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      const legacyHex = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+      if (legacyHex === storedHash) return true;
+    }
+  } catch {}
+  return btoa(unescape(encodeURIComponent(raw))) === storedHash;
 }
 
 function loadLocalUsers(): LocalAccountRecord[] {
@@ -146,6 +192,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let status: 'active' | 'pending' | 'suspended' = 'active';
     let fullName = meta.full_name || 'Shop Owner';
     let shopName = meta.shop_name || 'My uPVC Workshop';
+    let orgId: string | undefined;
+    let orgRole: OrgRole | undefined;
 
     try {
       const { data: profileRow, error: profileErr } = await supabase
@@ -178,6 +226,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           { onConflict: 'id', ignoreDuplicates: true }
         );
       }
+
+      // Resolve organization membership (added in Migration 0001)
+      const { data: orgMem } = await supabase
+        .from('organization_members')
+        .select('org_id, role')
+        .eq('user_id', supaUser.id)
+        .eq('status', 'active')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (orgMem?.org_id) {
+        orgId = orgMem.org_id;
+        orgRole = (orgMem.role as OrgRole) || 'owner';
+      }
     } catch (err: any) {
       console.warn('[Auth] Could not fetch profile metadata:', err);
       setProfileSyncWarning(err?.message || 'Unexpected error reading profiles table.');
@@ -190,6 +252,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       shopName,
       role,
       status,
+      orgId,
+      orgRole: orgRole || 'owner',
       isLocalMode: false,
     };
   }, []);
@@ -304,8 +368,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!match) {
       return { success: false, error: 'No account found with this email. Please create an account first.' };
     }
-    const pwdHash = await hashPassword(password);
-    if (match.passwordHash !== pwdHash) {
+    const valid = await verifyPasswordHash(password, match.passwordHash);
+    if (!valid) {
       return { success: false, error: 'Incorrect password. Please try again.' };
     }
 

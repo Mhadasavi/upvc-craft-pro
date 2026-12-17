@@ -1,8 +1,10 @@
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { computeGstTotals } from '../utils/calculations';
+import { sanitizeAppSettingsForStorage } from '../utils/storage';
 import {
   AdminUserAccount,
   AppSettings,
+  AuditEvent,
   BusinessProfile,
   CreditDebitNote,
   Customer,
@@ -901,7 +903,7 @@ export async function dbFetchAppSettings(userId: string): Promise<AppSettings | 
       .eq('user_id', userId)
       .maybeSingle();
     if (error) throw error;
-    return data?.settings ? (data.settings as AppSettings) : null;
+    return data?.settings ? sanitizeAppSettingsForStorage(data.settings as AppSettings) : null;
   } catch (err) {
     console.warn('[Supabase] Failed to fetch app settings:', err);
     return null;
@@ -911,9 +913,10 @@ export async function dbFetchAppSettings(userId: string): Promise<AppSettings | 
 export async function dbSaveAppSettings(userId: string, settings: AppSettings): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
+    const cleanSettings = sanitizeAppSettingsForStorage(settings);
     const { error } = await supabase.from('app_settings').upsert({
       user_id: userId,
-      settings,
+      settings: cleanSettings,
       updated_at: new Date().toISOString(),
     });
     if (error) throw error;
@@ -921,6 +924,65 @@ export async function dbSaveAppSettings(userId: string, settings: AppSettings): 
   } catch (err) {
     console.warn('[Supabase] Failed to save app settings:', err);
     return false;
+  }
+}
+
+export async function dbSaveAuditLog(
+  userId: string,
+  orgId: string | undefined,
+  evt: AuditEvent
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId || !orgId) return false;
+  try {
+    const { error } = await supabase.from('audit_logs').insert({
+      id: evt.id,
+      org_id: orgId,
+      actor_user_id: userId,
+      operation_id: evt.operationId || null,
+      entity_type: evt.entityType,
+      entity_id: evt.entityId,
+      entity_label: evt.entityLabel,
+      action: evt.action,
+      provider: evt.provider || null,
+      environment: evt.environment || null,
+      outcome: evt.outcome || 'success',
+      details: evt.details,
+      created_at: evt.timestamp,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to persist audit log:', err);
+    return false;
+  }
+}
+
+export async function dbFetchAuditLogs(orgId?: string): Promise<AuditEvent[] | null> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('audit_logs')
+      .select('*')
+      .eq('org_id', orgId)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) throw error;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      timestamp: row.created_at,
+      orgId: row.org_id || undefined,
+      operationId: row.operation_id || undefined,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      entityLabel: row.entity_label,
+      action: row.action,
+      provider: row.provider || undefined,
+      environment: row.environment || undefined,
+      outcome: row.outcome || undefined,
+      details: row.details,
+    }));
+  } catch {
+    return null;
   }
 }
 

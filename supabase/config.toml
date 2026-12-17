@@ -1,0 +1,11 @@
+# Supabase Edge Function Security Configuration
+# All user-facing Edge Functions strictly require JWT verification at the gateway.
+
+[functions.eway-bill-proxy]
+verify_jwt = true
+
+[functions.gst-integration-config]
+verify_jwt = true
+
+[functions.e-invoice-proxy]
+verify_jwt = true

@@ -141,6 +141,7 @@ export interface QuotationItem {
   reinforcementThickness: string;
   hsnCode?: string;
   gstRate?: number; // 0, 5, 12, 18, 28
+  cessRate?: number; // optional GST Compensation Cess %
   taxCategory?: TaxCategory;
   taxPricingMode?: TaxPricingMode;
   discountType?: DiscountType;
@@ -194,6 +195,7 @@ export interface ExtraCharge {
   amount: number;
   hsnCode?: string;
   gstRate?: number;
+  cessRate?: number;
   taxCategory?: TaxCategory;
 }
 
@@ -264,11 +266,13 @@ export type EWayBillSubSupplyType = 'supply' | 'job_work' | 'skd_ckd' | 'own_use
 
 export interface InvoiceRateBreakupRow {
   gstRate: number;
+  cessRate?: number;
   taxCategory: TaxCategory;
   taxableValue: number;
   cgstAmount: number;
   sgstAmount: number;
   igstAmount: number;
+  cessAmount?: number;
   totalTax: number;
 }
 
@@ -290,6 +294,7 @@ export interface InvoiceTaxSnapshot {
   cgstTotal: number;
   sgstTotal: number;
   igstTotal: number;
+  cessTotal?: number;
   totalGst: number;
   roundOff: number;
   grandTotal: number;
@@ -301,13 +306,14 @@ export interface EWayBillGspConfig {
   enabled?: boolean;
   provider: EWayBillGspProvider;
   environment?: 'sandbox' | 'production';
+  defaultDistanceKm?: number;
+  // Legacy optional fields kept read-only/redacted during cleanup; never stored in frontend/db settings
   proxyUrl?: string;
   apiKey?: string;
   clientId?: string;
   clientSecret?: string;
   nicUsername?: string;
   nicPassword?: string;
-  defaultDistanceKm?: number;
 }
 
 export interface Invoice {
@@ -390,10 +396,15 @@ export interface CreditDebitNote {
 export interface AuditEvent {
   id: string;
   timestamp: string;
+  orgId?: string;
+  operationId?: string;
   entityType: 'invoice' | 'note' | 'purchase' | 'settings' | 'backup' | 'receipt' | 'vendor' | 'customer' | 'product';
   entityId: string;
   entityLabel: string;
   action: string;
+  provider?: string;
+  environment?: string;
+  outcome?: 'success' | 'failure' | 'blocked' | 'unknown';
   details: string;
 }
 
@@ -613,6 +624,8 @@ export interface CustomerSettings {
   whatsappTemplate: string;
 }
 
+export type OrgRole = 'owner' | 'admin' | 'accountant' | 'staff';
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -620,6 +633,8 @@ export interface AuthUser {
   shopName: string;
   role: 'super_admin' | 'user';
   status: 'active' | 'pending' | 'suspended';
+  orgId?: string;
+  orgRole?: OrgRole;
   isLocalMode?: boolean;
 }
 

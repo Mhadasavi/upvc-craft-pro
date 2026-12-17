@@ -602,3 +602,57 @@ export const COMMON_HSN_CODES: { code: string; label: string }[] = [
 export function isValidEWayBillNumber(value: string): boolean {
   return /^\d{12}$/.test(value.trim());
 }
+
+const GSTIN_MOD36_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+/**
+ * Validates 15-character Indian GSTIN structure, valid state code, and Mod-36 checksum digit.
+ */
+export function verifyGstinChecksum(rawGstin: string): {
+  valid: boolean;
+  reason?: string;
+  stateCode?: string;
+  pan?: string;
+} {
+  const gstin = (rawGstin || '').trim().toUpperCase();
+  if (!gstin) return { valid: false, reason: 'GSTIN is blank.' };
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gstin)) {
+    return { valid: false, reason: 'GSTIN must match 15-character statutory format (e.g. 09AABCU9603R1ZM).' };
+  }
+  const stateCode = gstin.slice(0, 2);
+  if (!INDIAN_GST_STATES[stateCode] && stateCode !== '96') {
+    return { valid: false, reason: `Unknown GST state code "${stateCode}".` };
+  }
+
+  let factor = 2;
+  let sum = 0;
+  for (let i = 13; i >= 0; i--) {
+    const codePoint = GSTIN_MOD36_CHARS.indexOf(gstin[i]);
+    if (codePoint < 0) return { valid: false, reason: 'Invalid character in GSTIN.' };
+    let digit = codePoint * factor;
+    factor = factor === 2 ? 1 : 2;
+    digit = Math.floor(digit / 36) + (digit % 36);
+    sum += digit;
+  }
+  const expectedChar = GSTIN_MOD36_CHARS[(36 - (sum % 36)) % 36];
+  if (gstin[14] !== expectedChar) {
+    return { valid: false, reason: 'GSTIN checksum digit is invalid.' };
+  }
+
+  return { valid: true, stateCode, pan: gstin.slice(2, 12) };
+}
+
+/**
+ * Validates Indian GST HSN (4, 6, or 8 digits) or SAC (6 digits starting with 99).
+ */
+export function validateHsnSacCode(rawCode: string): { valid: boolean; clean: string; reason?: string } {
+  const clean = (rawCode || '').replace(/\D/g, '');
+  if (!clean) return { valid: false, clean, reason: 'HSN/SAC code is required.' };
+  if (!/^\d{4}(\d{2})?(\d{2})?$/.test(clean)) {
+    return { valid: false, clean, reason: 'HSN/SAC code must be 4, 6, or 8 numeric digits.' };
+  }
+  if (clean.startsWith('99') && clean.length !== 6) {
+    return { valid: false, clean, reason: 'Service SAC codes (99xxxx) must be 6 digits.' };
+  }
+  return { valid: true, clean };
+}

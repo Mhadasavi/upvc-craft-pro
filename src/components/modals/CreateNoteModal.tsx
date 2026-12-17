@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { BusinessProfile, CreditDebitNote, Invoice, InvoiceSettings } from '../../types';
 import {
+  computeCreditDebitNoteSummary,
   dateStringToIso,
   explainSupplyTaxTreatment,
   formatINR,
   getNextNoteNumber,
   isoToDisplayDate,
-  roundCurrency,
 } from '../../utils/calculations';
 import { X, FileMinus, FilePlus2, CheckCircle2 } from 'lucide-react';
 
@@ -87,13 +87,12 @@ export const CreateNoteModal: React.FC<CreateNoteModalProps> = ({
     taxpayerScheme: scheme,
   });
 
-  const cleanTaxable = roundCurrency(Math.max(0, Number(taxableAmount) || 0));
-  const effectiveRate = scheme === 'regular' ? Math.max(0, Number(gstRate) || 0) : 0;
-  const totalGst = roundCurrency(cleanTaxable * (effectiveRate / 100));
-  const cgst = treat.supplyType === 'intra' ? roundCurrency(totalGst / 2) : 0;
-  const sgst = treat.supplyType === 'intra' ? roundCurrency(totalGst - cgst) : 0;
-  const igst = treat.supplyType === 'inter' ? totalGst : 0;
-  const grandTotal = roundCurrency(cleanTaxable + cgst + sgst + igst);
+  const { taxableAmount: cleanTaxable, effectiveRate, cgst, sgst, igst, totalAmount: grandTotal } =
+    computeCreditDebitNoteSummary({
+      taxableAmount,
+      gstRate,
+      supplyType: treat.supplyType,
+    });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
