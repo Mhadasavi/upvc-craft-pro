@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Customer, PricingMode, QuotationItem } from '../../types';
+import { Customer, DiscountType, PricingMode, QuotationItem, TaxCategory, TaxPricingMode } from '../../types';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { formatDimension, formatINR } from '../../utils/calculations';
 import { Edit2, Copy, Trash2, Download, Printer, Table, Check, X } from 'lucide-react';
@@ -7,10 +7,13 @@ import { Edit2, Copy, Trash2, Download, Printer, Table, Check, X } from 'lucide-
 interface QuotationTableProps {
   items: QuotationItem[];
   customer: Customer;
+  defaultHsn?: string;
+  defaultGstRate?: number;
   onEditItem: (item: QuotationItem) => void;
   onDuplicateItem: (item: QuotationItem) => void;
   onDeleteItem: (itemId: string) => void;
   onUpdateItemPrice?: (itemId: string, mode: PricingMode, value: number) => void;
+  onUpdateItemTaxAndDiscount?: (itemId: string, patch: Partial<QuotationItem>) => void;
   onOpenCutList: () => void;
   onOpenPrintPreview: () => void;
 }
@@ -18,10 +21,13 @@ interface QuotationTableProps {
 export const QuotationTable: React.FC<QuotationTableProps> = ({
   items,
   customer,
+  defaultHsn = '39252000',
+  defaultGstRate = 18,
   onEditItem,
   onDuplicateItem,
   onDeleteItem,
   onUpdateItemPrice,
+  onUpdateItemTaxAndDiscount,
   onOpenCutList,
   onOpenPrintPreview,
 }) => {
@@ -162,6 +168,95 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                             {item.accessories.siteFitting && 'Site Fitting'}
                           </span>
                         </div>
+                        {onUpdateItemTaxAndDiscount && (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <input
+                              type="text"
+                              maxLength={8}
+                              value={item.hsnCode || defaultHsn}
+                              onChange={(e) =>
+                                onUpdateItemTaxAndDiscount(item.id, {
+                                  hsnCode: e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8),
+                                })
+                              }
+                              className="w-20 h-6 px-1.5 rounded border border-slate-200 bg-slate-50 font-mono text-[10px] font-bold text-slate-700"
+                              title="Item HSN / SAC Code"
+                            />
+                            <select
+                              value={
+                                item.taxCategory && item.taxCategory !== 'taxable'
+                                  ? item.taxCategory
+                                  : String(item.gstRate !== undefined ? item.gstRate : defaultGstRate)
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === 'exempt' || val === 'nil' || val === 'non_gst') {
+                                  onUpdateItemTaxAndDiscount(item.id, {
+                                    taxCategory: val as TaxCategory,
+                                    gstRate: 0,
+                                  });
+                                } else {
+                                  onUpdateItemTaxAndDiscount(item.id, {
+                                    taxCategory: 'taxable',
+                                    gstRate: Number(val) || 0,
+                                  });
+                                }
+                              }}
+                              className="h-6 px-1 rounded border border-slate-200 bg-white font-mono text-[10px] font-bold text-slate-700"
+                              title="Item GST Rate"
+                            >
+                              <option value="0">0% GST</option>
+                              <option value="5">5% GST</option>
+                              <option value="12">12% GST</option>
+                              <option value="18">18% GST</option>
+                              <option value="28">28% GST</option>
+                              <option value="exempt">Exempt</option>
+                              <option value="nil">Nil</option>
+                              <option value="non_gst">Non-GST</option>
+                            </select>
+                            <select
+                              value={item.taxPricingMode || 'exclusive'}
+                              onChange={(e) =>
+                                onUpdateItemTaxAndDiscount(item.id, {
+                                  taxPricingMode: e.target.value as TaxPricingMode,
+                                })
+                              }
+                              className="h-6 px-1 rounded border border-slate-200 bg-white text-[10px] font-semibold text-slate-700"
+                              title="Tax Pricing Mode (Exclusive vs Inclusive)"
+                            >
+                              <option value="exclusive">+GST Excl</option>
+                              <option value="inclusive">GST Incl</option>
+                            </select>
+                            <div className="inline-flex items-center border border-slate-200 rounded bg-white overflow-hidden">
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                placeholder="Disc"
+                                value={item.discountValue || ''}
+                                onChange={(e) =>
+                                  onUpdateItemTaxAndDiscount(item.id, {
+                                    discountValue: Math.max(0, Number(e.target.value) || 0),
+                                  })
+                                }
+                                className="w-12 h-6 px-1 font-mono text-[10px] text-right text-slate-800 focus:outline-none"
+                                title="Item Discount"
+                              />
+                              <select
+                                value={item.discountType || 'percent'}
+                                onChange={(e) =>
+                                  onUpdateItemTaxAndDiscount(item.id, {
+                                    discountType: e.target.value as DiscountType,
+                                  })
+                                }
+                                className="h-6 px-1 bg-slate-50 border-l border-slate-200 font-mono text-[10px] font-bold text-slate-700"
+                              >
+                                <option value="percent">%</option>
+                                <option value="amount">₹</option>
+                              </select>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </td>
 

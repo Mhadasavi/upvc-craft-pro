@@ -201,12 +201,12 @@ Before distributing this software commercially to external uPVC/aluminium fabric
 | **Setup-1** | Voluntary E-Invoicing (IRN) decision on owner GSTIN & SaaS options | SaaS Options Built / Owner CA Pending | Built (SaaS) / CA Check (Owner) | Owner checking own GSTIN with CA; SaaS now provides full user-selectable modes (Disabled / Voluntary / Mandatory), B2B/B2C rules, Strict/Flexible policy, NIC JSON v1.1 export, and IRN/Signed QR print rendering. |
 | **Setup-2** | GSP Master Account vs. Shop-Owned Credentials for EWB/IRN | PM Decision | | |
 | **A1** | Live E-Invoice IRP API + Signed QR on Invoice PDF | P0/P1 (If IRN Active) | | |
-| **A2** | Product Master: SKU, Item Type, UQC & Default HSN/GST % | P1 | | |
-| **A3** | Multi-Site Delivery Addresses & Customer Type UI + SEZ/LUT | P1 | | |
-| **A4** | Quotation Builder Tax/Discount Parity & Composite vs. Works Contract rule | P1 | | |
-| **A5** | Multi-Line Purchase Bills, Vendor Payables & GSTR-2B Reconciliation Status | P1 | | |
-| **A6** | Multi-Invoice Payment Allocation + Receipt Voucher PDF (`Card` mode) | P1 | | |
-| **A7** | Strict Issued-Invoice Edit Lock (Credit/Debit Note only after issue) | P0 Compliance Toggle | | |
+| **A2** | Product Master: SKU, Item Type, UQC & Default HSN/GST % | Built | Built | Added SKU, itemType, UQC, HSN/SAC, default GST/tax category, pricing mode & custom item/service creation in Products & Master Rate Sheet; auto-populates in Invoice & Quotation builders. |
+| **A3** | Multi-Site Delivery Addresses & Customer Type UI + SEZ/LUT | Built | Built | Added Customer Type classification UI, Saved Delivery Sites editor/picker, opening balance, credit limit, payment terms & SEZ/Export 0% LUT support + receivables tracking. |
+| **A4** | Quotation Builder Tax/Discount Parity & Composite vs. Works Contract rule | Built | Built | Added per-item HSN/GST/tax-inclusive/discount, bill-level discount, Supply Nature classifier (`goods` / `composite_installation` / `service`), and parity conversion into Invoices & PDFs. |
+| **A5** | Multi-Line Purchase Bills, Vendor Payables & GSTR-2B Reconciliation Status | Built | Built | Added Vendor Directory, Multi-Line mixed-HSN/rate purchase bills, GSTR-2B status (`Books ITC` vs `Claimable 2B ITC`), and vendor payment/payable tracking. |
+| **A6** | Multi-Invoice Payment Allocation + Receipt Voucher PDF (`Card` mode) | Built | Built | Added `Card` payment mode, Multi-Invoice FIFO/manual allocation & unapplied advance modal, GSTR-1 Table 11 Service Advance flag, and printable Official Receipt Voucher PDF. |
+| **A7** | Strict Issued-Invoice Edit Lock (Credit/Debit Note only after issue) | Built | Built | Added `Flexible` vs `Strict CA Audit Lock` policy + GST Period Lock Date in Settings, enforced in Invoice list, Detail modal, and Create/Edit Invoice wizard. |
 | **B1** | Delivery Challan (`Rule 55`) + Batched Delivery → Consolidated Invoice | P1 (Workshop) | | |
 | **B2** | Site Measurements + Fabrication Job Cards + Installation Status Tracker | P1 (Workshop) | | |
 | **B3** | Raw Material Stock (6m bars, glass, hardware) + Wastage + Job Margin | P1 (Workshop) | | |

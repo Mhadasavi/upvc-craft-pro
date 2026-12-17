@@ -10,6 +10,7 @@ import {
   EInvoiceGenerationMode,
   EWayBillGspProvider,
   Invoice,
+  InvoiceEditPolicy,
   Quotation,
   QuotationNumberFormat,
   MeasurementUnit,
@@ -1253,6 +1254,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <QrCode className="w-3.5 h-3.5 text-emerald-700" />
                     <span>Print UPI Scan &amp; Pay QR Code on Invoices (when no IRP Signed QR is present)</span>
                   </label>
+                </div>
+              </div>
+
+              {/* A7: Issued-Invoice Edit Lock Policy & Period Lock + A6 Receipt Prefix */}
+              <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Issued-Invoice Edit Policy (Audit Control)</label>
+                  <select
+                    value={settingsData.invoice.invoiceEditPolicy || 'flexible'}
+                    onChange={(e) => {
+                      const val = e.target.value as InvoiceEditPolicy;
+                      handleInvoiceSettingChange('invoiceEditPolicy', val);
+                      handleProfileChange('invoiceEditPolicy', val);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-bold text-slate-900"
+                  >
+                    <option value="flexible">Flexible Single-Owner Mode (Editable + Audit Log)</option>
+                    <option value="strict_lock">Strict CA Audit Lock (Lock Issued Invoices)</option>
+                  </select>
+                  <span className="text-[10.5px] text-slate-600 mt-1 block">
+                    Strict Lock freezes tax/items once issued (use Credit/Debit Note or Cancel instead). Drafts always stay editable.
+                  </span>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">GST Period Lock Date (Filed Through)</label>
+                  <input
+                    type="date"
+                    value={settingsData.invoice.periodLockDate || ''}
+                    onChange={(e) => {
+                      handleInvoiceSettingChange('periodLockDate', e.target.value || undefined);
+                      handleProfileChange('periodLockDate', e.target.value || undefined);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                  />
+                  <span className="text-[10.5px] text-slate-600 mt-1 block">
+                    Optional: locks all invoices on or before this filing date.
+                  </span>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Receipt Voucher Prefix (A6)</label>
+                  <input
+                    type="text"
+                    value={settingsData.invoice.receiptPrefix || 'RCT'}
+                    onChange={(e) => handleInvoiceSettingChange('receiptPrefix', e.target.value.toUpperCase())}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold uppercase text-slate-900"
+                  />
+                  <span className="text-[10.5px] text-slate-600 mt-1 block">
+                    Used on Payment Receipt Voucher PDFs (e.g. RCT-26-27-001).
+                  </span>
                 </div>
               </div>
 

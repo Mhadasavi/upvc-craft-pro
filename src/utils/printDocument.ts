@@ -2,6 +2,7 @@ import {
   BusinessProfile,
   CreditDebitNote,
   Customer,
+  CustomerReceipt,
   DimensionDisplayMode,
   ExtraCharge,
   Invoice,
@@ -325,7 +326,9 @@ export function generateInvoicePrintHtml(
       ? 'COMMERCIAL INVOICE (NON-GST)'
       : 'ORIGINAL TAX INVOICE';
   const taxBreakupRowsHtml =
-    taxSnap.documentType !== 'tax_invoice'
+    invoice.isSezWithoutTax
+      ? `<tr><td style="padding:4px 0;color:#6d28d9;font-weight:700;" colspan="2">SUPPLY TO SEZ / EXPORT UNDER BOND / LUT${invoice.lutNumber ? ` (${invoice.lutNumber})` : ''} WITHOUT PAYMENT OF IGST (0%)</td></tr>`
+      : taxSnap.documentType !== 'tax_invoice'
       ? `<tr><td style="padding:4px 0;color:#b45309;font-weight:600;" colspan="2">${
           taxSnap.documentType === 'bill_of_supply'
             ? 'Composition / Exempt Supply — GST Not Collected'
@@ -1137,15 +1140,39 @@ export function generateQuotationPrintHtml(
     return sum + (i.itemTotal - fittingCost);
   }, 0);
   const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-  const taxableSubtotal = materialBaseTotal + siteFittingTotal + extraChargesTotal;
   const gstRate = options?.gstRate ?? 18;
-  const { gstAmount: gst, roundOff: calcRoundOff, rawGrandTotal } = computeGstTotals(
-    taxableSubtotal,
-    gstRate,
-    Boolean(options?.applyRoundOff)
-  );
-  const roundOff = options?.roundOff !== undefined ? options.roundOff : calcRoundOff;
-  const grandTotal = roundCurrency(rawGrandTotal + roundOff);
+  const resolvedPos =
+    resolvePlaceOfSupply(customer.shippingState || customer.state, customer.gstin) ||
+    resolvePlaceOfSupply(profile.state, profile.gstin) ||
+    '';
+  const treatment = explainSupplyTaxTreatment({
+    sellerGstin: profile.gstin,
+    sellerState: profile.state,
+    customerGstin: customer.gstin,
+    shipToGstin: customer.shippingGstin,
+    customerState: customer.shippingState || customer.state,
+    placeOfSupply: resolvedPos,
+    customerType: customer.customerType,
+    taxpayerScheme: profile.taxpayerScheme || 'regular',
+  });
+  const quoteTaxSnap = computeMultiRateInvoiceSummary({
+    items,
+    extraCharges,
+    billDiscountType: options?.discountType,
+    billDiscountValue: options?.discountValue,
+    taxpayerScheme: profile.taxpayerScheme || 'regular',
+    defaultGstRate: gstRate,
+    isIntraState: treatment.isIntraState,
+    supplyReason: treatment.supplyReason,
+    applyRoundOff: Boolean(options?.applyRoundOff),
+    manualRoundOff: options?.roundOff,
+    profile,
+    placeOfSupply: resolvedPos,
+  });
+  const taxableSubtotal = quoteTaxSnap.taxableSubtotal || (materialBaseTotal + siteFittingTotal + extraChargesTotal);
+  const gst = quoteTaxSnap.totalGst;
+  const roundOff = quoteTaxSnap.roundOff;
+  const grandTotal = quoteTaxSnap.grandTotal;
 
   const showCad = options?.showCadDiagrams !== false;
   const showBank = options?.showBankDetails !== false;
@@ -2124,6 +2151,114 @@ export function generateCreditDebitNoteHtml(
   <div style="margin-top:10px;font-size:11px;color:#334155;"><strong>Amount in Words:</strong> ${numberToIndianCurrencyWords(note.totalAmount)}</div>
   <div style="margin-top:28px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:10px;font-size:11px;">
     <div>Receiver Signatory</div>
+    <div>For <strong>${esc(profile.shopName)}</strong> — Authorized Signatory</div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Generates an official printable Payment Receipt Voucher PDF/HTML (supports Multi-Invoice & GSTR-1 Table 11 Service Advances).
+ */
+export function generateReceiptVoucherHtml(
+  receipt: CustomerReceipt,
+  profile: BusinessProfile
+): string {
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const serviceRate = receipt.isServiceAdvance ? (receipt.serviceGstRate ?? 18) : 0;
+  const serviceTaxable =
+    receipt.isServiceAdvance && serviceRate > 0
+      ? roundCurrency((receipt.totalAmount * 100) / (100 + serviceRate))
+      : receipt.totalAmount;
+  const serviceTax = receipt.isServiceAdvance ? roundCurrency(receipt.totalAmount - serviceTaxable) : 0;
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${esc(receipt.receiptNumber)} - Payment Receipt</title>
+  <style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; margin: 0; padding: 18px; font-size: 12px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #cbd5e1; text-align: left; }
+    th { background: #f1f5f9; font-size: 10.5px; text-transform: uppercase; }
+    .text-right { text-align: right; }
+    .font-mono { font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
+    <div>
+      <div style="font-size:18px;font-weight:800;">${esc(profile.shopName)}</div>
+      <div style="font-size:11px;color:#475569;">${esc(formatShopFullAddress(profile))}</div>
+      <div style="font-size:11px;font-family:monospace;">Mobile: ${esc(profile.mobile)} ${profile.gstin ? `• GSTIN: <strong>${esc(profile.gstin)}</strong>` : ''}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="display:inline-block;background:#047857;color:#fff;padding:4px 10px;border-radius:5px;font-weight:800;font-size:11px;">
+        ${receipt.isServiceAdvance ? 'GST RECEIPT VOUCHER (SERVICE ADVANCE)' : 'PAYMENT RECEIPT VOUCHER'}
+      </div>
+      <div style="font-size:17px;font-weight:800;font-family:monospace;margin-top:4px;">${esc(receipt.receiptNumber)}</div>
+      <div style="font-size:11px;color:#475569;font-family:monospace;">Date: ${esc(receipt.date)}</div>
+    </div>
+  </div>
+
+  <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;justify-content:space-between;gap:14px;">
+    <div>
+      <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">Received With Thanks From</div>
+      <div style="font-weight:700;font-size:13px;">${esc(receipt.customerName)}</div>
+      <div style="font-family:monospace;font-size:11px;">GSTIN: ${esc(receipt.customerGstin || 'Unregistered')}</div>
+    </div>
+    <div style="text-align:right;">
+      <div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">Payment Instrument</div>
+      <div style="font-family:monospace;font-weight:700;color:#1d4ed8;">Mode: ${esc(receipt.mode)}</div>
+      <div style="font-family:monospace;font-size:11px;color:#475569;">Ref / UTR: ${esc(receipt.refNo || '-')}</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Invoice / Advance Allocation</th>
+        <th class="text-right">Amount Adjusted (₹)</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${receipt.allocations
+        .map(
+          (a) => `<tr><td>Settlement against Invoice <strong>${esc(a.invoiceNumber)}</strong></td><td class="text-right font-mono">${formatINR(a.amount)}</td></tr>`
+        )
+        .join('')}
+      ${
+        receipt.unappliedAmount > 0
+          ? `<tr><td>Unapplied Customer Advance Credit${receipt.isServiceAdvance ? ` (GSTR-1 Table 11 Service Advance @ ${serviceRate}% GST)` : ''}</td><td class="text-right font-mono">${formatINR(receipt.unappliedAmount)}</td></tr>`
+          : ''
+      }
+    </tbody>
+  </table>
+
+  ${
+    receipt.isServiceAdvance
+      ? `<div style="margin-top:10px;padding:10px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:6px;font-size:11px;">
+          <strong>GSTR-1 Table 11 Service Advance Breakup (${serviceRate}% GST):</strong>
+          Taxable Base: <strong>${formatINR(serviceTaxable)}</strong> • Output GST: <strong>${formatINR(serviceTax)}</strong>
+        </div>`
+      : ''
+  }
+
+  <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;background:#0f172a;color:#fff;padding:10px 14px;border-radius:8px;">
+    <span style="font-weight:700;">TOTAL AMOUNT RECEIVED:</span>
+    <span style="font-family:monospace;font-size:16px;font-weight:800;color:#34d399;">${formatINR(receipt.totalAmount)}</span>
+  </div>
+  <div style="margin-top:8px;font-size:11px;color:#334155;"><strong>Amount in Words:</strong> ${numberToIndianCurrencyWords(receipt.totalAmount)}</div>
+  ${receipt.notes ? `<div style="margin-top:6px;font-size:11px;color:#475569;"><strong>Remarks:</strong> ${esc(receipt.notes)}</div>` : ''}
+  <div style="margin-top:28px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:10px;font-size:11px;">
+    <div>Payer Acknowledgement</div>
     <div>For <strong>${esc(profile.shopName)}</strong> — Authorized Signatory</div>
   </div>
 </body>

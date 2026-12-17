@@ -1,8 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { ProductCategory, ProfileBrandOption, ProfileFoilColor, RateSheetItem } from '../../types';
+import {
+  PricingMode,
+  ProductCategory,
+  ProfileBrandOption,
+  ProfileFoilColor,
+  RateSheetItem,
+  RateSheetItemType,
+  TaxCategory,
+} from '../../types';
 import { DEFAULT_PROFILE_BRANDS, INITIAL_RATE_SHEET } from '../../data/initialData';
+import { COMMON_HSN_CODES } from '../../utils/gstLookup';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
-import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers } from 'lucide-react';
+import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus } from 'lucide-react';
 
 interface ProductsRatesViewProps {
   rateSheet: RateSheetItem[];
@@ -21,6 +30,19 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
+  const [showAddCatalogItem, setShowAddCatalogItem] = useState(false);
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemSku, setNewItemSku] = useState('');
+  const [newItemType, setNewItemType] = useState<RateSheetItemType>('finished_goods');
+  const [newItemCategory, setNewItemCategory] = useState<ProductCategory>('custom');
+  const [newItemUqc, setNewItemUqc] = useState('SQF');
+  const [newItemHsn, setNewItemHsn] = useState('39252000');
+  const [newItemGstRate, setNewItemGstRate] = useState<number>(18);
+  const [newItemTaxCat, setNewItemTaxCat] = useState<TaxCategory>('taxable');
+  const [newItemPricingMode, setNewItemPricingMode] = useState<PricingMode>('custom_sqft');
+  const [newItemRate, setNewItemRate] = useState<string>('450');
+  const [newItemEffectiveFrom, setNewItemEffectiveFrom] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [catalogItemError, setCatalogItemError] = useState<string | null>(null);
 
   const activeBrands = profileBrands && profileBrands.length > 0 ? profileBrands : DEFAULT_PROFILE_BRANDS;
   const [newBrandName, setNewBrandName] = useState('');
@@ -71,6 +93,60 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
     );
   };
 
+  const handleFieldChange = <K extends keyof RateSheetItem>(id: string, field: K, value: RateSheetItem[K]) => {
+    setRates((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const handleAddCatalogItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newItemName.trim();
+    if (!trimmed) {
+      setCatalogItemError('Please enter an item or service name.');
+      return;
+    }
+    const numericRate = Math.max(0, parseFloat(newItemRate) || 0);
+    const slug = trimmed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 24);
+    const uniqueTypologyId = `custom-${slug || 'item'}-${Date.now().toString(36)}`;
+    const newItem: RateSheetItem = {
+      id: `cat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      typologyId: uniqueTypologyId,
+      name: trimmed,
+      sku: newItemSku.trim().toUpperCase() || undefined,
+      itemType: newItemType,
+      category: newItemCategory,
+      uqc: newItemUqc.trim().toUpperCase() || 'NOS',
+      defaultHsnSac: newItemHsn.trim() || '39252000',
+      defaultGstRate: newItemTaxCat === 'taxable' ? newItemGstRate : 0,
+      defaultTaxCategory: newItemTaxCat,
+      defaultPricingMode: newItemPricingMode,
+      baseRatePerSqFt: numericRate,
+      effectiveFrom: newItemEffectiveFrom || undefined,
+      isCustom: true,
+    };
+    const nextRates = [...rates, newItem];
+    setRates(nextRates);
+    onUpdateRateSheet(nextRates);
+    setNewItemName('');
+    setNewItemSku('');
+    setNewItemRate('450');
+    setCatalogItemError(null);
+    setShowAddCatalogItem(false);
+    setSavedSuccess(true);
+    setTimeout(() => setSavedSuccess(false), 2500);
+  };
+
+  const handleDeleteCustomCatalogItem = (id: string) => {
+    const nextRates = rates.filter((r) => r.id !== id);
+    setRates(nextRates);
+    onUpdateRateSheet(nextRates);
+  };
+
   const handleSave = () => {
     onUpdateRateSheet(rates);
     setSavedSuccess(true);
@@ -94,10 +170,13 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
 
   const filteredRates = rates.filter((item) => {
     const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+    const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
-      !searchQuery.trim() ||
-      item.name.toLowerCase().includes(searchQuery.toLowerCase().trim()) ||
-      item.category.toLowerCase().includes(searchQuery.toLowerCase().trim());
+      !q ||
+      item.name.toLowerCase().includes(q) ||
+      (item.sku && item.sku.toLowerCase().includes(q)) ||
+      (item.defaultHsnSac && item.defaultHsnSac.toLowerCase().includes(q)) ||
+      item.category.toLowerCase().includes(q);
     return matchesCategory && matchesSearch;
   });
 
@@ -119,7 +198,16 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowAddCatalogItem((v) => !v)}
+            className="h-10 px-4 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"
+            type="button"
+          >
+            <PackagePlus className="w-4 h-4" />
+            <span>{showAddCatalogItem ? 'Close New Item Form' : '+ Add Product / Service'}</span>
+          </button>
+
           <button
             onClick={handleResetDefaults}
             className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
@@ -136,10 +224,201 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             type="button"
           >
             {savedSuccess ? <Check className="w-4 h-4 stroke-[3]" /> : <Save className="w-4 h-4" />}
-            <span>{savedSuccess ? 'Rates Saved!' : 'Save & Apply Rates'}</span>
+            <span>{savedSuccess ? 'Catalog Saved!' : 'Save & Apply Catalog'}</span>
           </button>
         </div>
       </div>
+
+      {/* Add Custom Catalog Item / Hardware / Installation Service Drawer */}
+      {showAddCatalogItem && (
+        <form onSubmit={handleAddCatalogItem} className="bg-white rounded-xl p-5 border border-blue-200 shadow-md flex flex-col gap-4 animate-in fade-in text-xs">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div>
+              <h3 className="text-sm font-bold text-blue-900">Add Custom Catalog Item, Hardware Spare, Glass or Installation Service</h3>
+              <p className="text-[11px] text-slate-500">
+                Auto-populates SKU, UQC, HSN/SAC, default GST %, and Pricing Mode inside Invoice &amp; Quotation builders.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-4">
+              <label className="font-bold text-slate-700 block mb-1">Item / Service Name *</label>
+              <input
+                type="text"
+                placeholder="e.g. Toughened Glass 5mm / Site Installation"
+                value={newItemName}
+                onChange={(e) => {
+                  setNewItemName(e.target.value);
+                  if (catalogItemError) setCatalogItemError(null);
+                }}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">SKU Code</label>
+              <input
+                type="text"
+                placeholder="e.g. GLS-5MM"
+                value={newItemSku}
+                onChange={(e) => setNewItemSku(e.target.value.toUpperCase())}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono uppercase text-slate-900"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Item Type</label>
+              <select
+                value={newItemType}
+                onChange={(e) => {
+                  const val = e.target.value as RateSheetItemType;
+                  setNewItemType(val);
+                  if (val === 'service') {
+                    setNewItemHsn('9954');
+                    setNewItemUqc('OTH');
+                    setNewItemPricingMode('fixed_unit');
+                  } else if (val === 'charge') {
+                    setNewItemHsn('9965');
+                    setNewItemUqc('OTH');
+                    setNewItemPricingMode('fixed_unit');
+                  }
+                }}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+              >
+                <option value="finished_goods">Finished Goods</option>
+                <option value="raw_material">Glass / Material / Hardware</option>
+                <option value="service">Installation / Service</option>
+                <option value="charge">Freight / Charge</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Category</label>
+              <select
+                value={newItemCategory}
+                onChange={(e) => setNewItemCategory(e.target.value as ProductCategory)}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+              >
+                <option value="windows">Windows</option>
+                <option value="doors">Doors</option>
+                <option value="ventilators">Ventilators</option>
+                <option value="custom">Custom / Material / Service</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">UQC (GST Unit)</label>
+              <select
+                value={newItemUqc}
+                onChange={(e) => setNewItemUqc(e.target.value)}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
+              >
+                <option value="SQF">SQF (Sq.Ft)</option>
+                <option value="SQM">SQM (Sq.Mtr)</option>
+                <option value="NOS">NOS (Numbers/Pcs)</option>
+                <option value="MTR">MTR (Meters)</option>
+                <option value="KGS">KGS (Kilograms)</option>
+                <option value="SET">SET (Sets)</option>
+                <option value="OTH">OTH (Service/Other)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Default HSN / SAC</label>
+              <input
+                type="text"
+                list="catalog-hsn-list"
+                maxLength={8}
+                value={newItemHsn}
+                onChange={(e) => setNewItemHsn(e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8))}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Tax Category</label>
+              <select
+                value={newItemTaxCat}
+                onChange={(e) => setNewItemTaxCat(e.target.value as TaxCategory)}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+              >
+                <option value="taxable">Taxable</option>
+                <option value="exempt">Exempt (0%)</option>
+                <option value="nil">Nil Rated</option>
+                <option value="non_gst">Non-GST</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Default GST %</label>
+              <select
+                value={newItemTaxCat === 'taxable' ? newItemGstRate : 0}
+                disabled={newItemTaxCat !== 'taxable'}
+                onChange={(e) => setNewItemGstRate(Number(e.target.value))}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900 disabled:opacity-50"
+              >
+                <option value={0}>0%</option>
+                <option value={5}>5%</option>
+                <option value={12}>12%</option>
+                <option value={18}>18%</option>
+                <option value={28}>28%</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">Pricing Mode</label>
+              <select
+                value={newItemPricingMode}
+                onChange={(e) => setNewItemPricingMode(e.target.value as PricingMode)}
+                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+              >
+                <option value="custom_sqft">Per Sq.Ft Rate</option>
+                <option value="fixed_unit">Fixed Price / Unit</option>
+                <option value="auto">Auto Engineering</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="font-bold text-slate-700 block mb-1">
+                Base Rate (₹/{newItemPricingMode === 'fixed_unit' ? 'unit' : 'sq.ft'})
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={newItemRate}
+                onChange={(e) => setNewItemRate(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                className="w-full h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add to Catalog</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <div className="flex items-center gap-2">
+              <span>Rate Effective From:</span>
+              <input
+                type="date"
+                value={newItemEffectiveFrom}
+                onChange={(e) => setNewItemEffectiveFrom(e.target.value)}
+                className="h-7 px-2 rounded border border-slate-300 bg-white font-mono text-slate-800"
+              />
+            </div>
+            {catalogItemError && <span className="text-red-600 font-bold">{catalogItemError}</span>}
+          </div>
+        </form>
+      )}
+
+      <datalist id="catalog-hsn-list">
+        {COMMON_HSN_CODES.map((entry) => (
+          <option key={entry.code} value={entry.code}>
+            {entry.code} — {entry.label}
+          </option>
+        ))}
+      </datalist>
 
       {/* Info & Metrics Bar */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -315,57 +594,139 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
       </div>
 
       {/* Rates Table */}
-      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
-        <table className="w-full text-left text-xs border-collapse">
+      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-x-auto">
+        <table className="w-full text-left text-xs border-collapse min-w-[980px]">
           <thead>
             <tr className="bg-slate-50 text-slate-700 font-semibold uppercase text-[11px] border-b border-slate-200">
-              <th className="py-3 px-3 w-12 text-center">#</th>
-              <th className="py-3 px-3 w-20 text-center">Preview</th>
-              <th className="py-3 px-4">UPVC Typology Name</th>
-              <th className="py-3 px-4">Category</th>
-              <th className="py-3 px-4 text-right">Standard Benchmark (₹)</th>
-              <th className="py-3 px-4 text-right">Your Shop Base Rate (₹)</th>
+              <th className="py-3 px-3 w-10 text-center">#</th>
+              <th className="py-3 px-2 w-16 text-center">Preview</th>
+              <th className="py-3 px-3">Catalog Item / SKU / Type</th>
+              <th className="py-3 px-2">UQC</th>
+              <th className="py-3 px-2">Default HSN / SAC</th>
+              <th className="py-3 px-2">GST % / Tax</th>
+              <th className="py-3 px-2">Pricing Mode</th>
+              <th className="py-3 px-3 text-right">Base Rate (₹)</th>
+              <th className="py-3 px-2 text-center">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredRates.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-slate-400">
-                  <p className="font-semibold text-sm">No typologies found</p>
+                <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <p className="font-semibold text-sm">No catalog items found</p>
                   <p className="text-xs mt-1">Try clearing your search query or selecting a different category filter.</p>
                 </td>
               </tr>
             ) : (
               filteredRates.map((item, index) => {
-                const benchmark = INITIAL_RATE_SHEET.find((i) => i.id === item.id)?.baseRatePerSqFt || item.baseRatePerSqFt;
+                const benchmark = INITIAL_RATE_SHEET.find((i) => i.typologyId === item.typologyId)?.baseRatePerSqFt || item.baseRatePerSqFt;
                 const isModified = item.baseRatePerSqFt !== benchmark;
+                const itemPricing = item.defaultPricingMode || 'auto';
 
                 return (
                   <tr key={item.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-3 px-3 text-center font-mono text-slate-400 font-bold">
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-400 font-bold">
                       {String(index + 1).padStart(2, '0')}
                     </td>
-                    <td className="py-2 px-3 text-center">
+                    <td className="py-2 px-2 text-center">
                       <MiniDiagramThumbnail typologyId={item.typologyId} />
                     </td>
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900 text-xs">{item.name}</div>
-                      <div className="text-[11px] font-mono text-slate-400 mt-0.5">{item.typologyId}</div>
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-slate-900 text-xs">{item.name}</span>
+                        <span className="font-mono text-[9.5px] uppercase bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-semibold border border-slate-200/60">
+                          {item.category}
+                        </span>
+                        {item.itemType && item.itemType !== 'finished_goods' && (
+                          <span className="font-mono text-[9.5px] uppercase bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-semibold border border-blue-200">
+                            {item.itemType.replace('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <input
+                          type="text"
+                          placeholder="SKU"
+                          value={item.sku || ''}
+                          onChange={(e) => handleFieldChange(item.id, 'sku', e.target.value.toUpperCase())}
+                          className="w-28 h-6 px-1.5 rounded border border-slate-200 bg-slate-50 font-mono text-[10.5px] uppercase text-slate-700"
+                          title="Item SKU Code"
+                        />
+                        {item.effectiveFrom && (
+                          <span className="text-[10px] font-mono text-slate-400">From {item.effectiveFrom}</span>
+                        )}
+                      </div>
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="font-mono text-[10.5px] uppercase bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-semibold border border-slate-200/60">
-                        {item.category}
-                      </span>
+                    <td className="py-2.5 px-2">
+                      <select
+                        value={item.uqc || 'SQF'}
+                        onChange={(e) => handleFieldChange(item.id, 'uqc', e.target.value)}
+                        className="h-7 px-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800"
+                      >
+                        <option value="SQF">SQF</option>
+                        <option value="SQM">SQM</option>
+                        <option value="NOS">NOS</option>
+                        <option value="MTR">MTR</option>
+                        <option value="KGS">KGS</option>
+                        <option value="SET">SET</option>
+                        <option value="OTH">OTH</option>
+                      </select>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono text-slate-500">
-                      ₹{benchmark}.00
+                    <td className="py-2.5 px-2">
+                      <input
+                        type="text"
+                        list="catalog-hsn-list"
+                        maxLength={8}
+                        value={item.defaultHsnSac || '39252000'}
+                        onChange={(e) =>
+                          handleFieldChange(item.id, 'defaultHsnSac', e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8))
+                        }
+                        className="w-24 h-7 px-2 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800"
+                      />
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-2.5 px-2">
+                      <div className="flex items-center gap-1">
+                        <select
+                          value={item.defaultTaxCategory === 'taxable' || !item.defaultTaxCategory ? (item.defaultGstRate ?? 18) : 0}
+                          disabled={Boolean(item.defaultTaxCategory && item.defaultTaxCategory !== 'taxable')}
+                          onChange={(e) => handleFieldChange(item.id, 'defaultGstRate', Number(e.target.value))}
+                          className="h-7 px-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800 disabled:opacity-50"
+                        >
+                          <option value={0}>0%</option>
+                          <option value={5}>5%</option>
+                          <option value={12}>12%</option>
+                          <option value={18}>18%</option>
+                          <option value={28}>28%</option>
+                        </select>
+                        <select
+                          value={item.defaultTaxCategory || 'taxable'}
+                          onChange={(e) => handleFieldChange(item.id, 'defaultTaxCategory', e.target.value as TaxCategory)}
+                          className="h-7 px-1 rounded border border-slate-200 bg-white text-[10.5px] font-semibold text-slate-700"
+                        >
+                          <option value="taxable">Taxable</option>
+                          <option value="exempt">Exempt</option>
+                          <option value="nil">Nil</option>
+                          <option value="non_gst">Non-GST</option>
+                        </select>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <select
+                        value={itemPricing}
+                        onChange={(e) => handleFieldChange(item.id, 'defaultPricingMode', e.target.value as PricingMode)}
+                        className="h-7 px-1.5 rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-800"
+                      >
+                        <option value="auto">Auto (Sq.Ft + Add-ons)</option>
+                        <option value="custom_sqft">Per Sq.Ft Rate</option>
+                        <option value="fixed_unit">Fixed / Unit</option>
+                      </select>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
                       <div className="inline-flex items-center gap-1 justify-end">
                         <span className="text-slate-500 font-mono font-bold">₹</span>
                         <input
                           type="number"
-                          min="100"
+                          min="0"
                           step="10"
                           className={`w-24 h-8 px-2 rounded-lg border font-mono text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-600 ${
                             isModified
@@ -375,8 +736,24 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                           value={item.baseRatePerSqFt}
                           onChange={(e) => handleRateChange(item.id, parseFloat(e.target.value) || 0)}
                         />
-                        <span className="text-slate-500 text-[11px]">/sq.ft</span>
+                        <span className="text-slate-500 text-[10.5px] font-mono">
+                          /{itemPricing === 'fixed_unit' ? (item.uqc || 'unit') : 'sq.ft'}
+                        </span>
                       </div>
+                    </td>
+                    <td className="py-2.5 px-2 text-center">
+                      {item.isCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomCatalogItem(item.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                          title="Delete custom catalog item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-mono text-slate-400">Std</span>
+                      )}
                     </td>
                   </tr>
                 );

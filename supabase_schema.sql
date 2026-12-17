@@ -472,6 +472,62 @@ ALTER TABLE public.invoices DROP CONSTRAINT IF EXISTS invoices_status_check;
 ALTER TABLE public.invoices ADD CONSTRAINT invoices_status_check
   CHECK (status IN ('draft', 'pending', 'partially_paid', 'paid', 'cancelled'));
 
+-- Ensure invoice_payments allows Card mode on existing installations
+ALTER TABLE public.invoice_payments DROP CONSTRAINT IF EXISTS invoice_payments_payment_mode_check;
+ALTER TABLE public.invoice_payments ADD CONSTRAINT invoice_payments_payment_mode_check
+  CHECK (payment_mode IN ('UPI', 'NEFT', 'Cash', 'Cheque', 'Card'));
+
+-- Ensure A2/A3/A5 metadata JSONB columns exist without breaking older schemas
+ALTER TABLE public.customers ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.rate_sheet_items ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+ALTER TABLE public.purchase_entries ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'::jsonb;
+
+-- 13. Vendors Master Table (A5)
+CREATE TABLE IF NOT EXISTS public.vendors (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  name TEXT NOT NULL,
+  company_name TEXT,
+  gstin VARCHAR(15),
+  mobile TEXT,
+  email TEXT,
+  address TEXT,
+  state TEXT,
+  payment_terms_days INT,
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE public.vendors ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolation vendors" ON public.vendors;
+CREATE POLICY "Tenant isolation vendors" ON public.vendors FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- 14. Multi-Invoice Customer Receipts & Advance Vouchers (A6)
+CREATE TABLE IF NOT EXISTS public.customer_receipts (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  receipt_number TEXT NOT NULL,
+  receipt_date TEXT NOT NULL,
+  customer_id TEXT NOT NULL,
+  customer_name TEXT NOT NULL,
+  customer_gstin VARCHAR(15),
+  total_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  payment_mode TEXT NOT NULL,
+  ref_no TEXT,
+  is_service_advance BOOLEAN DEFAULT false,
+  service_gst_rate NUMERIC(5, 2),
+  allocations JSONB DEFAULT '[]'::jsonb,
+  unapplied_amount NUMERIC(12, 2) DEFAULT 0,
+  notes TEXT,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE public.customer_receipts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolation customer_receipts" ON public.customer_receipts;
+CREATE POLICY "Tenant isolation customer_receipts" ON public.customer_receipts FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;

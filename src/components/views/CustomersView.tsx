@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Customer, Invoice, Quotation } from '../../types';
+import { Customer, CustomerType, Invoice, Quotation } from '../../types';
 import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { formatINR } from '../../utils/calculations';
+import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
 import {
   Search,
   UserPlus,
@@ -65,7 +66,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [mobile, setMobile] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
   const [gstin, setGstin] = useState('');
+  const [customerType, setCustomerType] = useState<CustomerType>('unregistered');
+  const [openingBalance, setOpeningBalance] = useState('');
+  const [creditLimit, setCreditLimit] = useState('');
   const [email, setEmail] = useState('');
 
   const filtered = customers.filter((c) => {
@@ -85,6 +90,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     e.preventDefault();
     if (!name.trim() || !mobile.trim()) return;
 
+    const cleanGstin = gstin.trim().toUpperCase();
     onAddNewCustomer({
       id: `cust-${Date.now()}`,
       name: name.trim(),
@@ -92,7 +98,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address',
       city: city.trim(),
-      gstin: gstin.trim() || undefined,
+      state: stateName.trim() || undefined,
+      gstin: cleanGstin || undefined,
+      customerType,
+      gstinVerifiedAt: cleanGstin.length === 15 ? new Date().toISOString() : undefined,
+      openingBalance: parseFloat(openingBalance) || 0,
+      creditLimit: creditLimit.trim() ? parseFloat(creditLimit) || 0 : undefined,
       email: email.trim() || undefined,
     });
 
@@ -100,7 +111,12 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setCompanyName('');
     setMobile('');
     setAddress('');
+    setCity('');
+    setStateName('');
     setGstin('');
+    setCustomerType('unregistered');
+    setOpeningBalance('');
+    setCreditLimit('');
     setEmail('');
     setIsAdding(false);
   };
@@ -193,6 +209,38 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
+              <label className="font-bold text-slate-800 block mb-1">Billing State</label>
+              <select
+                value={stateName}
+                onChange={(e) => setStateName(e.target.value)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="">-- Select State --</option>
+                {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.state}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="font-bold text-slate-800 block mb-1">Customer Tax Classification</label>
+              <select
+                value={customerType}
+                onChange={(e) => setCustomerType(e.target.value as CustomerType)}
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="unregistered">Unregistered / Consumer (B2C)</option>
+                <option value="registered">Registered Regular Taxpayer (B2B)</option>
+                <option value="composition">Registered Composition Dealer</option>
+                <option value="sez">SEZ Unit / Developer (IGST)</option>
+                <option value="export">Export Customer (IGST)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+            <div>
               <label className="font-bold text-slate-800 block mb-1">Optional GSTIN</label>
               <input
                 type="text"
@@ -200,7 +248,35 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 placeholder="27AABCS1429B1Z"
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 value={gstin}
-                onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  const val = e.target.value.toUpperCase();
+                  setGstin(val);
+                  if (val.trim().length === 15 && customerType === 'unregistered') {
+                    setCustomerType('registered');
+                  }
+                }}
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-800 block mb-1">Opening Balance (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="0.00"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                value={openingBalance}
+                onChange={(e) => setOpeningBalance(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="font-bold text-slate-800 block mb-1">Credit Limit (₹)</label>
+              <input
+                type="number"
+                min="0"
+                placeholder="Optional limit"
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                value={creditLimit}
+                onChange={(e) => setCreditLimit(e.target.value)}
               />
             </div>
             <div>
@@ -288,15 +364,34 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       <p className="text-xs text-slate-600 font-medium truncate">Contact: {customer.name}</p>
                     )}
                   </div>
-                  {customer.gstin ? (
-                    <span className="font-mono text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold border border-blue-200 shrink-0">
-                      GST REGISTERED
-                    </span>
-                  ) : (
-                    <span className="font-mono text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-semibold shrink-0">
-                      UNREGISTERED
-                    </span>
-                  )}
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    {customer.customerType === 'sez' ? (
+                      <span className="font-mono text-[10px] bg-purple-50 text-purple-700 px-2 py-0.5 rounded font-bold border border-purple-200">
+                        SEZ
+                      </span>
+                    ) : customer.customerType === 'export' ? (
+                      <span className="font-mono text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-bold border border-indigo-200">
+                        EXPORT
+                      </span>
+                    ) : customer.customerType === 'composition' ? (
+                      <span className="font-mono text-[10px] bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-bold border border-amber-200">
+                        COMPOSITION
+                      </span>
+                    ) : customer.gstin ? (
+                      <span className="font-mono text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-bold border border-blue-200">
+                        GST REGISTERED
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[10px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded font-semibold">
+                        UNREGISTERED
+                      </span>
+                    )}
+                    {(customer.deliverySites?.length || 0) > 0 && (
+                      <span className="font-mono text-[9.5px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
+                        {customer.deliverySites!.length} Sites
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-3 space-y-1.5 text-xs text-slate-600">

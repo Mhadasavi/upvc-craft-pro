@@ -45,6 +45,16 @@ export type TaxPricingMode = 'exclusive' | 'inclusive';
 
 export type CustomerType = 'registered' | 'unregistered' | 'composition' | 'sez' | 'export';
 
+export type RateSheetItemType = 'finished_goods' | 'raw_material' | 'service' | 'charge';
+
+export type SupplyNature = 'goods' | 'composite_installation' | 'service';
+
+export type Gstr2bStatus = 'pending_verification' | 'matched_2b' | 'mismatch_missing' | 'ineligible_17_5';
+
+export type PaymentMode = 'UPI' | 'NEFT' | 'Cash' | 'Cheque' | 'Card';
+
+export type InvoiceEditPolicy = 'flexible' | 'strict_lock';
+
 export type InvoiceDocumentType = 'tax_invoice' | 'bill_of_supply' | 'commercial_bill';
 
 export type EInvoiceStatus = 'not_applicable' | 'pending' | 'generated' | 'failed' | 'cancelled';
@@ -138,6 +148,17 @@ export interface QuotationItem {
   uqc?: string; // e.g., 'SQF' | 'NOS'
 }
 
+export interface CustomerSiteAddress {
+  id: string;
+  label: string;
+  address: string;
+  city: string;
+  state?: string;
+  pinCode?: string;
+  gstin?: string;
+  isDefault?: boolean;
+}
+
 export interface Customer {
   id: string;
   name: string;
@@ -155,6 +176,14 @@ export interface Customer {
   shippingPinCode?: string;
   shippingGstin?: string;
   sameAsBilling?: boolean;
+  deliverySites?: CustomerSiteAddress[];
+  selectedSiteId?: string;
+  creditLimit?: number;
+  paymentTermsDays?: number;
+  openingBalance?: number;
+  gstinVerifiedAt?: string;
+  gstinVerificationNote?: string;
+  sezLutNumber?: string;
 }
 
 export type QuotationStatus = 'draft' | 'sent' | 'confirmed' | 'invoiced';
@@ -176,6 +205,9 @@ export interface Quotation {
   customer: Customer;
   items: QuotationItem[];
   status: QuotationStatus;
+  supplyNature?: SupplyNature;
+  taxPricingMode?: TaxPricingMode;
+  gstRate?: number;
   notes?: string;
   deliveryTimeline?: string;
   paymentTerms?: string;
@@ -191,9 +223,37 @@ export interface PaymentRecord {
   id: string;
   date: string;
   amount: number;
-  mode: 'UPI' | 'NEFT' | 'Cash' | 'Cheque';
+  mode: PaymentMode;
   refNo: string;
   notes?: string;
+  receiptNumber?: string;
+  receiptBatchId?: string;
+  isServiceAdvance?: boolean;
+  serviceGstRate?: number;
+}
+
+export interface CustomerReceiptAllocation {
+  invoiceId: string;
+  invoiceNumber: string;
+  amount: number;
+}
+
+export interface CustomerReceipt {
+  id: string;
+  receiptNumber: string;
+  date: string;
+  customerId: string;
+  customerName: string;
+  customerGstin?: string;
+  totalAmount: number;
+  mode: PaymentMode;
+  refNo: string;
+  isServiceAdvance?: boolean;
+  serviceGstRate?: number;
+  allocations: CustomerReceiptAllocation[];
+  unappliedAmount: number;
+  notes?: string;
+  createdAt?: string;
 }
 
 export type EWayBillTransportMode = 'Road' | 'Rail' | 'Air' | 'Ship';
@@ -281,6 +341,9 @@ export interface Invoice {
   balanceDue: number;
   status: 'draft' | 'pending' | 'partially_paid' | 'paid' | 'cancelled';
   documentType?: InvoiceDocumentType;
+  supplyNature?: SupplyNature;
+  isSezWithoutTax?: boolean;
+  lutNumber?: string;
   isDraft?: boolean;
   issuedAt?: string;
   cancelledAt?: string;
@@ -327,7 +390,7 @@ export interface CreditDebitNote {
 export interface AuditEvent {
   id: string;
   timestamp: string;
-  entityType: 'invoice' | 'note' | 'purchase' | 'settings' | 'backup';
+  entityType: 'invoice' | 'note' | 'purchase' | 'settings' | 'backup' | 'receipt' | 'vendor' | 'customer' | 'product';
   entityId: string;
   entityLabel: string;
   action: string;
@@ -342,13 +405,9 @@ export type PurchaseCategory =
   | 'Consumables & Tools'
   | 'Other';
 
-export interface PurchaseEntry {
+export interface PurchaseLineItem {
   id: string;
-  billNumber: string;
-  billDate: string; // YYYY-MM-DD or DD MMM YYYY
-  vendorName: string;
-  vendorGstin?: string;
-  placeOfSupply?: string;
+  description: string;
   hsnCode: string;
   category: PurchaseCategory;
   taxableAmount: number;
@@ -356,8 +415,53 @@ export interface PurchaseEntry {
   cgst: number;
   sgst: number;
   igst: number;
+  itcEligible: boolean;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  companyName?: string;
+  gstin?: string;
+  mobile?: string;
+  email?: string;
+  address?: string;
+  state?: string;
+  paymentTermsDays?: number;
+  notes?: string;
+}
+
+export interface VendorPaymentRecord {
+  id: string;
+  date: string;
+  amount: number;
+  mode: PaymentMode;
+  refNo: string;
+  notes?: string;
+}
+
+export interface PurchaseEntry {
+  id: string;
+  billNumber: string;
+  billDate: string; // YYYY-MM-DD or DD MMM YYYY
+  vendorId?: string;
+  vendorName: string;
+  vendorGstin?: string;
+  placeOfSupply?: string;
+  hsnCode: string;
+  category: PurchaseCategory;
+  items?: PurchaseLineItem[];
+  taxableAmount: number;
+  gstRate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
   totalAmount: number;
   itcEligible: boolean;
+  gstr2bStatus?: Gstr2bStatus;
+  paidAmount?: number;
+  paymentStatus?: 'unpaid' | 'partially_paid' | 'paid';
+  payments?: VendorPaymentRecord[];
   notes?: string;
   createdAt?: string;
 }
@@ -382,6 +486,8 @@ export interface BusinessProfile {
   taxpayerScheme?: TaxpayerScheme;
   eInvoiceEnabled?: boolean;
   eInvoiceConfig?: EInvoiceConfig;
+  invoiceEditPolicy?: InvoiceEditPolicy;
+  periodLockDate?: string;
   termsAndConditions: string[];
   logoUrl?: string;
   companyLogoUrl?: string; // Official company logo printed on quotations and invoices
@@ -390,10 +496,19 @@ export interface BusinessProfile {
 
 export interface RateSheetItem {
   id: string;
-  typologyId: ProductTypologyId;
+  typologyId: ProductTypologyId | string;
   name: string;
   baseRatePerSqFt: number;
   category: ProductCategory;
+  sku?: string;
+  itemType?: RateSheetItemType;
+  uqc?: string;
+  defaultHsnSac?: string;
+  defaultGstRate?: number;
+  defaultTaxCategory?: TaxCategory;
+  defaultPricingMode?: PricingMode;
+  effectiveFrom?: string;
+  isCustom?: boolean;
 }
 
 export interface WorkshopCutItem {
@@ -431,6 +546,9 @@ export interface PrintOptions {
   declaration?: string;
   applyRoundOff?: boolean;
   roundOff?: number;
+  discountType?: DiscountType;
+  discountValue?: number;
+  supplyNature?: SupplyNature;
 }
 
 export interface QuotationSettings {
@@ -459,9 +577,13 @@ export interface InvoiceSettings {
   taxpayerScheme?: TaxpayerScheme;
   eInvoiceEnabled?: boolean;
   eInvoiceConfig?: EInvoiceConfig;
+  invoiceEditPolicy?: InvoiceEditPolicy;
+  periodLockDate?: string;
   creditNotePrefix?: string;
   debitNotePrefix?: string;
   startingNoteSequence?: number;
+  receiptPrefix?: string;
+  startingReceiptSequence?: number;
 }
 
 export interface ProfileBrandOption {

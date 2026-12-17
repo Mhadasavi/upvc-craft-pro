@@ -6,12 +6,14 @@ import {
   BusinessProfile,
   CreditDebitNote,
   Customer,
+  CustomerReceipt,
   Invoice,
   PaymentRecord,
   PurchaseEntry,
   Quotation,
   QuotationStatus,
   RateSheetItem,
+  Vendor,
 } from '../types';
 
 /**
@@ -44,6 +46,7 @@ export async function dbFetchCustomers(userId: string): Promise<Customer[] | nul
       shippingCity: row.shipping_city || undefined,
       shippingState: row.shipping_state || undefined,
       sameAsBilling: row.same_as_billing ?? true,
+      ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch customers:', err);
@@ -54,7 +57,20 @@ export async function dbFetchCustomers(userId: string): Promise<Customer[] | nul
 export async function dbSaveCustomer(userId: string, cust: Customer): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId || !cust.id) return false;
   try {
-    const { error } = await supabase.from('customers').upsert({
+    const metadata = {
+      ...(cust.state ? { state: cust.state } : {}),
+      ...(cust.customerType ? { customerType: cust.customerType } : {}),
+      ...(cust.shippingPinCode ? { shippingPinCode: cust.shippingPinCode } : {}),
+      ...(cust.shippingGstin ? { shippingGstin: cust.shippingGstin } : {}),
+      ...(cust.deliverySites && cust.deliverySites.length > 0 ? { deliverySites: cust.deliverySites } : {}),
+      ...(cust.creditLimit !== undefined ? { creditLimit: cust.creditLimit } : {}),
+      ...(cust.paymentTermsDays !== undefined ? { paymentTermsDays: cust.paymentTermsDays } : {}),
+      ...(cust.openingBalance !== undefined ? { openingBalance: cust.openingBalance } : {}),
+      ...(cust.gstinVerifiedAt ? { gstinVerifiedAt: cust.gstinVerifiedAt } : {}),
+      ...(cust.gstinVerificationNote ? { gstinVerificationNote: cust.gstinVerificationNote } : {}),
+      ...(cust.sezLutNumber ? { sezLutNumber: cust.sezLutNumber } : {}),
+    };
+    const baseRow = {
       id: cust.id,
       user_id: userId,
       name: cust.name,
@@ -68,7 +84,12 @@ export async function dbSaveCustomer(userId: string, cust: Customer): Promise<bo
       shipping_city: cust.shippingCity || null,
       shipping_state: cust.shippingState || null,
       same_as_billing: cust.sameAsBilling ?? true,
-    });
+    };
+    let { error } = await supabase.from('customers').upsert({ ...baseRow, metadata });
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('customers').upsert(baseRow);
+      error = retry.error;
+    }
     if (error) throw error;
     return true;
   } catch (err) {
@@ -113,6 +134,13 @@ function mapCustomerSnapshotOrJoined(joined: any, snap: any, fallbackCustomerId?
       shippingGstin: snap?.shippingGstin || undefined,
       customerType: snap?.customerType || undefined,
       state: snap?.state || undefined,
+      deliverySites: snap?.deliverySites || undefined,
+      creditLimit: snap?.creditLimit !== undefined ? Number(snap.creditLimit) : undefined,
+      paymentTermsDays: snap?.paymentTermsDays !== undefined ? Number(snap.paymentTermsDays) : undefined,
+      openingBalance: snap?.openingBalance !== undefined ? Number(snap.openingBalance) : undefined,
+      gstinVerifiedAt: snap?.gstinVerifiedAt || undefined,
+      gstinVerificationNote: snap?.gstinVerificationNote || undefined,
+      sezLutNumber: snap?.sezLutNumber || undefined,
       sameAsBilling: joined.same_as_billing ?? snap?.sameAsBilling ?? true,
     };
   }
@@ -253,6 +281,11 @@ export async function dbFetchQuotations(userId: string): Promise<Quotation[] | n
       paymentTerms: row.payment_terms || '50% Advance, 40% Dispatch, 10% Handover',
       createdAt: row.created_at,
       extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
+      supplyNature: row.customer_snapshot?.__supplyNature || undefined,
+      taxPricingMode: row.customer_snapshot?.__taxPricingMode || undefined,
+      gstRate: row.customer_snapshot?.__gstRate !== undefined ? Number(row.customer_snapshot.__gstRate) : undefined,
+      discountType: row.customer_snapshot?.__discountType || undefined,
+      discountValue: row.customer_snapshot?.__discountValue !== undefined ? Number(row.customer_snapshot.__discountValue) : undefined,
       autoRoundOff: row.customer_snapshot?.__autoRoundOff !== undefined ? Boolean(row.customer_snapshot.__autoRoundOff) : undefined,
       roundOff: row.round_off !== undefined ? Number(row.round_off) : row.customer_snapshot?.__roundOff !== undefined ? Number(row.customer_snapshot.__roundOff) : undefined,
       customer: mapCustomerSnapshotOrJoined(row.customer, row.customer_snapshot, row.customer_id),
@@ -279,14 +312,16 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
     const extraTotal = (quote.extraCharges || []).reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
     const subtotal = itemsSubtotal + extraTotal;
     const { gstAmount, roundOff, grandTotal } = computeGstTotals(subtotal, gstRate, Boolean(quote.autoRoundOff));
-    const quoteCustomerSnap =
-      quote.autoRoundOff !== undefined || quote.roundOff !== undefined
-        ? {
-            ...quote.customer,
-            ...(quote.autoRoundOff !== undefined ? { __autoRoundOff: Boolean(quote.autoRoundOff) } : {}),
-            ...(quote.roundOff !== undefined ? { __roundOff: quote.roundOff } : { __roundOff: roundOff }),
-          }
-        : quote.customer;
+    const quoteCustomerSnap = {
+      ...quote.customer,
+      ...(quote.autoRoundOff !== undefined ? { __autoRoundOff: Boolean(quote.autoRoundOff) } : {}),
+      __roundOff: quote.roundOff !== undefined ? quote.roundOff : roundOff,
+      ...(quote.supplyNature ? { __supplyNature: quote.supplyNature } : {}),
+      ...(quote.taxPricingMode ? { __taxPricingMode: quote.taxPricingMode } : {}),
+      ...(quote.gstRate !== undefined ? { __gstRate: quote.gstRate } : {}),
+      ...(quote.discountType ? { __discountType: quote.discountType } : {}),
+      ...(quote.discountValue !== undefined ? { __discountValue: quote.discountValue } : {}),
+    };
 
     const { error: quoteErr } = await supabase.from('quotations').upsert({
       id: quote.id,
@@ -496,6 +531,9 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
       status: row.customer_snapshot?.__isDraft ? 'draft' : row.status,
       isDraft: Boolean(row.customer_snapshot?.__isDraft || row.status === 'draft'),
       documentType: row.customer_snapshot?.__documentType || undefined,
+      supplyNature: row.customer_snapshot?.__supplyNature || undefined,
+      isSezWithoutTax: row.customer_snapshot?.__isSezWithoutTax !== undefined ? Boolean(row.customer_snapshot.__isSezWithoutTax) : undefined,
+      lutNumber: row.customer_snapshot?.__lutNumber || undefined,
       issuedAt: row.customer_snapshot?.__issuedAt || undefined,
       cancelledAt: row.customer_snapshot?.__cancelledAt || undefined,
       cancelReason: row.customer_snapshot?.__cancelReason || undefined,
@@ -514,14 +552,19 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
         .slice()
         .sort((a: any, b: any) => (a.item_number || 0) - (b.item_number || 0))
         .map(mapLineItemRow),
-      payments: (row.payments || []).map((p: any) => ({
-        id: p.id,
-        date: p.payment_date,
-        amount: Number(p.amount),
-        mode: p.payment_mode,
-        refNo: p.ref_no,
-        notes: p.notes || undefined,
-      })),
+      payments: (row.payments || []).map((p: any) => {
+        const rawNotes = String(p.notes || '');
+        const isCardFallback = rawNotes.startsWith('[Mode:Card]');
+        const cleanNotes = isCardFallback ? rawNotes.replace(/^\[Mode:Card\]\s*/, '') : rawNotes;
+        return {
+          id: p.id,
+          date: p.payment_date,
+          amount: Number(p.amount),
+          mode: isCardFallback ? 'Card' : p.payment_mode,
+          refNo: p.ref_no,
+          notes: cleanNotes || undefined,
+        };
+      }),
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch invoices:', err);
@@ -562,6 +605,9 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
       ...(inv.roundOff !== undefined ? { __roundOff: inv.roundOff } : {}),
       ...(isDraftFlag ? { __isDraft: true } : {}),
       ...(inv.documentType ? { __documentType: inv.documentType } : {}),
+      ...(inv.supplyNature ? { __supplyNature: inv.supplyNature } : {}),
+      ...(inv.isSezWithoutTax ? { __isSezWithoutTax: true } : {}),
+      ...(inv.lutNumber ? { __lutNumber: inv.lutNumber } : {}),
       ...(inv.issuedAt ? { __issuedAt: inv.issuedAt } : {}),
       ...(inv.cancelledAt ? { __cancelledAt: inv.cancelledAt } : {}),
       ...(inv.cancelReason ? { __cancelReason: inv.cancelReason } : {}),
@@ -660,7 +706,20 @@ export async function dbSaveInvoice(userId: string, inv: Invoice): Promise<boole
         ref_no: p.refNo,
         notes: p.notes || null,
       }));
-      await supabase.from('invoice_payments').upsert(payPayload);
+      const { error: payErr } = await supabase.from('invoice_payments').upsert(payPayload);
+      if (payErr && String(payErr.code || '') === '23514') {
+        // Fallback when payment_mode CHECK hasn't been upgraded to allow 'Card'
+        const safePayload = inv.payments.map((p: PaymentRecord) => ({
+          id: p.id,
+          invoice_id: inv.id,
+          amount: p.amount,
+          payment_date: p.date,
+          payment_mode: p.mode === 'Card' ? 'NEFT' : p.mode,
+          ref_no: p.refNo,
+          notes: p.mode === 'Card' ? `[Mode:Card] ${p.notes || ''}`.trim() : p.notes || null,
+        }));
+        await supabase.from('invoice_payments').upsert(safePayload);
+      }
     }
     return true;
   } catch (err) {
@@ -785,6 +844,7 @@ export async function dbFetchRateSheet(userId: string): Promise<RateSheetItem[] 
       name: row.name,
       baseRatePerSqFt: Number(row.base_rate_per_sqft),
       category: row.category,
+      ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch rate sheet:', err);
@@ -795,7 +855,7 @@ export async function dbFetchRateSheet(userId: string): Promise<RateSheetItem[] 
 export async function dbSaveRateSheet(userId: string, rates: RateSheetItem[]): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    const payload = rates.map((r) => ({
+    const basePayload = rates.map((r) => ({
       id: `${userId}__${r.typologyId}`,
       user_id: userId,
       typology_id: r.typologyId,
@@ -803,7 +863,25 @@ export async function dbSaveRateSheet(userId: string, rates: RateSheetItem[]): P
       base_rate_per_sqft: r.baseRatePerSqFt,
       category: r.category,
     }));
-    const { error } = await supabase.from('rate_sheet_items').upsert(payload);
+    const fullPayload = rates.map((r, idx) => ({
+      ...basePayload[idx],
+      metadata: {
+        ...(r.sku ? { sku: r.sku } : {}),
+        ...(r.itemType ? { itemType: r.itemType } : {}),
+        ...(r.uqc ? { uqc: r.uqc } : {}),
+        ...(r.defaultHsnSac ? { defaultHsnSac: r.defaultHsnSac } : {}),
+        ...(r.defaultGstRate !== undefined ? { defaultGstRate: r.defaultGstRate } : {}),
+        ...(r.defaultTaxCategory ? { defaultTaxCategory: r.defaultTaxCategory } : {}),
+        ...(r.defaultPricingMode ? { defaultPricingMode: r.defaultPricingMode } : {}),
+        ...(r.effectiveFrom ? { effectiveFrom: r.effectiveFrom } : {}),
+        ...(r.isCustom ? { isCustom: true } : {}),
+      },
+    }));
+    let { error } = await supabase.from('rate_sheet_items').upsert(fullPayload);
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('rate_sheet_items').upsert(basePayload);
+      error = retry.error;
+    }
     if (error) throw error;
     return true;
   } catch (err) {
@@ -875,6 +953,7 @@ export async function dbFetchPurchases(userId: string): Promise<PurchaseEntry[] 
       itcEligible: row.itc_eligible !== false,
       notes: row.notes || undefined,
       createdAt: row.created_at,
+      ...(row.metadata && typeof row.metadata === 'object' ? row.metadata : {}),
     }));
   } catch (err) {
     console.warn('[Supabase] Failed to fetch purchase entries:', err);
@@ -885,7 +964,15 @@ export async function dbFetchPurchases(userId: string): Promise<PurchaseEntry[] 
 export async function dbSavePurchase(userId: string, entry: PurchaseEntry): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    const { error } = await supabase.from('purchase_entries').upsert({
+    const metadata = {
+      ...(entry.vendorId ? { vendorId: entry.vendorId } : {}),
+      ...(entry.items && entry.items.length > 0 ? { items: entry.items } : {}),
+      ...(entry.gstr2bStatus ? { gstr2bStatus: entry.gstr2bStatus } : {}),
+      ...(entry.paidAmount !== undefined ? { paidAmount: entry.paidAmount } : {}),
+      ...(entry.paymentStatus ? { paymentStatus: entry.paymentStatus } : {}),
+      ...(entry.payments && entry.payments.length > 0 ? { payments: entry.payments } : {}),
+    };
+    const baseRow = {
       id: entry.id,
       user_id: userId,
       bill_number: entry.billNumber,
@@ -903,7 +990,12 @@ export async function dbSavePurchase(userId: string, entry: PurchaseEntry): Prom
       total_amount: entry.totalAmount,
       itc_eligible: entry.itcEligible,
       notes: entry.notes || null,
-    });
+    };
+    let { error } = await supabase.from('purchase_entries').upsert({ ...baseRow, metadata });
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('purchase_entries').upsert(baseRow);
+      error = retry.error;
+    }
     if (error) throw error;
     return true;
   } catch (err) {
@@ -1016,6 +1108,145 @@ export async function dbDeleteNote(userId: string, noteId: string): Promise<bool
     return true;
   } catch (err) {
     console.warn('[Supabase] Failed to delete credit/debit note:', err);
+    return false;
+  }
+}
+
+// ================= VENDORS MASTER (A5) =================
+
+export async function dbFetchVendors(userId: string): Promise<Vendor[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('vendors')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      name: row.name,
+      companyName: row.company_name || undefined,
+      gstin: row.gstin || undefined,
+      mobile: row.mobile || undefined,
+      email: row.email || undefined,
+      address: row.address || undefined,
+      state: row.state || undefined,
+      paymentTermsDays: row.payment_terms_days !== null && row.payment_terms_days !== undefined ? Number(row.payment_terms_days) : undefined,
+      notes: row.notes || undefined,
+    }));
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch vendors:', err);
+    return null;
+  }
+}
+
+export async function dbSaveVendor(userId: string, vendor: Vendor): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('vendors').upsert({
+      id: vendor.id,
+      user_id: userId,
+      name: vendor.name,
+      company_name: vendor.companyName || null,
+      gstin: vendor.gstin || null,
+      mobile: vendor.mobile || null,
+      email: vendor.email || null,
+      address: vendor.address || null,
+      state: vendor.state || null,
+      payment_terms_days: vendor.paymentTermsDays ?? null,
+      notes: vendor.notes || null,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save vendor:', err);
+    return false;
+  }
+}
+
+export async function dbDeleteVendor(userId: string, vendorId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('vendors').delete().eq('id', vendorId).eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete vendor:', err);
+    return false;
+  }
+}
+
+// ================= CUSTOMER RECEIPTS (A6) =================
+
+export async function dbFetchReceipts(userId: string): Promise<CustomerReceipt[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await supabase
+      .from('customer_receipts')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      receiptNumber: row.receipt_number,
+      date: row.receipt_date,
+      customerId: row.customer_id,
+      customerName: row.customer_name,
+      customerGstin: row.customer_gstin || undefined,
+      totalAmount: Number(row.total_amount || 0),
+      mode: row.payment_mode,
+      refNo: row.ref_no || '',
+      isServiceAdvance: Boolean(row.is_service_advance),
+      serviceGstRate: row.service_gst_rate !== null && row.service_gst_rate !== undefined ? Number(row.service_gst_rate) : undefined,
+      allocations: Array.isArray(row.allocations) ? row.allocations : [],
+      unappliedAmount: Number(row.unapplied_amount || 0),
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch (err) {
+    console.warn('[Supabase] Failed to fetch customer receipts:', err);
+    return null;
+  }
+}
+
+export async function dbSaveReceipt(userId: string, receipt: CustomerReceipt): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('customer_receipts').upsert({
+      id: receipt.id,
+      user_id: userId,
+      receipt_number: receipt.receiptNumber,
+      receipt_date: receipt.date,
+      customer_id: receipt.customerId,
+      customer_name: receipt.customerName,
+      customer_gstin: receipt.customerGstin || null,
+      total_amount: receipt.totalAmount,
+      payment_mode: receipt.mode,
+      ref_no: receipt.refNo || null,
+      is_service_advance: Boolean(receipt.isServiceAdvance),
+      service_gst_rate: receipt.serviceGstRate ?? null,
+      allocations: receipt.allocations || [],
+      unapplied_amount: receipt.unappliedAmount || 0,
+      notes: receipt.notes || null,
+    });
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to save customer receipt:', err);
+    return false;
+  }
+}
+
+export async function dbDeleteReceipt(userId: string, receiptId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('customer_receipts').delete().eq('id', receiptId).eq('user_id', userId);
+    if (error) throw error;
+    return true;
+  } catch (err) {
+    console.warn('[Supabase] Failed to delete customer receipt:', err);
     return false;
   }
 }

@@ -2,7 +2,7 @@ import React from 'react';
 import { ProductTypologyId } from '../../types';
 
 interface MiniDiagramThumbnailProps {
-  typologyId: ProductTypologyId;
+  typologyId: ProductTypologyId | string;
   colorFoil?: string;
 }
 

@@ -1,4 +1,4 @@
-import { AuditEvent, BusinessProfile, CreditDebitNote, Invoice, PurchaseEntry } from '../types';
+import { AuditEvent, BusinessProfile, CreditDebitNote, Customer, CustomerReceipt, Invoice, PurchaseEntry } from '../types';
 import {
   computeMultiRateInvoiceSummary,
   dateStringToIso,
@@ -477,6 +477,8 @@ export interface PartyReceivableRow {
   gstin: string;
   mobile: string;
   invoiceCount: number;
+  openingBalance: number;
+  creditLimit?: number;
   totalBilled: number;
   totalReceived: number;
   balanceDue: number;
@@ -486,12 +488,52 @@ export interface PartyReceivableRow {
   bucket90Plus: number;
 }
 
-export function buildPartyReceivableRows(invoices: Invoice[]): PartyReceivableRow[] {
+export function buildPartyReceivableRows(
+  invoices: Invoice[],
+  customers: Customer[] = [],
+  receipts: CustomerReceipt[] = []
+): PartyReceivableRow[] {
   const map = new Map<string, PartyReceivableRow>();
   const nowMs = Date.now();
+  const findCustomer = (inv: Invoice) =>
+    customers.find(
+      (c) =>
+        c.id === inv.customer.id ||
+        (inv.customer.gstin && c.gstin === inv.customer.gstin) ||
+        (inv.customer.mobile && c.mobile === inv.customer.mobile)
+    );
+
+  // Seed opening balances for customers with non-zero opening balance
+  customers.forEach((cust) => {
+    const op = roundCurrency(Number(cust.openingBalance) || 0);
+    if (op === 0 && !cust.creditLimit) return;
+    const name = cust.companyName || cust.name;
+    const key = (cust.gstin || cust.mobile || name).trim().toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        customerName: name,
+        gstin: cust.gstin || 'Unregistered',
+        mobile: cust.mobile || '',
+        invoiceCount: 0,
+        openingBalance: op,
+        creditLimit: cust.creditLimit,
+        totalBilled: op,
+        totalReceived: 0,
+        balanceDue: op,
+        bucket0to30: 0,
+        bucket31to60: 0,
+        bucket61to90: 0,
+        bucket90Plus: op > 0 ? op : 0,
+      });
+    }
+  });
+
   invoices
     .filter((inv) => inv.status !== 'cancelled' && inv.status !== 'draft')
     .forEach((inv) => {
+      const custRecord = findCustomer(inv);
+      const opBal = roundCurrency(Number(custRecord?.openingBalance ?? inv.customer.openingBalance) || 0);
       const name = inv.customer.companyName || inv.customer.name;
       const key = (inv.customer.gstin || inv.customer.mobile || name).trim().toLowerCase();
       const existing = map.get(key) || {
@@ -500,13 +542,15 @@ export function buildPartyReceivableRows(invoices: Invoice[]): PartyReceivableRo
         gstin: inv.customer.gstin || 'Unregistered',
         mobile: inv.customer.mobile || '',
         invoiceCount: 0,
-        totalBilled: 0,
+        openingBalance: opBal,
+        creditLimit: custRecord?.creditLimit ?? inv.customer.creditLimit,
+        totalBilled: opBal,
         totalReceived: 0,
-        balanceDue: 0,
+        balanceDue: opBal,
         bucket0to30: 0,
         bucket31to60: 0,
         bucket61to90: 0,
-        bucket90Plus: 0,
+        bucket90Plus: opBal > 0 ? opBal : 0,
       };
       existing.invoiceCount += 1;
       existing.totalBilled = roundCurrency(existing.totalBilled + inv.totalAmount);
@@ -523,6 +567,21 @@ export function buildPartyReceivableRows(invoices: Invoice[]): PartyReceivableRo
       }
       map.set(key, existing);
     });
+
+  // Deduct unapplied customer advances stored on CustomerReceipts
+  receipts.forEach((r) => {
+    const unapplied = roundCurrency(Number(r.unappliedAmount) || 0);
+    if (unapplied <= 0) return;
+    const key = (r.customerGstin || r.customerName).trim().toLowerCase();
+    const row = Array.from(map.values()).find(
+      (entry) => entry.key === key || entry.customerName.toLowerCase() === r.customerName.toLowerCase()
+    );
+    if (row) {
+      row.totalReceived = roundCurrency(row.totalReceived + unapplied);
+      row.balanceDue = roundCurrency(row.balanceDue - unapplied);
+    }
+  });
+
   return Array.from(map.values()).sort((a, b) => b.balanceDue - a.balanceDue);
 }
 
@@ -634,7 +693,19 @@ export function exportHsnSummaryCsv(rows: HsnSummaryRow[], periodLabel: string):
   );
 }
 
+export function isPurchaseBillItcMatched(p: PurchaseEntry): boolean {
+  if (!p.itcEligible) return false;
+  if (!p.gstr2bStatus || p.gstr2bStatus === 'matched_2b') return p.gstr2bStatus === 'matched_2b';
+  return false;
+}
+
 export function exportPurchaseItcCsv(purchases: PurchaseEntry[], periodLabel: string): void {
+  const statusLabels: Record<string, string> = {
+    pending_verification: 'Pending Verification',
+    matched_2b: 'Matched in GSTR-2B',
+    mismatch_missing: 'Mismatch / Missing in 2B',
+    ineligible_17_5: 'Ineligible / Blocked u/s 17(5)',
+  };
   downloadCsvFile(
     [
       'Bill Date',
@@ -651,25 +722,39 @@ export function exportPurchaseItcCsv(purchases: PurchaseEntry[], periodLabel: st
       'IGST ITC (INR)',
       'Total Bill (INR)',
       'ITC Eligible',
+      'GSTR-2B Status',
+      'Paid Amount (INR)',
+      'Vendor Balance Due (INR)',
+      'Payment Status',
       'Notes',
     ],
-    purchases.map((p) => [
-      p.billDate,
-      p.billNumber,
-      p.vendorName,
-      p.vendorGstin || 'URP',
-      p.placeOfSupply || '',
-      p.hsnCode,
-      p.category,
-      p.taxableAmount.toFixed(2),
-      p.gstRate,
-      p.cgst.toFixed(2),
-      p.sgst.toFixed(2),
-      p.igst.toFixed(2),
-      p.totalAmount.toFixed(2),
-      p.itcEligible ? 'Yes' : 'No (Blocked)',
-      p.notes || '',
-    ]),
+    purchases.map((p) => {
+      const paid = roundCurrency(p.paidAmount || 0);
+      const due = Math.max(0, roundCurrency(p.totalAmount - paid));
+      return [
+        p.billDate,
+        p.billNumber,
+        p.vendorName,
+        p.vendorGstin || 'URP',
+        p.placeOfSupply || '',
+        p.items && p.items.length > 1
+          ? Array.from(new Set(p.items.map((it) => it.hsnCode))).join('; ')
+          : p.hsnCode,
+        p.category,
+        p.taxableAmount.toFixed(2),
+        p.items && p.items.length > 1 ? 'Mixed' : p.gstRate,
+        p.cgst.toFixed(2),
+        p.sgst.toFixed(2),
+        p.igst.toFixed(2),
+        p.totalAmount.toFixed(2),
+        p.itcEligible ? 'Yes' : 'No (Blocked)',
+        statusLabels[p.gstr2bStatus || 'pending_verification'] || 'Pending Verification',
+        paid.toFixed(2),
+        due.toFixed(2),
+        (p.paymentStatus || (due <= 0 ? 'paid' : paid > 0 ? 'partially_paid' : 'unpaid')).toUpperCase(),
+        p.notes || '',
+      ];
+    }),
     `Purchase_ITC_Register_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}.csv`
   );
 }
@@ -697,9 +782,11 @@ export function exportReceivablesCsv(rows: PartyReceivableRow[], periodLabel: st
       'GSTIN',
       'Mobile',
       'Invoices Count',
-      'Total Billed (INR)',
+      'Opening Balance (INR)',
+      'Total Billed Incl. Opening (INR)',
       'Total Received (INR)',
       'Balance Due (INR)',
+      'Credit Limit (INR)',
       '0-30 Days (INR)',
       '31-60 Days (INR)',
       '61-90 Days (INR)',
@@ -710,9 +797,11 @@ export function exportReceivablesCsv(rows: PartyReceivableRow[], periodLabel: st
       r.gstin,
       r.mobile,
       r.invoiceCount,
+      r.openingBalance.toFixed(2),
       r.totalBilled.toFixed(2),
       r.totalReceived.toFixed(2),
       r.balanceDue.toFixed(2),
+      r.creditLimit !== undefined ? r.creditLimit.toFixed(2) : '',
       r.bucket0to30.toFixed(2),
       r.bucket31to60.toFixed(2),
       r.bucket61to90.toFixed(2),

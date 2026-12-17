@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Customer, Invoice, Quotation } from '../../types';
+import { Customer, CustomerSiteAddress, CustomerType, Invoice, Quotation } from '../../types';
 import { computeGstTotals, formatINR } from '../../utils/calculations';
+import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
+import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
 import {
   X,
   Building,
@@ -62,7 +64,11 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const [mobile, setMobile] = useState(customer.mobile);
   const [address, setAddress] = useState(customer.address);
   const [city, setCity] = useState(customer.city);
+  const [stateName, setStateName] = useState(customer.state || '');
   const [gstin, setGstin] = useState(customer.gstin || '');
+  const [customerType, setCustomerType] = useState<CustomerType>(
+    customer.customerType || (customer.gstin?.trim().length === 15 ? 'registered' : 'unregistered')
+  );
   const [email, setEmail] = useState(customer.email || '');
   const [shippingAddress, setShippingAddress] = useState(
     customer.shippingAddress || customer.address
@@ -70,6 +76,19 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const [shippingCity, setShippingCity] = useState(
     customer.shippingCity || customer.city
   );
+  const [shippingState, setShippingState] = useState(customer.shippingState || customer.state || '');
+  const [shippingPinCode, setShippingPinCode] = useState(customer.shippingPinCode || '');
+  const [deliverySites, setDeliverySites] = useState<CustomerSiteAddress[]>(customer.deliverySites || []);
+  const [openingBalance, setOpeningBalance] = useState<string>(
+    customer.openingBalance !== undefined ? String(customer.openingBalance) : '0'
+  );
+  const [creditLimit, setCreditLimit] = useState<string>(
+    customer.creditLimit !== undefined ? String(customer.creditLimit) : ''
+  );
+  const [paymentTermsDays, setPaymentTermsDays] = useState<string>(
+    customer.paymentTermsDays !== undefined ? String(customer.paymentTermsDays) : '14'
+  );
+  const [sezLutNumber, setSezLutNumber] = useState(customer.sezLutNumber || '');
   const [sameAsBilling, setSameAsBilling] = useState<boolean>(
     customer.sameAsBilling !== undefined
       ? customer.sameAsBilling
@@ -82,10 +101,19 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     setMobile(customer.mobile);
     setAddress(customer.address);
     setCity(customer.city);
+    setStateName(customer.state || '');
     setGstin(customer.gstin || '');
+    setCustomerType(customer.customerType || (customer.gstin?.trim().length === 15 ? 'registered' : 'unregistered'));
     setEmail(customer.email || '');
     setShippingAddress(customer.shippingAddress || customer.address);
     setShippingCity(customer.shippingCity || customer.city);
+    setShippingState(customer.shippingState || customer.state || '');
+    setShippingPinCode(customer.shippingPinCode || '');
+    setDeliverySites(customer.deliverySites || []);
+    setOpeningBalance(customer.openingBalance !== undefined ? String(customer.openingBalance) : '0');
+    setCreditLimit(customer.creditLimit !== undefined ? String(customer.creditLimit) : '');
+    setPaymentTermsDays(customer.paymentTermsDays !== undefined ? String(customer.paymentTermsDays) : '14');
+    setSezLutNumber(customer.sezLutNumber || '');
     setSameAsBilling(
       customer.sameAsBilling !== undefined
         ? customer.sameAsBilling
@@ -128,6 +156,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       return;
     }
 
+    const cleanGstin = gstin.trim().toUpperCase();
     onUpdateCustomer({
       ...customer,
       name: name.trim(),
@@ -135,10 +164,23 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address',
       city: city.trim(),
-      gstin: gstin.trim() || undefined,
+      state: stateName.trim() || undefined,
+      gstin: cleanGstin || undefined,
+      customerType,
+      gstinVerifiedAt:
+        cleanGstin.length === 15 ? customer.gstinVerifiedAt || new Date().toISOString() : undefined,
+      gstinVerificationNote:
+        cleanGstin.length === 15 ? customer.gstinVerificationNote || 'Verified format / local registry' : undefined,
       email: email.trim() || undefined,
       shippingAddress: sameAsBilling ? address.trim() : (shippingAddress.trim() || address.trim()),
       shippingCity: sameAsBilling ? city.trim() : (shippingCity.trim() || city.trim()),
+      shippingState: sameAsBilling ? (stateName.trim() || undefined) : (shippingState.trim() || stateName.trim() || undefined),
+      shippingPinCode: shippingPinCode.replace(/[^0-9]/g, '').slice(0, 6) || undefined,
+      deliverySites: deliverySites.length > 0 ? deliverySites : undefined,
+      openingBalance: parseFloat(openingBalance) || 0,
+      creditLimit: creditLimit.trim() ? parseFloat(creditLimit) || 0 : undefined,
+      paymentTermsDays: paymentTermsDays.trim() ? parseInt(paymentTermsDays, 10) || 14 : undefined,
+      sezLutNumber: sezLutNumber.trim().toUpperCase() || undefined,
       sameAsBilling,
     });
 
@@ -261,13 +303,18 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">City / Region</label>
-                  <input
-                    type="text"
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                  />
+                  <label className="font-bold text-slate-800 block mb-1">Customer Tax Classification</label>
+                  <select
+                    value={customerType}
+                    onChange={(e) => setCustomerType(e.target.value as CustomerType)}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
+                  >
+                    <option value="unregistered">Unregistered / Consumer (B2C)</option>
+                    <option value="registered">Registered Regular Taxpayer (B2B)</option>
+                    <option value="composition">Registered Composition Dealer</option>
+                    <option value="sez">SEZ Unit / Developer (IGST)</option>
+                    <option value="export">Export Customer (IGST)</option>
+                  </select>
                 </div>
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">GSTIN (Optional)</label>
@@ -277,7 +324,13 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     placeholder="27AABCS1429B1Z"
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono uppercase text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     value={gstin}
-                    onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setGstin(val);
+                      if (val.trim().length === 15 && customerType === 'unregistered') {
+                        setCustomerType('registered');
+                      }
+                    }}
                   />
                 </div>
                 <div>
@@ -292,7 +345,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="font-bold text-slate-800 block mb-1 text-xs">Billing Address</label>
                   <input
@@ -321,7 +374,72 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     }}
                   />
                 </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1 text-xs">Billing State</label>
+                  <select
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      if (sameAsBilling) setShippingState(e.target.value);
+                    }}
+                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                  >
+                    <option value="">-- Select State --</option>
+                    {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.state}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {/* Commercial Controls: Opening Balance, Credit Limit, Payment Terms, LUT */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2 border-t border-blue-200/60">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Opening Balance (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={openingBalance}
+                    onChange={(e) => setOpeningBalance(e.target.value)}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Credit Limit (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="No limit"
+                    value={creditLimit}
+                    onChange={(e) => setCreditLimit(e.target.value)}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Payment Terms (Days)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={paymentTermsDays}
+                    onChange={(e) => setPaymentTermsDays(e.target.value)}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">SEZ / Export LUT No.</label>
+                  <input
+                    type="text"
+                    placeholder="Optional LUT Ref"
+                    value={sezLutNumber}
+                    onChange={(e) => setSezLutNumber(e.target.value.toUpperCase())}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-mono uppercase text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <CustomerSitesEditor sites={deliverySites} onChange={setDeliverySites} />
 
               {/* Shipping Address Option */}
               <div className="pt-2 border-t border-slate-200">

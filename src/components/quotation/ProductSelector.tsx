@@ -1,29 +1,35 @@
 import React, { useState } from 'react';
-import { ProductCategory, ProductTypologyId, ProductTypologyMeta } from '../../types';
+import { ProductCategory, ProductTypologyId, ProductTypologyMeta, RateSheetItem } from '../../types';
 import { PRODUCT_TYPOLOGIES } from '../../data/initialData';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { Check } from 'lucide-react';
 
 interface ProductSelectorProps {
   selectedTypologyId: ProductTypologyId;
-  onSelectTypology: (typology: ProductTypologyMeta) => void;
+  rateSheet?: RateSheetItem[];
+  onSelectTypology: (typology: ProductTypologyMeta, catalogItem?: RateSheetItem) => void;
 }
 
 export const ProductSelector: React.FC<ProductSelectorProps> = ({
   selectedTypologyId,
+  rateSheet = [],
   onSelectTypology,
 }) => {
   const [activeCategory, setActiveCategory] = useState<ProductCategory>('windows');
+  const [selectedCatalogId, setSelectedCatalogId] = useState<string>('');
 
   const categories: { id: ProductCategory; label: string }[] = [
     { id: 'windows', label: 'Windows' },
     { id: 'doors', label: 'Doors' },
     { id: 'ventilators', label: 'Ventilators & Louvers' },
-    { id: 'custom', label: 'Custom Fixed Frames' },
+    { id: 'custom', label: 'Custom / Materials / Services' },
   ];
 
   const filteredTypologies = PRODUCT_TYPOLOGIES.filter(
     (item) => item.category === activeCategory
+  );
+  const customCatalogItems = rateSheet.filter(
+    (r) => r.isCustom && r.category === activeCategory
   );
 
   return (
@@ -63,11 +69,15 @@ export const ProductSelector: React.FC<ProductSelectorProps> = ({
       {/* Typology Cards Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
         {filteredTypologies.map((typology) => {
-          const isSelected = selectedTypologyId === typology.id;
+          const isSelected = selectedTypologyId === typology.id && !selectedCatalogId;
+          const catMatch = rateSheet.find((r) => r.typologyId === typology.id);
           return (
             <div
               key={typology.id}
-              onClick={() => onSelectTypology(typology)}
+              onClick={() => {
+                setSelectedCatalogId('');
+                onSelectTypology(typology, catMatch);
+              }}
               className={`cursor-pointer rounded-xl p-3 border transition-all flex flex-col items-center text-center relative ${
                 isSelected
                   ? 'bg-blue-50/70 border-2 border-blue-600 shadow-xs'
@@ -102,6 +112,53 @@ export const ProductSelector: React.FC<ProductSelectorProps> = ({
 
               <span className="text-[10px] text-emerald-700 font-mono mt-1 font-semibold">
                 ₹{typology.baseRatePerSqFt}/sq.ft
+              </span>
+            </div>
+          );
+        })}
+
+        {customCatalogItems.map((catItem) => {
+          const isSelected = selectedCatalogId === catItem.id;
+          const customMeta: ProductTypologyMeta = {
+            id: 'custom-upvc-product',
+            name: catItem.name,
+            category: catItem.category,
+            badge: `${catItem.sku || catItem.defaultHsnSac || 'CATALOG'} • ₹${catItem.baseRatePerSqFt}`,
+            description: `Custom catalog item (${catItem.itemType || 'goods'})`,
+            defaultTracks: 1,
+            defaultPanels: 1,
+            isDoor: false,
+            isOpenable: false,
+            isSliding: false,
+            isVentilator: false,
+            baseRatePerSqFt: catItem.baseRatePerSqFt,
+          };
+          return (
+            <div
+              key={catItem.id}
+              onClick={() => {
+                setSelectedCatalogId(catItem.id);
+                onSelectTypology(customMeta, catItem);
+              }}
+              className={`cursor-pointer rounded-xl p-3 border transition-all flex flex-col items-center text-center relative ${
+                isSelected
+                  ? 'bg-emerald-50/80 border-2 border-emerald-600 shadow-xs'
+                  : 'bg-emerald-50/30 hover:bg-emerald-50/70 border-emerald-200 hover:border-emerald-400'
+              }`}
+            >
+              {isSelected && (
+                <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </span>
+              )}
+              <div className="mb-2">
+                <MiniDiagramThumbnail typologyId={catItem.typologyId} />
+              </div>
+              <span className={`text-xs font-bold leading-tight ${isSelected ? 'text-emerald-800' : 'text-slate-800'}`}>
+                {catItem.name}
+              </span>
+              <span className="text-[10.5px] mt-1 font-mono leading-tight text-emerald-700 font-semibold">
+                {customMeta.badge}
               </span>
             </div>
           );
