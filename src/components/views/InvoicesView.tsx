@@ -2,14 +2,18 @@ import React, { useState, useEffect } from 'react';
 import {
   BusinessProfile,
   CreditDebitNote,
+  Customer,
+  CustomerReceipt,
   Invoice,
   InvoiceSettings,
+  PaymentMode,
   PaymentRecord,
 } from '../../types';
-import { formatINR, roundCurrency } from '../../utils/calculations';
+import { formatINR, isInvoiceEditLocked, roundCurrency } from '../../utils/calculations';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
 import { GenerateEWayBillModal } from '../modals/GenerateEWayBillModal';
 import { CreateNoteModal } from '../modals/CreateNoteModal';
+import { RecordPaymentModal } from '../modals/RecordPaymentModal';
 import {
   buildDocumentFilename,
   printDocument,
@@ -32,17 +36,22 @@ import {
   Truck,
   Ban,
   FileMinus,
+  Layers,
+  Lock,
 } from 'lucide-react';
 
 interface InvoicesViewProps {
   invoices: Invoice[];
   notes?: CreditDebitNote[];
+  customers?: Customer[];
+  receipts?: CustomerReceipt[];
   businessProfile: BusinessProfile;
   invoiceSettings?: InvoiceSettings;
   searchQuery?: string;
   initialSelectedInvoiceId?: string | null;
   onClearInitialSelectedInvoice?: () => void;
   onAddPayment: (invoiceId: string, payment: PaymentRecord) => void;
+  onAddCustomerReceipt?: (receipt: CustomerReceipt) => void;
   onDeletePayment: (invoiceId: string, paymentId: string) => void;
   onUpdateInvoice: (invoice: Invoice) => void;
   onCancelInvoice?: (invoiceId: string, reason: string) => void;
@@ -60,12 +69,15 @@ interface InvoicesViewProps {
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
   invoices,
   notes = [],
+  customers = [],
+  receipts = [],
   businessProfile,
   invoiceSettings,
   searchQuery: externalSearchQuery,
   initialSelectedInvoiceId,
   onClearInitialSelectedInvoice,
   onAddPayment,
+  onAddCustomerReceipt,
   onDeletePayment,
   onUpdateInvoice,
   onCancelInvoice,
@@ -90,6 +102,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [cancelReasonText, setCancelReasonText] = useState('');
   const [ewayTargetInvoice, setEwayTargetInvoice] = useState<Invoice | null>(null);
   const [noteTargetInvoice, setNoteTargetInvoice] = useState<Invoice | null>(null);
+  const [showMultiReceiptModal, setShowMultiReceiptModal] = useState(false);
 
   // Auto-open requested invoice (e.g. freshly generated from quotation)
   useEffect(() => {
@@ -114,7 +127,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   // Quick payment recording state from table
   const [quickPayInvoice, setQuickPayInvoice] = useState<Invoice | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
-  const [payMode, setPayMode] = useState<'UPI' | 'NEFT' | 'Cash' | 'Cheque'>('UPI');
+  const [payMode, setPayMode] = useState<PaymentMode>('UPI');
   const [payRef, setPayRef] = useState('');
   const [payNotes, setPayNotes] = useState('');
 
@@ -202,7 +215,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setShowMultiReceiptModal(true)}
+            className="h-10 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+            type="button"
+            title="Allocate one lump-sum receipt across multiple open invoices or log a GSTR-1 Table 11 Service Advance"
+          >
+            <Layers className="w-4 h-4" />
+            <span>Multi-Invoice Receipt</span>
+          </button>
           {onOpenCreateInvoice && (
             <button
               onClick={onOpenCreateInvoice}
@@ -388,22 +410,37 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                         </button>
 
                         {/* Edit Invoice Button */}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (onEditInvoice) {
-                              onEditInvoice(inv);
-                            } else {
-                              setSelectedInvoice(inv);
-                              setOpenInEditMode(true);
-                            }
-                          }}
-                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
-                          type="button"
-                          title="Edit Invoice"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
+                        {(() => {
+                          const rowLock = isInvoiceEditLocked(inv, invoiceSettings, businessProfile);
+                          if (rowLock.locked) {
+                            return (
+                              <span
+                                className="w-7 h-7 flex items-center justify-center text-amber-500 rounded-lg"
+                                title={rowLock.reason || 'Locked by CA Audit Policy'}
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onEditInvoice) {
+                                  onEditInvoice(inv);
+                                } else {
+                                  setSelectedInvoice(inv);
+                                  setOpenInEditMode(true);
+                                }
+                              }}
+                              className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                              type="button"
+                              title="Edit Invoice"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                          );
+                        })()}
 
                         {/* Record Payment quick action */}
                         {inv.balanceDue > 0 ? (
@@ -496,18 +533,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                           </button>
                         )}
 
-                        {/* Delete */}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInvoiceToDelete(inv);
-                          }}
-                          className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Delete Invoice"
-                          type="button"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {/* Delete (disabled on Strict CA Lock for non-draft bills) */}
+                        {(!isInvoiceEditLocked(inv, invoiceSettings, businessProfile).locked || inv.status === 'draft' || inv.isDraft) && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInvoiceToDelete(inv);
+                            }}
+                            className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            title="Delete Invoice"
+                            type="button"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -623,6 +662,20 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Multi-Invoice Receipt & Advance Voucher Modal (A6) */}
+      <RecordPaymentModal
+        isOpen={showMultiReceiptModal}
+        onClose={() => setShowMultiReceiptModal(false)}
+        invoices={invoices}
+        customers={customers}
+        receipts={receipts}
+        businessProfile={businessProfile}
+        invoiceSettings={invoiceSettings}
+        onAddPayment={onAddPayment}
+        onAddCustomerReceipt={onAddCustomerReceipt}
+        initialMode="multi"
+      />
 
       {/* Full Detail & Management Modal when an invoice is opened */}
       {activeModalInvoice && (
@@ -832,13 +885,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
               <div>
                 <label className="font-bold text-slate-800 block mb-1">Payment Mode *</label>
-                <div className="grid grid-cols-4 gap-2">
-                  {(['UPI', 'NEFT', 'Cash', 'Cheque'] as const).map((mode) => (
+                <div className="grid grid-cols-5 gap-1.5">
+                  {(['UPI', 'NEFT', 'Cash', 'Cheque', 'Card'] as const).map((mode) => (
                     <button
                       key={mode}
                       type="button"
                       onClick={() => setPayMode(mode)}
-                      className={`py-2 rounded-lg text-xs font-bold transition-all ${
+                      className={`py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                         payMode === mode
                           ? 'bg-blue-600 text-white shadow-xs'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'

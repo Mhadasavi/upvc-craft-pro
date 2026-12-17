@@ -7,6 +7,8 @@ export const STORAGE_KEYS = {
   QUOTATIONS: 'upvc_craft_quotations',
   INVOICES: 'upvc_craft_invoices',
   PURCHASES: 'upvc_craft_purchases',
+  VENDORS: 'upvc_craft_vendors',
+  RECEIPTS: 'upvc_craft_receipts',
   NOTES: 'upvc_craft_notes',
   AUDIT_LOGS: 'upvc_craft_audit_logs',
   CUSTOMERS: 'upvc_craft_customers',

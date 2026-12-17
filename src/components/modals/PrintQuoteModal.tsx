@@ -3,14 +3,23 @@ import {
   BusinessProfile,
   Customer,
   DimensionDisplayMode,
+  DiscountType,
   ExtraCharge,
   QuotationItem,
   QuotationPrintTemplate,
   PrintOptions,
+  SupplyNature,
 } from '../../types';
-import { computeGstTotals, formatINR, formatRoundOff, generateWhatsAppMessage, getItemDimensionDisplays } from '../../utils/calculations';
+import {
+  computeMultiRateInvoiceSummary,
+  explainSupplyTaxTreatment,
+  formatINR,
+  formatRoundOff,
+  generateWhatsAppMessage,
+  getItemDimensionDisplays,
+} from '../../utils/calculations';
 import { ElevationDiagram } from '../../utils/elevationSvg';
-import { parseGstinStructure } from '../../utils/gstLookup';
+import { parseGstinStructure, resolvePlaceOfSupply } from '../../utils/gstLookup';
 import {
   buildDocumentFilename,
   printDocument,
@@ -51,6 +60,9 @@ interface PrintQuoteModalProps {
   items: QuotationItem[];
   profile: BusinessProfile;
   extraCharges?: ExtraCharge[];
+  discountType?: DiscountType;
+  discountValue?: number;
+  supplyNature?: SupplyNature;
   defaultTemplate?: QuotationPrintTemplate;
   gstRate?: number;
   hsnCode?: string;
@@ -100,6 +112,9 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   items,
   profile,
   extraCharges = [],
+  discountType = 'percent',
+  discountValue = 0,
+  supplyNature = 'composite_installation',
   defaultTemplate = 'architectural',
   gstRate = 18,
   hsnCode = '39252000',
@@ -141,9 +156,34 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
       i.pricingMode !== 'fixed_unit' && i.accessories.siteFitting ? i.totalAreaSqFt * (i.fittingCostPerSqFt ?? 40) : 0;
     return sum + (i.itemTotal - fittingCost);
   }, 0);
-  const extraChargesTotal = extraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-  const taxableSubtotal = materialBaseTotal + siteFittingTotal + extraChargesTotal;
-  const { gstAmount: gst, roundOff, grandTotal } = computeGstTotals(taxableSubtotal, gstRate, applyRoundOff);
+  const resolvedPos =
+    resolvePlaceOfSupply(customer.shippingState || customer.state, customer.gstin) ||
+    resolvePlaceOfSupply(profile.state, profile.gstin) ||
+    '';
+  const treatment = explainSupplyTaxTreatment({
+    sellerGstin: profile.gstin,
+    sellerState: profile.state,
+    customerGstin: customer.gstin,
+    shipToGstin: customer.shippingGstin,
+    customerState: customer.shippingState || customer.state,
+    placeOfSupply: resolvedPos,
+    customerType: customer.customerType,
+    taxpayerScheme: profile.taxpayerScheme || 'regular',
+  });
+  const quoteTaxSnap = computeMultiRateInvoiceSummary({
+    items,
+    extraCharges,
+    billDiscountType: discountType,
+    billDiscountValue: discountValue,
+    taxpayerScheme: profile.taxpayerScheme || 'regular',
+    defaultGstRate: gstRate,
+    isIntraState: treatment.isIntraState,
+    supplyReason: treatment.supplyReason,
+    applyRoundOff,
+    profile,
+    placeOfSupply: resolvedPos,
+  });
+  const { taxableSubtotal, totalGst: gst, roundOff, grandTotal } = quoteTaxSnap;
 
   // Clean shop & customer address formatting (no stale defaults or dangling separators)
   const shopCityState = [profile.city, profile.state]
@@ -177,6 +217,9 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     hsnCode,
     applyRoundOff,
     roundOff,
+    discountType,
+    discountValue,
+    supplyNature,
   });
 
   const handlePrint = () => {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Customer } from '../../types';
+import { Customer, CustomerSiteAddress, CustomerType } from '../../types';
+import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
 import {
   lookupGstDetails,
   parseGstinStructure,
@@ -7,6 +8,7 @@ import {
   searchGstDatabase,
   KNOWN_GST_DATABASE,
   GstCustomerDetails,
+  PLACE_OF_SUPPLY_OPTIONS,
 } from '../../utils/gstLookup';
 import {
   X,
@@ -59,6 +61,11 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const [shippingCity, setShippingCity] = useState('Noida');
   const [sameAsBilling, setSameAsBilling] = useState(true);
   const [gstin, setGstin] = useState('');
+  const [customerType, setCustomerType] = useState<CustomerType>('unregistered');
+  const [deliverySites, setDeliverySites] = useState<CustomerSiteAddress[]>([]);
+  const [openingBalance, setOpeningBalance] = useState<string>('0');
+  const [creditLimit, setCreditLimit] = useState<string>('');
+  const [paymentTermsDays, setPaymentTermsDays] = useState<string>('14');
   const [saveToGstRegistry, setSaveToGstRegistry] = useState(true);
   const [directorySearch, setDirectorySearch] = useState('');
 
@@ -80,6 +87,9 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const handleGstinChange = (enteredGst: string) => {
     const clean = enteredGst.toUpperCase().replace(/[^A-Z0-9]/g, '');
     setGstin(clean);
+    if (clean.length === 15 && customerType === 'unregistered') {
+      setCustomerType('registered');
+    }
 
     if (clean.length >= 2) {
       const struct = parseGstinStructure(clean);
@@ -166,9 +176,20 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         mobile: mobile.trim(),
         address: address.trim() || 'Site Address Pending',
         city: city.trim() || 'Noida',
+        state: stateName.trim() || undefined,
         gstin: trimmedGst,
+        customerType,
+        gstinVerifiedAt:
+          trimmedGst && trimmedGst.length === 15
+            ? existing?.gstinVerifiedAt || new Date().toISOString()
+            : undefined,
         shippingAddress: sameAsBilling ? address.trim() : (shippingAddress.trim() || address.trim()),
         shippingCity: sameAsBilling ? city.trim() : (shippingCity.trim() || city.trim()),
+        shippingState: sameAsBilling ? stateName.trim() || undefined : existing?.shippingState || stateName.trim() || undefined,
+        deliverySites: deliverySites.length > 0 ? deliverySites : undefined,
+        openingBalance: parseFloat(openingBalance) || 0,
+        creditLimit: creditLimit.trim() ? parseFloat(creditLimit) || 0 : undefined,
+        paymentTermsDays: paymentTermsDays.trim() ? parseInt(paymentTermsDays, 10) || 14 : undefined,
         sameAsBilling,
       };
 
@@ -190,9 +211,17 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address Pending',
       city: city.trim() || 'Noida',
+      state: stateName.trim() || undefined,
       gstin: trimmedGst,
+      customerType,
+      gstinVerifiedAt: trimmedGst && trimmedGst.length === 15 ? new Date().toISOString() : undefined,
       shippingAddress: sameAsBilling ? address.trim() : (shippingAddress.trim() || address.trim()),
       shippingCity: sameAsBilling ? city.trim() : (shippingCity.trim() || city.trim()),
+      shippingState: stateName.trim() || undefined,
+      deliverySites: deliverySites.length > 0 ? deliverySites : undefined,
+      openingBalance: parseFloat(openingBalance) || 0,
+      creditLimit: creditLimit.trim() ? parseFloat(creditLimit) || 0 : undefined,
+      paymentTermsDays: paymentTermsDays.trim() ? parseInt(paymentTermsDays, 10) || 14 : undefined,
       sameAsBilling,
     };
 
@@ -230,10 +259,16 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setMobile(c.mobile);
     setAddress(c.address);
     setCity(c.city || 'Noida');
+    setStateName(c.state || c.shippingState || 'Uttar Pradesh');
     setShippingAddress(c.shippingAddress || c.address);
     setShippingCity(c.shippingCity || c.city || 'Noida');
     setSameAsBilling(c.sameAsBilling !== undefined ? c.sameAsBilling : true);
     setGstin(c.gstin || '');
+    setCustomerType(c.customerType || (c.gstin?.trim().length === 15 ? 'registered' : 'unregistered'));
+    setDeliverySites(c.deliverySites || []);
+    setOpeningBalance(c.openingBalance !== undefined ? String(c.openingBalance) : '0');
+    setCreditLimit(c.creditLimit !== undefined ? String(c.creditLimit) : '');
+    setPaymentTermsDays(c.paymentTermsDays !== undefined ? String(c.paymentTermsDays) : '14');
     setTab('new');
   };
 
@@ -583,7 +618,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
                     <input
@@ -605,7 +640,62 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                       onChange={(e) => setCity(e.target.value)}
                     />
                   </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">Billing State</label>
+                    <select
+                      value={stateName}
+                      onChange={(e) => setStateName(e.target.value)}
+                      className="w-full h-9 px-2 rounded-lg border border-slate-300 text-slate-900 font-medium bg-white"
+                    >
+                      <option value="">-- Select State --</option>
+                      {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.state}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <div className="sm:col-span-2">
+                    <label className="font-bold text-slate-800 block mb-1">Customer Tax Classification</label>
+                    <select
+                      value={customerType}
+                      onChange={(e) => setCustomerType(e.target.value as CustomerType)}
+                      className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
+                    >
+                      <option value="unregistered">Unregistered / Retail Consumer (B2C)</option>
+                      <option value="registered">Registered Regular Taxpayer (B2B)</option>
+                      <option value="composition">Registered Composition Dealer</option>
+                      <option value="sez">SEZ Unit / Developer (IGST)</option>
+                      <option value="export">Export Customer (IGST)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">Opening Bal (₹)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={openingBalance}
+                      onChange={(e) => setOpeningBalance(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">Credit Limit (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Optional"
+                      value={creditLimit}
+                      onChange={(e) => setCreditLimit(e.target.value)}
+                      className="w-full h-8 px-2 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <CustomerSitesEditor sites={deliverySites} onChange={setDeliverySites} />
 
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">Billing / Registered Address</label>

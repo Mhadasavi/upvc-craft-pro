@@ -1,15 +1,26 @@
 import React from 'react';
-import { ExtraCharge, QuotationItem } from '../../types';
-import { computeGstTotals, formatINR, formatRoundOff } from '../../utils/calculations';
+import {
+  BusinessProfile,
+  Customer,
+  DiscountType,
+  ExtraCharge,
+  QuotationItem,
+  SupplyNature,
+} from '../../types';
+import {
+  computeMultiRateInvoiceSummary,
+  explainSupplyTaxTreatment,
+  formatINR,
+  formatRoundOff,
+} from '../../utils/calculations';
+import { resolvePlaceOfSupply } from '../../utils/gstLookup';
 import {
   FileText,
   MessageSquare,
   ArrowRight,
   Save,
   Receipt,
-  CheckCircle2,
   Truck,
-  Sparkles,
   Tag,
   Package,
   ArrowUpCircle,
@@ -18,9 +29,16 @@ import {
 interface SummaryBarProps {
   items: QuotationItem[];
   customerName?: string;
+  customer?: Customer;
+  profile?: BusinessProfile;
   validUntilDate?: string;
   extraCharges?: ExtraCharge[];
   gstRate?: number;
+  billDiscountType?: DiscountType;
+  billDiscountValue?: number;
+  onChangeBillDiscount?: (type: DiscountType, value: number) => void;
+  supplyNature?: SupplyNature;
+  onChangeSupplyNature?: (nature: SupplyNature) => void;
   autoRoundOff?: boolean;
   onToggleRoundOff?: (enabled: boolean) => void;
   onToggleWaiveFitting?: (waive: boolean) => void;
@@ -33,9 +51,16 @@ interface SummaryBarProps {
 export const SummaryBar: React.FC<SummaryBarProps> = ({
   items,
   customerName,
+  customer,
+  profile,
   validUntilDate,
   extraCharges = [],
   gstRate = 18,
+  billDiscountType = 'percent',
+  billDiscountValue = 0,
+  onChangeBillDiscount,
+  supplyNature = 'composite_installation',
+  onChangeSupplyNature,
   autoRoundOff = true,
   onToggleRoundOff,
   onToggleWaiveFitting,
@@ -48,15 +73,12 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
   const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
   const hasItems = items.length > 0;
 
-  // Aggregates
   let materialBaseTotal = 0;
   let siteFittingTotal = 0;
-  let baseItemsSubtotal = 0;
 
   const anyItemHasFitting = items.some((i) => i.accessories.siteFitting && i.pricingMode !== 'fixed_unit');
 
   items.forEach((item) => {
-    baseItemsSubtotal += item.itemTotal;
     const isFixedUnit = item.pricingMode === 'fixed_unit';
     const fittingRate =
       item.fittingCostPerSqFt !== undefined
@@ -69,14 +91,39 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
     materialBaseTotal += item.itemTotal - itemFitting;
   });
 
-  // Extra charges total (Transportation, Crane, Scaffolding, Custom)
   const extraChargesTotal = extraCharges.reduce(
     (acc, c) => acc + (Number(c.amount) || 0),
     0
   );
 
-  const taxableSubtotal = Math.round((materialBaseTotal + siteFittingTotal + extraChargesTotal) * 100) / 100;
-  const { gstAmount, roundOff, grandTotal } = computeGstTotals(taxableSubtotal, gstRate, autoRoundOff);
+  const resolvedPos =
+    resolvePlaceOfSupply(customer?.shippingState || customer?.state, customer?.gstin) ||
+    resolvePlaceOfSupply(profile?.state, profile?.gstin) ||
+    '';
+  const treatment = explainSupplyTaxTreatment({
+    sellerGstin: profile?.gstin,
+    sellerState: profile?.state,
+    customerGstin: customer?.gstin,
+    shipToGstin: customer?.shippingGstin,
+    customerState: customer?.shippingState || customer?.state,
+    placeOfSupply: resolvedPos,
+    customerType: customer?.customerType,
+    taxpayerScheme: profile?.taxpayerScheme || 'regular',
+  });
+  const taxSnap = computeMultiRateInvoiceSummary({
+    items,
+    extraCharges,
+    billDiscountType,
+    billDiscountValue,
+    taxpayerScheme: profile?.taxpayerScheme || 'regular',
+    defaultGstRate: gstRate,
+    isIntraState: treatment.isIntraState,
+    supplyReason: treatment.supplyReason,
+    applyRoundOff: autoRoundOff,
+    profile,
+    placeOfSupply: resolvedPos,
+  });
+  const { taxableSubtotal, totalGst: gstAmount, cgstTotal, sgstTotal, igstTotal, roundOff, grandTotal } = taxSnap;
 
   return (
     <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 flex flex-col gap-5 mt-3">
@@ -150,6 +197,25 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
               <span className="font-mono font-bold text-emerald-700">Valid until {validUntilDate}</span>
             </div>
           )}
+          {onChangeSupplyNature && (
+            <div className="pt-2 border-t border-slate-200 flex flex-col gap-1">
+              <label className="text-[10.5px] font-bold uppercase text-slate-500">
+                GST Supply Nature Classification
+              </label>
+              <select
+                value={supplyNature}
+                onChange={(e) => onChangeSupplyNature(e.target.value as SupplyNature)}
+                className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+              >
+                <option value="composite_installation">Composite Supply: Goods + Installation (HSN 39252000)</option>
+                <option value="goods">Supply of Fabricated Windows/Doors Only (Goods)</option>
+                <option value="service">Pure Installation / Repair Service (SAC 9954xx)</option>
+              </select>
+            </div>
+          )}
+          <div className="text-[10.5px] text-slate-500 pt-1">
+            {treatment.supplyReason}
+          </div>
         </div>
 
         {/* Right Column: GST Calculation & Grand Total Ledger (IDENTICAL TO INVOICE) */}
@@ -234,24 +300,77 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
             );
           })}
 
+          {/* Item & Bill-Level Discounts */}
+          {taxSnap.itemDiscountTotal > 0 && (
+            <div className="flex justify-between items-center text-rose-700">
+              <span className="font-sans font-semibold">Item-Level Discounts:</span>
+              <span className="font-semibold">-{formatINR(taxSnap.itemDiscountTotal)}</span>
+            </div>
+          )}
+
+          {onChangeBillDiscount && (
+            <div className="flex justify-between items-center gap-2 text-slate-700">
+              <span className="font-sans font-medium text-slate-600">Bill-Level Discount:</span>
+              <div className="flex items-center gap-1">
+                <select
+                  value={billDiscountType}
+                  onChange={(e) => onChangeBillDiscount(e.target.value as DiscountType, billDiscountValue)}
+                  className="h-7 px-1.5 rounded border border-slate-300 bg-white text-[11px] font-bold text-slate-800"
+                >
+                  <option value="percent">%</option>
+                  <option value="amount">₹</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="0"
+                  value={billDiscountValue || ''}
+                  onChange={(e) => onChangeBillDiscount(billDiscountType, Math.max(0, Number(e.target.value) || 0))}
+                  className="w-20 h-7 px-2 rounded border border-slate-300 bg-white text-right font-mono text-xs font-bold text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+
+          {taxSnap.billDiscountAmount > 0 && (
+            <div className="flex justify-between items-center text-rose-700">
+              <span className="font-sans font-semibold">Bill Discount Applied:</span>
+              <span className="font-semibold">-{formatINR(taxSnap.billDiscountAmount)}</span>
+            </div>
+          )}
+
           {/* Subtotal */}
           <div className="flex justify-between items-center text-slate-800 pt-1.5 border-t border-slate-200">
             <span className="font-sans font-semibold text-slate-900">Taxable Subtotal:</span>
             <span className="font-bold text-slate-900">{formatINR(taxableSubtotal)}</span>
           </div>
 
-          <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans">CGST ({(gstRate / 2).toFixed(1)}% Central Tax):</span>
-            <span className="font-semibold text-slate-800">{formatINR(gstAmount / 2)}</span>
-          </div>
+          {taxSnap.supplyType === 'non_gst' ? (
+            <div className="flex justify-between items-center text-slate-500">
+              <span className="font-sans">GST ({taxSnap.documentType === 'bill_of_supply' ? 'Composition' : 'Non-GST'}):</span>
+              <span className="font-semibold text-slate-700">₹0.00</span>
+            </div>
+          ) : taxSnap.supplyType === 'inter' ? (
+            <div className="flex justify-between items-center text-slate-600">
+              <span className="font-sans">IGST (Inter-State):</span>
+              <span className="font-semibold text-slate-800">{formatINR(igstTotal)}</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex justify-between items-center text-slate-600">
+                <span className="font-sans">CGST (Central Tax):</span>
+                <span className="font-semibold text-slate-800">{formatINR(cgstTotal)}</span>
+              </div>
+              <div className="flex justify-between items-center text-slate-600">
+                <span className="font-sans">SGST (State Tax):</span>
+                <span className="font-semibold text-slate-800">{formatINR(sgstTotal)}</span>
+              </div>
+            </>
+          )}
 
           <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans">SGST ({(gstRate / 2).toFixed(1)}% State Tax):</span>
-            <span className="font-semibold text-slate-800">{formatINR(gstAmount / 2)}</span>
-          </div>
-
-          <div className="flex justify-between items-center text-slate-600">
-            <span className="font-sans font-semibold text-slate-700">Total {gstRate}% GST (CGST + SGST):</span>
+            <span className="font-sans font-semibold text-slate-700">Total GST:</span>
             <span className="font-bold text-slate-900">{formatINR(gstAmount)}</span>
           </div>
 
@@ -288,7 +407,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           </span>
         ) : (
           <span className="text-[11px] text-slate-400">
-            All prices include 18% GST calculation. Click action to proceed.
+            Multi-rate GST, item/bill discounts &amp; inclusive/exclusive pricing synced with GST Invoice engine.
           </span>
         )}
 

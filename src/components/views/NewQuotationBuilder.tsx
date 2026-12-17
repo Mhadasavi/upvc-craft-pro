@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   BusinessProfile,
   Customer,
+  DiscountType,
   ExtraCharge,
   ItemAccessories,
   MeasurementUnit,
@@ -15,6 +16,8 @@ import {
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
+  SupplyNature,
+  TaxCategory,
 } from '../../types';
 import { PRODUCT_TYPOLOGIES } from '../../data/initialData';
 import {
@@ -90,6 +93,9 @@ interface NewQuotationBuilderProps {
   initialStep?: 1 | 2 | 3;
   initialExtraCharges?: ExtraCharge[];
   initialAutoRoundOff?: boolean;
+  initialDiscountType?: DiscountType;
+  initialDiscountValue?: number;
+  initialSupplyNature?: SupplyNature;
   onUpdateCustomer: (customer: Customer) => void;
   onAddNewCustomer: (customer: Customer) => void;
   onUpdateCustomerRecord?: (customer: Customer) => void;
@@ -98,7 +104,18 @@ interface NewQuotationBuilderProps {
   onUpdateExtraCharges?: (charges: ExtraCharge[]) => void;
   onUpdateQuoteDate?: (date: string) => void;
   onUpdateValidUntil?: (validUntil: string) => void;
-  onSaveQuotation?: (status?: QuotationStatus, customDate?: string, customValidUntil?: string, extraCharges?: ExtraCharge[], autoRoundOff?: boolean) => void;
+  onSaveQuotation?: (
+    status?: QuotationStatus,
+    customDate?: string,
+    customValidUntil?: string,
+    extraCharges?: ExtraCharge[],
+    autoRoundOff?: boolean,
+    taxMeta?: {
+      discountType?: DiscountType;
+      discountValue?: number;
+      supplyNature?: SupplyNature;
+    }
+  ) => void;
   onSendWhatsApp: () => void;
   onFinalizeInvoice: (targetQuote?: Quotation) => void;
 }
@@ -122,6 +139,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   initialStep = 1,
   initialExtraCharges = [],
   initialAutoRoundOff = true,
+  initialDiscountType = 'percent',
+  initialDiscountValue = 0,
+  initialSupplyNature = 'composite_installation',
   onUpdateCustomer,
   onAddNewCustomer,
   onUpdateCustomerRecord,
@@ -183,14 +203,27 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     }
   }, [initialStep]);
 
-  // Extra charges state (Transportation, Crane, Scaffolding, Custom line items)
+  // Extra charges, discount & supply nature state
   const [extraCharges, setExtraCharges] = useState<ExtraCharge[]>(() => initialExtraCharges || []);
   const [autoRoundOff, setAutoRoundOff] = useState<boolean>(() => initialAutoRoundOff);
+  const [billDiscountType, setBillDiscountType] = useState<DiscountType>(() => initialDiscountType);
+  const [billDiscountValue, setBillDiscountValue] = useState<number>(() => initialDiscountValue);
+  const [supplyNature, setSupplyNature] = useState<SupplyNature>(() => initialSupplyNature);
+  const [selectedCatalogMeta, setSelectedCatalogMeta] = useState<RateSheetItem | undefined>(undefined);
   const [fittingRatePerSqFt, setFittingRatePerSqFt] = useState<number>(40);
 
   useEffect(() => {
     setAutoRoundOff(initialAutoRoundOff);
   }, [initialAutoRoundOff]);
+  useEffect(() => {
+    setBillDiscountType(initialDiscountType);
+  }, [initialDiscountType]);
+  useEffect(() => {
+    setBillDiscountValue(initialDiscountValue);
+  }, [initialDiscountValue]);
+  useEffect(() => {
+    setSupplyNature(initialSupplyNature);
+  }, [initialSupplyNature]);
 
   // Directly construct full quotation and trigger GST invoice conversion
   const handleFinalizeFromSummary = () => {
@@ -206,6 +239,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       customer,
       items,
       extraCharges,
+      discountType: billDiscountType,
+      discountValue: billDiscountValue || undefined,
+      supplyNature,
       autoRoundOff,
       status: 'invoiced',
     };
@@ -504,15 +540,21 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     costBreakdown,
   ]);
 
-  const handleSelectTypology = (typ: ProductTypologyMeta) => {
+  const handleSelectTypology = (typ: ProductTypologyMeta, catalogItem?: RateSheetItem) => {
     setTypologyId(typ.id);
     setProductName(typ.name);
     setTrackCount(typ.defaultTracks);
     setPanelCount(typ.defaultPanels);
-    const typRate = rateSheet.find((r) => r.typologyId === typ.id)?.baseRatePerSqFt ?? typ.baseRatePerSqFt;
+    setSelectedCatalogMeta(catalogItem);
+    const typRate = catalogItem?.baseRatePerSqFt ?? rateSheet.find((r) => r.typologyId === typ.id)?.baseRatePerSqFt ?? typ.baseRatePerSqFt;
     setCustomRatePerSqFt(typRate);
     if (!editingItemId) {
-      setPricingMode('auto');
+      if (catalogItem?.defaultPricingMode === 'fixed_unit') {
+        setPricingMode('fixed_unit');
+        setFixedUnitPrice(typRate);
+      } else {
+        setPricingMode(catalogItem?.defaultPricingMode || 'auto');
+      }
     }
 
     // Default opening direction based on typology
@@ -558,7 +600,23 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     if (rawWidth <= 0 || rawHeight <= 0 || quantity <= 0) return;
 
     const currentTypology = PRODUCT_TYPOLOGIES.find((t) => t.id === typologyId);
-    const category = currentTypology?.category || 'windows';
+    const catalogDefault = selectedCatalogMeta || rateSheet.find((r) => r.typologyId === typologyId);
+    const category = catalogDefault?.category || currentTypology?.category || 'windows';
+    const existingItemBeingEdited = editingItemId ? items.find((i) => i.id === editingItemId) : undefined;
+    const itemHsn = existingItemBeingEdited?.hsnCode || catalogDefault?.defaultHsnSac || hsnCode;
+    const itemTaxCategory: TaxCategory =
+      existingItemBeingEdited?.taxCategory ||
+      (profile.taxpayerScheme === 'composition'
+        ? 'exempt'
+        : profile.taxpayerScheme === 'unregistered'
+        ? 'non_gst'
+        : catalogDefault?.defaultTaxCategory || 'taxable');
+    const itemGstRate =
+      existingItemBeingEdited?.gstRate !== undefined
+        ? existingItemBeingEdited.gstRate
+        : itemTaxCategory === 'taxable'
+        ? (catalogDefault?.defaultGstRate ?? gstRate)
+        : 0;
 
     const newItem: QuotationItem = {
       id: editingItemId || `item-${Date.now()}`,
@@ -588,13 +646,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       fittingCostPerSqFt: accessories.siteFitting ? fittingRatePerSqFt : 0,
       meshCostPerSqFt: accessories.mosquitoMesh ? 35 : 0,
       subtotal: costBreakdown.subtotal,
-      gstAmount: costBreakdown.gstAmount,
+      gstAmount: Math.round(costBreakdown.subtotal * (itemGstRate / 100) * 100) / 100,
       itemTotal: costBreakdown.subtotal,
       trackCount,
       panelCount,
       openingDirection,
       profileSeries: '60mm Multi-Chamber Class A',
       reinforcementThickness: '1.2mm GI Galvanized',
+      hsnCode: itemHsn,
+      gstRate: itemGstRate,
+      taxCategory: itemTaxCategory,
+      taxPricingMode: existingItemBeingEdited?.taxPricingMode || 'exclusive',
+      discountType: existingItemBeingEdited?.discountType || 'percent',
+      discountValue: existingItemBeingEdited?.discountValue ?? 0,
+      uqc: existingItemBeingEdited?.uqc || catalogDefault?.uqc || (pricingMode === 'fixed_unit' ? 'NOS' : 'SQF'),
     };
 
     if (editingItemId) {
@@ -761,6 +826,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     if (editingItemId === itemId) {
       setEditingItemId(null);
     }
+  };
+
+  const handleUpdateItemTaxAndDiscount = (itemId: string, patch: Partial<QuotationItem>) => {
+    onUpdateItems(
+      items.map((item) => {
+        if (item.id !== itemId) return item;
+        const merged = { ...item, ...patch };
+        const effRate = merged.taxCategory === 'taxable' || !merged.taxCategory ? (merged.gstRate ?? gstRate) : 0;
+        return {
+          ...merged,
+          gstAmount: Math.round(merged.itemTotal * (effRate / 100) * 100) / 100,
+        };
+      })
+    );
   };
 
   return (
@@ -1486,6 +1565,40 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                         GSTIN: {customer.gstin}
                       </div>
                     )}
+                    {customer.deliverySites && customer.deliverySites.length > 0 && (
+                      <div className="mt-2 p-2 rounded-lg bg-emerald-50/70 border border-emerald-200 flex flex-col gap-1">
+                        <span className="text-[10.5px] font-bold text-emerald-900 uppercase">
+                          Project / Delivery Site ({customer.deliverySites.length} saved)
+                        </span>
+                        <select
+                          value={customer.selectedSiteId || ''}
+                          onChange={(e) => {
+                            const site = customer.deliverySites?.find((s) => s.id === e.target.value);
+                            if (site) {
+                              onUpdateCustomer({
+                                ...customer,
+                                selectedSiteId: site.id,
+                                sameAsBilling: false,
+                                shippingAddress: site.address,
+                                shippingCity: site.city,
+                                shippingState: site.state || customer.shippingState || customer.state,
+                                shippingPinCode: site.pinCode || customer.shippingPinCode,
+                                shippingGstin: site.gstin || customer.shippingGstin,
+                              });
+                            }
+                          }}
+                          className="h-8 px-2 rounded-lg border border-emerald-300 bg-white text-xs font-semibold text-slate-800"
+                        >
+                          <option value="">Select delivery site...</option>
+                          {customer.deliverySites.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label} — {s.city}
+                              {s.state ? `, ${s.state}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
 
                   {/* Primary Step 1 Action Button */}
@@ -1550,6 +1663,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           {/* Typology Visual Grid Selector */}
           <ProductSelector
             selectedTypologyId={typologyId}
+            rateSheet={rateSheet}
             onSelectTypology={handleSelectTypology}
           />
 
@@ -1638,10 +1752,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           <QuotationTable
             items={items}
             customer={customer}
+            defaultHsn={hsnCode}
+            defaultGstRate={gstRate}
             onEditItem={handleEditItem}
             onDuplicateItem={handleDuplicateItem}
             onDeleteItem={handleDeleteItem}
             onUpdateItemPrice={handleUpdateItemPrice}
+            onUpdateItemTaxAndDiscount={handleUpdateItemTaxAndDiscount}
             onOpenCutList={() => setIsCutListOpen(true)}
             onOpenPrintPreview={() => setIsPrintQuoteOpen(true)}
           />
@@ -1865,13 +1982,30 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           <SummaryBar
             items={items}
             customerName={customer.name}
+            customer={customer}
+            profile={profile}
             validUntilDate={currentValidUntil}
             extraCharges={extraCharges}
             gstRate={gstRate}
+            billDiscountType={billDiscountType}
+            billDiscountValue={billDiscountValue}
+            onChangeBillDiscount={(t, v) => {
+              setBillDiscountType(t);
+              setBillDiscountValue(v);
+            }}
+            supplyNature={supplyNature}
+            onChangeSupplyNature={setSupplyNature}
             autoRoundOff={autoRoundOff}
             onToggleRoundOff={setAutoRoundOff}
             onToggleWaiveFitting={handleToggleWaiveAllFitting}
-            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff)}
+            onSaveQuotation={() =>
+              onSaveQuotation &&
+              onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff, {
+                discountType: billDiscountType,
+                discountValue: billDiscountValue || undefined,
+                supplyNature,
+              })
+            }
             onSavePdf={() => setIsPrintQuoteOpen(true)}
             onSendWhatsApp={onSendWhatsApp}
             onFinalizeInvoice={handleFinalizeFromSummary}
@@ -2066,13 +2200,30 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           <SummaryBar
             items={items}
             customerName={customer.name}
+            customer={customer}
+            profile={profile}
             validUntilDate={currentValidUntil}
             extraCharges={extraCharges}
             gstRate={gstRate}
+            billDiscountType={billDiscountType}
+            billDiscountValue={billDiscountValue}
+            onChangeBillDiscount={(t, v) => {
+              setBillDiscountType(t);
+              setBillDiscountValue(v);
+            }}
+            supplyNature={supplyNature}
+            onChangeSupplyNature={setSupplyNature}
             autoRoundOff={autoRoundOff}
             onToggleRoundOff={setAutoRoundOff}
             onToggleWaiveFitting={handleToggleWaiveAllFitting}
-            onSaveQuotation={() => onSaveQuotation && onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff)}
+            onSaveQuotation={() =>
+              onSaveQuotation &&
+              onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff, {
+                discountType: billDiscountType,
+                discountValue: billDiscountValue || undefined,
+                supplyNature,
+              })
+            }
             onSavePdf={() => setIsPrintQuoteOpen(true)}
             onSendWhatsApp={onSendWhatsApp}
             onFinalizeInvoice={handleFinalizeFromSummary}
@@ -2153,6 +2304,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         items={items}
         profile={profile}
         extraCharges={extraCharges}
+        discountType={billDiscountType}
+        discountValue={billDiscountValue}
+        supplyNature={supplyNature}
         defaultTemplate={defaultPrintTemplate}
         gstRate={gstRate}
         hsnCode={hsnCode}

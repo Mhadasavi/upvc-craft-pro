@@ -12,12 +12,14 @@ import {
   Invoice,
   InvoiceSettings,
   MeasurementUnit,
+  PaymentMode,
   PaymentRecord,
   ProductCategory,
   ProductTypologyId,
   Quotation,
   QuotationItem,
   RateSheetItem,
+  SupplyNature,
   TaxCategory,
   TaxPricingMode,
 } from '../../types';
@@ -43,6 +45,7 @@ import {
   isoToDisplayDate,
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
+  isInvoiceEditLocked,
   resolveEInvoiceConfig,
   evaluateInvoiceEInvoiceApplicability,
   roundCurrency,
@@ -85,6 +88,7 @@ import {
   Package,
   Download,
   Loader2,
+  AlertCircle,
 } from 'lucide-react';
 
 type InvoiceDimensionUnit = 'in' | 'mm' | 'cm' | 'ft';
@@ -280,6 +284,19 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   );
   const [shippingState, setShippingState] = useState<string>(initialInvoice?.customer.shippingState || '');
   const [shippingPinCode, setShippingPinCode] = useState<string>(initialInvoice?.customer.shippingPinCode || '');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(initialInvoice?.customer.id || '');
+  const [isSezWithoutTax, setIsSezWithoutTax] = useState<boolean>(Boolean(initialInvoice?.isSezWithoutTax));
+  const [lutNumber, setLutNumber] = useState<string>(
+    initialInvoice?.lutNumber || initialInvoice?.customer.sezLutNumber || ''
+  );
+  const [supplyNature, setSupplyNature] = useState<SupplyNature>(
+    initialInvoice?.supplyNature || 'composite_installation'
+  );
+  const matchedCustomerForSites = customers.find((c) => c.id === selectedCustomerId) || initialInvoice?.customer;
+  const savedDeliverySites = matchedCustomerForSites?.deliverySites || [];
+  const editLockStatus = isEditMode
+    ? isInvoiceEditLocked(initialInvoice, invoiceSettings, businessProfile)
+    : { locked: false };
 
   // Source selection: From Quotation or Custom
   const [selectedQuoteId, setSelectedQuoteId] = useState<string>(() =>
@@ -390,7 +407,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // Payment states
   const [advanceAmount, setAdvanceAmount] = useState<number>(0);
-  const [paymentMode, setPaymentMode] = useState<'UPI' | 'NEFT' | 'Cash' | 'Cheque'>('UPI');
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>('UPI');
   const [transactionRef, setTransactionRef] = useState('');
 
   // New Custom item temporary inputs
@@ -398,6 +415,12 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemHsn, setNewItemHsn] = useState(hsnCode);
   const [newItemUnit, setNewItemUnit] = useState<InvoiceDimensionUnit>(defaultUnit || 'in');
+  const [newItemPricingMode, setNewItemPricingMode] = useState<import('../../types').PricingMode>('custom_sqft');
+  const [newItemGstRate, setNewItemGstRate] = useState<number>(gstRate);
+  const [newItemTaxCategory, setNewItemTaxCategory] = useState<TaxCategory>(
+    taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable'
+  );
+  const [newItemUqc, setNewItemUqc] = useState<string>('SQF');
   const [newItemWidth, setNewItemWidth] = useState('');
   const [newItemHeight, setNewItemHeight] = useState('');
   const [newItemQty, setNewItemQty] = useState('');
@@ -426,6 +449,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     if (!typologyOrCustom) {
       setNewItemDesc('');
       setNewItemRate('');
+      setNewItemHsn(hsnCode);
+      setNewItemPricingMode('custom_sqft');
+      setNewItemGstRate(gstRate);
+      setNewItemTaxCategory(taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable');
+      setNewItemUqc('SQF');
       return;
     }
     if (typologyOrCustom === '__custom__') {
@@ -436,6 +464,17 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     if (found) {
       setNewItemDesc(found.name);
       setNewItemRate(String(found.baseRatePerSqFt));
+      if (found.defaultHsnSac) setNewItemHsn(found.defaultHsnSac);
+      const effTaxCat =
+        taxpayerScheme === 'composition'
+          ? 'exempt'
+          : taxpayerScheme === 'unregistered'
+          ? 'non_gst'
+          : found.defaultTaxCategory || 'taxable';
+      setNewItemTaxCategory(effTaxCat);
+      setNewItemGstRate(effTaxCat === 'taxable' ? (found.defaultGstRate ?? gstRate) : 0);
+      setNewItemPricingMode(found.defaultPricingMode || 'custom_sqft');
+      setNewItemUqc(found.uqc || 'SQF');
     }
   };
 
@@ -579,14 +618,19 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     const hIn = hVal > 0 ? dimToInches(hVal, newItemUnit) : 60;
     const computedArea =
       wVal > 0 && hVal > 0 ? roundCurrency(calculateAreaSqFt(wIn, hIn) * qty) : 0;
-    const area =
-      isManualAreaOverride || computedArea <= 0
-        ? Math.max(0, parseFloat(newItemArea) || computedArea)
-        : computedArea;
+    const isFixedUnit = newItemPricingMode === 'fixed_unit';
+    const area = isFixedUnit
+      ? qty
+      : isManualAreaOverride || computedArea <= 0
+      ? Math.max(0, parseFloat(newItemArea) || computedArea || qty)
+      : computedArea;
     const rate = Math.max(0, parseFloat(newItemRate) || 0);
-    const itemAmount = roundCurrency(area * rate);
-    const dimsLabel =
-      wVal > 0 && hVal > 0 ? formatInvoiceDimensionText(wVal, hVal, newItemUnit) : 'Custom';
+    const itemAmount = isFixedUnit ? roundCurrency(qty * rate) : roundCurrency(area * rate);
+    const dimsLabel = isFixedUnit
+      ? `${qty} ${newItemUqc || 'NOS'}`
+      : wVal > 0 && hVal > 0
+      ? formatInvoiceDimensionText(wVal, hVal, newItemUnit)
+      : 'Custom';
     const matchedCatalog =
       selectedProductId && selectedProductId !== '__custom__'
         ? rateSheet.find((r) => r.typologyId === selectedProductId)
@@ -594,13 +638,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     const itemUnit: MeasurementUnit = newItemUnit === 'cm' ? 'mm' : newItemUnit;
     const rawW = wVal > 0 ? (newItemUnit === 'cm' ? Math.round(wVal * 10) : wVal) : 48;
     const rawH = hVal > 0 ? (newItemUnit === 'cm' ? Math.round(hVal * 10) : hVal) : 60;
+    const effRate = newItemTaxCategory === 'taxable' ? newItemGstRate : 0;
 
     const builtSource: QuotationItem = {
       id: `custom-item-${Date.now()}`,
       itemNumber: invoiceItems.length + 1,
       name: newItemDesc.trim(),
       locationTag: 'Site Billing',
-      typologyId: (matchedCatalog?.typologyId || '2track-sliding-win') as ProductTypologyId,
+      typologyId: (matchedCatalog?.typologyId || 'custom-upvc-product') as ProductTypologyId,
       category: (matchedCatalog?.category || 'windows') as ProductCategory,
       unit: itemUnit,
       rawWidth: rawW,
@@ -609,25 +654,27 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       heightInInches: hIn,
       quantity: qty,
       areaPerUnitSqFt: qty > 0 ? area / qty : area,
-      totalAreaSqFt: area,
-      glassPackage: 'Standard Spec',
+      totalAreaSqFt: isFixedUnit ? 0 : area,
+      glassPackage: isFixedUnit ? 'Standard Catalog / Service' : 'Standard Spec',
       profileBrand: 'Class A UPVC',
       colorFoil: 'white',
       accessories: {
-        heavyDutyRollers: true,
-        crescentLock: true,
+        heavyDutyRollers: !isFixedUnit,
+        crescentLock: !isFixedUnit,
         mosquitoMesh: false,
-        siteFitting: true,
-        steelReinforcement: true,
+        siteFitting: !isFixedUnit,
+        steelReinforcement: !isFixedUnit,
         georgianBars: false,
         exhaustFanCutout: false,
       },
-      ratePerSqFt: rate,
+      pricingMode: newItemPricingMode,
+      fixedUnitPrice: isFixedUnit ? rate : undefined,
+      ratePerSqFt: isFixedUnit ? 0 : rate,
       hardwareCostPerUnit: 0,
       fittingCostPerSqFt: 0,
       meshCostPerSqFt: 0,
       subtotal: itemAmount,
-      gstAmount: Math.round(itemAmount * (gstRate / 100) * 100) / 100,
+      gstAmount: Math.round(itemAmount * (effRate / 100) * 100) / 100,
       itemTotal: itemAmount,
       trackCount: 2,
       panelCount: 2,
@@ -635,11 +682,12 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       profileSeries: '60mm Series',
       reinforcementThickness: '1.2mm GI',
       hsnCode: newItemHsn.trim() || hsnCode,
-      gstRate,
-      taxCategory: taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable',
+      gstRate: effRate,
+      taxCategory: newItemTaxCategory,
       taxPricingMode: 'exclusive',
       discountType: 'percent',
       discountValue: 0,
+      uqc: newItemUqc || matchedCatalog?.uqc || (isFixedUnit ? 'NOS' : 'SQF'),
     };
 
     setInvoiceItems((prev) => [
@@ -650,10 +698,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         hsnCode: builtSource.hsnCode || hsnCode,
         dimensions: dimsLabel,
         quantity: qty,
-        areaSqFt: area,
+        areaSqFt: isFixedUnit ? qty : area,
         ratePerSqFt: rate,
         amount: itemAmount,
-        gstRate,
+        gstRate: effRate,
         taxCategory: builtSource.taxCategory || 'taxable',
         taxPricingMode: 'exclusive',
         discountType: 'percent',
@@ -664,6 +712,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     setSelectedProductId('');
     setNewItemDesc('');
     setNewItemHsn(hsnCode);
+    setNewItemPricingMode('custom_sqft');
+    setNewItemGstRate(gstRate);
+    setNewItemTaxCategory(taxpayerScheme === 'composition' ? 'exempt' : taxpayerScheme === 'unregistered' ? 'non_gst' : 'taxable');
+    setNewItemUqc('SQF');
     setNewItemWidth('');
     setNewItemHeight('');
     setNewItemQty('');
@@ -822,6 +874,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     placeOfSupply: resolvedPlaceOfSupply,
     customerType: resolvedCustomerType,
     taxpayerScheme,
+    isSezWithoutTax: (resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && isSezWithoutTax,
   });
   const isInterState = supplyTreatment.supplyType === 'inter';
   const taxSnapshot = computeMultiRateInvoiceSummary({
@@ -839,6 +892,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     taxpayerScheme,
     defaultGstRate: gstRate,
     isIntraState: supplyTreatment.isIntraState,
+    isSezWithoutTax: (resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && isSezWithoutTax,
     supplyReason: supplyTreatment.supplyReason,
     applyRoundOff: autoRoundOff,
     profile: businessProfile,
@@ -907,6 +961,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     discountType: billDiscountType,
     discountValue: billDiscountValue || undefined,
     documentType: taxSnapshot.documentType,
+    supplyNature,
+    isSezWithoutTax: (resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && isSezWithoutTax,
+    lutNumber: lutNumber.trim().toUpperCase() || undefined,
     taxSnapshot,
     customer: {
       id: initialInvoice?.customer.id || `cust-${Date.now()}`,
@@ -995,6 +1052,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // Submit and create/update invoice (as Draft or Official Issued Document)
   const handleGenerateInvoice = (saveAsDraft = false) => {
+    if (editLockStatus.locked) {
+      alert(editLockStatus.reason || 'This issued invoice is locked by CA Audit Policy.');
+      return;
+    }
     if (!customerName.trim()) {
       setFormError('Please enter the customer / buyer name.');
       alert('Please enter the customer / buyer name.');
@@ -1071,7 +1132,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
     const effectiveShipGst = (!sameAsBilling ? shipToGstin : gstinInput).trim().toUpperCase() || undefined;
     const cust: Customer = {
-      id: initialInvoice?.customer.id || `cust-${Date.now()}`,
+      id: selectedCustomerId || initialInvoice?.customer.id || `cust-${Date.now()}`,
       name: customerName,
       companyName: companyName || undefined,
       mobile: customerMobile,
@@ -1086,6 +1147,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       shippingPinCode: shippingPinCode.replace(/\D/g, '').slice(0, 6) || undefined,
       shippingGstin: effectiveShipGst,
       sameAsBilling,
+      deliverySites: matchedCustomerForSites?.deliverySites,
+      openingBalance: matchedCustomerForSites?.openingBalance,
+      creditLimit: matchedCustomerForSites?.creditLimit,
+      paymentTermsDays: matchedCustomerForSites?.paymentTermsDays,
+      sezLutNumber: lutNumber.trim().toUpperCase() || matchedCustomerForSites?.sezLutNumber,
     };
 
     const builtItems: QuotationItem[] = invoiceItems.map((item, idx) => {
@@ -1195,6 +1261,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         discountType: billDiscountType,
         discountValue: billDiscountValue || undefined,
         documentType: taxSnapshot.documentType,
+        supplyNature,
+        isSezWithoutTax: (resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && isSezWithoutTax,
+        lutNumber: lutNumber.trim().toUpperCase() || undefined,
         isDraft: saveAsDraft,
         issuedAt: saveAsDraft ? undefined : initialInvoice.issuedAt || new Date().toISOString(),
         taxSnapshot,
@@ -1263,6 +1332,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       discountType: billDiscountType,
       discountValue: billDiscountValue || undefined,
       documentType: taxSnapshot.documentType,
+      supplyNature,
+      isSezWithoutTax: (resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && isSezWithoutTax,
+      lutNumber: lutNumber.trim().toUpperCase() || undefined,
       isDraft: saveAsDraft,
       issuedAt: saveAsDraft ? undefined : new Date().toISOString(),
       taxSnapshot,
@@ -1289,6 +1361,23 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   return (
     <div className="flex flex-col w-full pb-10">
       {/* Top Action & Status Ribbon (matches Quotation Builder) */}
+      {editLockStatus.locked && (
+        <div className="mx-6 mt-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              <strong>Issued Invoice Locked (A7 Audit Policy):</strong> {editLockStatus.reason}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateToInvoices}
+            className="px-3 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold text-[11px] cursor-pointer"
+          >
+            Back to Invoices
+          </button>
+        </div>
+      )}
       <div className="bg-slate-900 text-white px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -1714,15 +1803,28 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       if (!custId) return;
                       const c = customers.find((x) => x.id === custId);
                       if (c) {
+                        setSelectedCustomerId(c.id);
                         setCustomerName(c.name);
                         setCompanyName(c.companyName || '');
                         setCustomerMobile(c.mobile);
                         setCustomerAddress(c.address);
                         setCustomerCity(c.city || '');
-                        if (c.shippingAddress) setShippingAddress(c.shippingAddress);
-                        if (c.shippingCity) setShippingCity(c.shippingCity);
-                        setShippingState(c.shippingState || '');
-                        setSameAsBilling(c.sameAsBilling !== false);
+                        const defaultSite = c.deliverySites?.find((s) => s.isDefault) || c.deliverySites?.[0];
+                        if (defaultSite) {
+                          setSameAsBilling(false);
+                          setShippingAddress(defaultSite.address);
+                          setShippingCity(defaultSite.city);
+                          setShippingState(defaultSite.state || c.shippingState || c.state || '');
+                          setShippingPinCode(defaultSite.pinCode || c.shippingPinCode || '');
+                          if (defaultSite.gstin) setShipToGstin(defaultSite.gstin);
+                        } else {
+                          if (c.shippingAddress) setShippingAddress(c.shippingAddress);
+                          if (c.shippingCity) setShippingCity(c.shippingCity);
+                          setShippingState(c.shippingState || c.state || '');
+                          setShippingPinCode(c.shippingPinCode || '');
+                          setSameAsBilling(c.sameAsBilling !== false);
+                        }
+                        if (c.sezLutNumber) setLutNumber(c.sezLutNumber);
                         setPlaceOfSupply('');
                         if (c.customerType) {
                           setCustomerTypeInput(c.customerType);
@@ -1817,6 +1919,28 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       <option value="export">Export Customer (IGST)</option>
                     </select>
                   </div>
+                  {(resolvedCustomerType === 'sez' || resolvedCustomerType === 'export') && (
+                    <div className="mt-2 p-2.5 rounded-lg bg-purple-50 border border-purple-200 flex flex-col gap-2 text-[11px]">
+                      <label className="inline-flex items-center gap-2 font-bold text-purple-900 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSezWithoutTax}
+                          onChange={(e) => setIsSezWithoutTax(e.target.checked)}
+                          className="rounded border-purple-300 text-purple-700"
+                        />
+                        <span>Supply Under LUT / Bond (0% IGST Without Payment of Tax)</span>
+                      </label>
+                      {isSezWithoutTax && (
+                        <input
+                          type="text"
+                          placeholder="Optional LUT ARN / Bond Reference (e.g. AD090426001234Z)"
+                          value={lutNumber}
+                          onChange={(e) => setLutNumber(e.target.value.toUpperCase())}
+                          className="h-7 px-2 rounded border border-purple-300 bg-white font-mono uppercase text-slate-900"
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {gstStructure && (
@@ -1953,6 +2077,32 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <Truck className="w-4 h-4 text-blue-700" />
                         <span>Shipping Address (Consignee / Delivery Site)</span>
                       </span>
+                      {savedDeliverySites.length > 0 && (
+                        <select
+                          defaultValue=""
+                          onChange={(e) => {
+                            const site = savedDeliverySites.find((s) => s.id === e.target.value);
+                            if (site) {
+                              setSameAsBilling(false);
+                              setShippingAddress(site.address);
+                              setShippingCity(site.city);
+                              setShippingState(site.state || '');
+                              setShippingPinCode(site.pinCode || '');
+                              if (site.gstin) setShipToGstin(site.gstin);
+                              setPlaceOfSupply('');
+                            }
+                          }}
+                          className="h-7 px-2 rounded-md border border-emerald-300 bg-emerald-50 text-emerald-900 font-semibold text-[11px]"
+                        >
+                          <option value="">Load Saved Site ({savedDeliverySites.length})...</option>
+                          {savedDeliverySites.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.label} — {s.city}
+                              {s.state ? `, ${s.state}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <label className="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md border border-blue-200 select-none transition-colors">
                         <input
                           type="checkbox"
@@ -2585,7 +2735,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <optgroup key={cat} label={catLabels[cat]}>
                           {catItems.map((prod) => (
                             <option key={prod.id} value={prod.typologyId}>
-                              {prod.name} (₹{prod.baseRatePerSqFt}/sq.ft)
+                              {prod.sku ? `[${prod.sku}] ` : ''}{prod.name} (₹{prod.baseRatePerSqFt}/{prod.defaultPricingMode === 'fixed_unit' ? (prod.uqc || 'unit') : 'sq.ft'})
                             </option>
                           ))}
                         </optgroup>
@@ -2698,24 +2848,40 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
                 <div className="sm:col-span-2">
                   <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
-                    Total Sq.Ft
+                    {newItemPricingMode === 'fixed_unit' ? `Pricing (Fixed / ${newItemUqc})` : 'Total Sq.Ft'}
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="Auto Sq.Ft"
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
-                    value={newItemArea}
-                    onChange={(e) => {
-                      setIsManualAreaOverride(true);
-                      setNewItemArea(e.target.value);
-                    }}
-                  />
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewItemPricingMode((m) => (m === 'fixed_unit' ? 'custom_sqft' : 'fixed_unit'))
+                      }
+                      className="h-9 px-2 rounded-lg border border-slate-300 bg-white text-[10.5px] font-bold text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+                      title="Toggle Per Sq.Ft vs Fixed Unit pricing"
+                    >
+                      {newItemPricingMode === 'fixed_unit' ? 'Fixed' : 'Sq.Ft'}
+                    </button>
+                    {newItemPricingMode !== 'fixed_unit' && (
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Auto Sq.Ft"
+                        className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                        value={newItemArea}
+                        onChange={(e) => {
+                          setIsManualAreaOverride(true);
+                          setNewItemArea(e.target.value);
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">Rate (₹/sq.ft)</label>
+                  <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
+                    Rate (₹/{newItemPricingMode === 'fixed_unit' ? newItemUqc : 'sq.ft'})
+                  </label>
                   <input
                     type="number"
                     min="0"
@@ -3416,6 +3582,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                           <option value="NEFT">NEFT / RTGS</option>
                           <option value="Cash">Cash at Workshop</option>
                           <option value="Cheque">Bank Cheque</option>
+                          <option value="Card">Debit / Credit Card (POS)</option>
                         </select>
                       </div>
                       <div>

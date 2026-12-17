@@ -6,6 +6,8 @@ import {
   BusinessProfile,
   CreditDebitNote,
   Customer,
+  CustomerReceipt,
+  DiscountType,
   ExtraCharge,
   Invoice,
   PaymentRecord,
@@ -15,6 +17,8 @@ import {
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
+  SupplyNature,
+  Vendor,
 } from './types';
 import {
   DEFAULT_PROFILE_BRANDS,
@@ -29,6 +33,7 @@ import {
   computeGstTotals,
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
+  hydrateRateSheetCatalog,
   roundCurrency,
   generateWhatsAppMessage,
   getNextQuotationNumber,
@@ -53,6 +58,8 @@ import {
   dbDeleteNote,
   dbDeletePurchase,
   dbDeleteQuotation,
+  dbDeleteReceipt,
+  dbDeleteVendor,
   dbFetchAppSettings,
   dbFetchBusinessProfile,
   dbFetchCustomers,
@@ -61,6 +68,8 @@ import {
   dbFetchPurchases,
   dbFetchQuotations,
   dbFetchRateSheet,
+  dbFetchReceipts,
+  dbFetchVendors,
   dbSaveAppSettings,
   dbSaveBusinessProfile,
   dbSaveCustomer,
@@ -69,6 +78,8 @@ import {
   dbSavePurchase,
   dbSaveQuotation,
   dbSaveRateSheet,
+  dbSaveReceipt,
+  dbSaveVendor,
   dbUpdateQuotationStatus,
 } from './services/supabaseService';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
@@ -221,6 +232,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [purchases, setPurchases] = useState<PurchaseEntry[]>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.PURCHASES, user.id), [])
   );
+  const [vendors, setVendors] = useState<Vendor[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.VENDORS, user.id), [])
+  );
+  const [customerReceipts, setCustomerReceipts] = useState<CustomerReceipt[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.RECEIPTS, user.id), [])
+  );
   const [creditDebitNotes, setCreditDebitNotes] = useState<CreditDebitNote[]>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.NOTES, user.id), [])
   );
@@ -233,9 +250,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       getScopedKey(STORAGE_KEYS.RATE_SHEET, user.id),
       INITIAL_RATE_SHEET
     );
-    const existingIds = new Set(saved.map((r) => r.typologyId));
-    const missing = INITIAL_RATE_SHEET.filter((item) => !existingIds.has(item.typologyId));
-    return missing.length > 0 ? [...saved, ...missing] : saved;
+    return hydrateRateSheetCatalog(saved, INITIAL_RATE_SHEET);
   });
 
   // Hydrate tenant data from Supabase Cloud when configured
@@ -278,16 +293,27 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       });
 
     (async () => {
-      const [cloudSettings, cloudRates, cloudCustomers, cloudQuotes, cloudInvoices, cloudPurchases, cloudNotes] =
-        await Promise.all([
-          dbFetchAppSettings(user.id),
-          dbFetchRateSheet(user.id),
-          dbFetchCustomers(user.id),
-          dbFetchQuotations(user.id),
-          dbFetchInvoices(user.id),
-          dbFetchPurchases(user.id),
-          dbFetchNotes(user.id),
-        ]);
+      const [
+        cloudSettings,
+        cloudRates,
+        cloudCustomers,
+        cloudQuotes,
+        cloudInvoices,
+        cloudPurchases,
+        cloudNotes,
+        cloudVendors,
+        cloudReceipts,
+      ] = await Promise.all([
+        dbFetchAppSettings(user.id),
+        dbFetchRateSheet(user.id),
+        dbFetchCustomers(user.id),
+        dbFetchQuotations(user.id),
+        dbFetchInvoices(user.id),
+        dbFetchPurchases(user.id),
+        dbFetchNotes(user.id),
+        dbFetchVendors(user.id),
+        dbFetchReceipts(user.id),
+      ]);
 
       if (!active) return;
       completed = true;
@@ -323,9 +349,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       }
 
       if (cloudRates && cloudRates.length > 0) {
-        const existingIds = new Set(cloudRates.map((r) => r.typologyId));
-        const missing = INITIAL_RATE_SHEET.filter((item) => !existingIds.has(item.typologyId));
-        setRateSheet(missing.length > 0 ? [...cloudRates, ...missing] : cloudRates);
+        setRateSheet(hydrateRateSheetCatalog(cloudRates, INITIAL_RATE_SHEET));
       } else {
         dbSaveRateSheet(user.id, INITIAL_RATE_SHEET);
       }
@@ -340,6 +364,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (cloudInvoices !== null) setInvoices(cloudInvoices);
       if (cloudPurchases !== null) setPurchases(cloudPurchases);
       if (cloudNotes !== null) setCreditDebitNotes(cloudNotes);
+      if (cloudVendors !== null) setVendors(cloudVendors);
+      if (cloudReceipts !== null) setCustomerReceipts(cloudReceipts);
     })();
 
     return () => {
@@ -362,6 +388,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.PURCHASES, user.id), purchases);
   }, [purchases, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.VENDORS, user.id), vendors);
+  }, [vendors, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.RECEIPTS, user.id), customerReceipts);
+  }, [customerReceipts, user.id]);
 
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.NOTES, user.id), creditDebitNotes);
@@ -414,6 +448,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   // Active step for quotation builder (Step 1: Customer Details, Step 2: Product CAD Studio, Step 3: Review)
   const [builderStep, setBuilderStep] = useState<1 | 2 | 3>(1);
   const [activeAutoRoundOff, setActiveAutoRoundOff] = useState<boolean>(true);
+  const [activeDiscountType, setActiveDiscountType] = useState<DiscountType>('percent');
+  const [activeDiscountValue, setActiveDiscountValue] = useState<number>(0);
+  const [activeSupplyNature, setActiveSupplyNature] = useState<SupplyNature>('composite_installation');
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
 
   const handleUpdateAppSettings = (newSettings: AppSettings) => {
@@ -644,9 +681,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       placeOfSupply: resolvedPos || undefined,
       reverseCharge: false,
       roundOff: roundOffToUse,
-      discountType: validQuote?.discountType,
-      discountValue: validQuote?.discountValue,
+      discountType: validQuote?.discountType ?? activeDiscountType,
+      discountValue: (validQuote?.discountValue ?? activeDiscountValue) || undefined,
       documentType: summarySnap.documentType,
+      supplyNature: validQuote?.supplyNature ?? activeSupplyNature,
+      isSezWithoutTax: Boolean(customerToUse.sezLutNumber),
+      lutNumber: customerToUse.sezLutNumber || undefined,
       isDraft: false,
       issuedAt: new Date().toISOString(),
       taxSnapshot: summarySnap,
@@ -686,6 +726,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           extraCharges: extraChargesToUse.length > 0 ? [...extraChargesToUse] : undefined,
           autoRoundOff: applyRoundOffToUse,
           roundOff: roundOffToUse,
+          discountType: activeDiscountType,
+          discountValue: activeDiscountValue || undefined,
+          supplyNature: activeSupplyNature,
           status: 'invoiced',
         };
         if (useCloud) dbSaveQuotation(user.id, savedQuote, gstRate);
@@ -758,6 +801,54 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       })
     );
     showToast(`Payment of ₹${payment.amount.toLocaleString('en-IN')} recorded successfully!`);
+  };
+
+  // Multi-invoice Customer Receipt Allocation (A6)
+  const handleAddCustomerReceipt = (receipt: CustomerReceipt) => {
+    setCustomerReceipts((prev) => [receipt, ...prev]);
+    if (useCloud) dbSaveReceipt(user.id, receipt);
+
+    if (receipt.allocations.length > 0) {
+      const allocMap = new Map(receipt.allocations.map((a) => [a.invoiceId, a.amount]));
+      setInvoices((prev) =>
+        prev.map((inv) => {
+          const allocAmt = allocMap.get(inv.id);
+          if (!allocAmt || allocAmt <= 0) return inv;
+          const payment: PaymentRecord = {
+            id: `pay-${receipt.id}-${inv.id}`,
+            date: receipt.date,
+            amount: roundCurrency(allocAmt),
+            mode: receipt.mode,
+            refNo: receipt.refNo,
+            receiptNumber: receipt.receiptNumber,
+            receiptBatchId: receipt.id,
+            isServiceAdvance: receipt.isServiceAdvance,
+            serviceGstRate: receipt.serviceGstRate,
+            notes: receipt.notes || `Receipt ${receipt.receiptNumber}`,
+          };
+          const newReceived = roundCurrency(inv.advanceReceived + payment.amount);
+          const newBalance = Math.max(0, roundCurrency(inv.totalAmount - newReceived));
+          const newStatus = newBalance <= 0 ? 'paid' : 'partially_paid';
+          const updated: Invoice = {
+            ...inv,
+            advanceReceived: newReceived,
+            balanceDue: newBalance,
+            status: newStatus,
+            payments: [...inv.payments, payment],
+          };
+          if (useCloud) dbSaveInvoice(user.id, updated);
+          return updated;
+        })
+      );
+    }
+    appendAuditLog(
+      'receipt',
+      receipt.id,
+      receipt.receiptNumber,
+      'Recorded Customer Receipt',
+      `${receipt.customerName} • ₹${receipt.totalAmount.toLocaleString('en-IN')} (${receipt.allocations.length} invoices${receipt.unappliedAmount > 0 ? `, ₹${receipt.unappliedAmount} unapplied` : ''})`
+    );
+    showToast(`Receipt ${receipt.receiptNumber} (₹${receipt.totalAmount.toLocaleString('en-IN')}) recorded!`);
   };
 
   // Delete payment from invoice
@@ -882,6 +973,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setQuotations(loadFromStorage(getScopedKey(STORAGE_KEYS.QUOTATIONS, user.id), []));
     setInvoices(loadFromStorage(getScopedKey(STORAGE_KEYS.INVOICES, user.id), []));
     setPurchases(loadFromStorage(getScopedKey(STORAGE_KEYS.PURCHASES, user.id), []));
+    setVendors(loadFromStorage(getScopedKey(STORAGE_KEYS.VENDORS, user.id), []));
+    setCustomerReceipts(loadFromStorage(getScopedKey(STORAGE_KEYS.RECEIPTS, user.id), []));
     setCreditDebitNotes(loadFromStorage(getScopedKey(STORAGE_KEYS.NOTES, user.id), []));
     setCustomers(loadFromStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), []));
     setBusinessProfile(loadFromStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), createInitialProfileForUser(user)));
@@ -910,6 +1003,21 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setPurchases((prev) => prev.filter((p) => p.id !== id));
     if (useCloud) dbDeletePurchase(user.id, id);
     showToast('Purchase bill removed.');
+  };
+
+  const handleSaveVendor = (vendor: Vendor) => {
+    setVendors((prev) => {
+      const exists = prev.some((v) => v.id === vendor.id);
+      return exists ? prev.map((v) => (v.id === vendor.id ? vendor : v)) : [vendor, ...prev];
+    });
+    if (useCloud) dbSaveVendor(user.id, vendor);
+    showToast(`Supplier "${vendor.companyName || vendor.name}" saved!`);
+  };
+
+  const handleDeleteVendor = (vendorId: string) => {
+    setVendors((prev) => prev.filter((v) => v.id !== vendorId));
+    if (useCloud) dbDeleteVendor(user.id, vendorId);
+    showToast('Supplier removed from directory.');
   };
 
   // Delete invoice
@@ -951,6 +1059,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setQuotationItems([...quote.items]);
     setActiveExtraCharges(quote.extraCharges ? [...quote.extraCharges] : []);
     setActiveAutoRoundOff(Boolean(quote.autoRoundOff));
+    setActiveDiscountType(quote.discountType || 'percent');
+    setActiveDiscountValue(quote.discountValue || 0);
+    setActiveSupplyNature(quote.supplyNature || 'composite_installation');
     setBuilderStep(2); // Since customer is already attached to this quotation, open studio directly
     setActiveTab('new-quotation');
     showToast(`Loaded ${quote.quoteNumber} in Live CAD Estimator`);
@@ -967,6 +1078,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setQuotationItems([]); // Empty items list by default
     setActiveExtraCharges([]);
     setActiveAutoRoundOff(true);
+    setActiveDiscountType('percent');
+    setActiveDiscountValue(0);
+    setActiveSupplyNature('composite_installation');
     setBuilderStep(1); // Explicitly open Step 1: Ask for customer details!
     setActiveTab('new-quotation');
     showToast(`Started New Quotation #${nextNumber} (Step 1: Customer Details)`);
@@ -1015,7 +1129,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     customDate?: string,
     customValidUntil?: string,
     extraCharges?: ExtraCharge[],
-    autoRoundOffArg?: boolean
+    autoRoundOffArg?: boolean,
+    taxMeta?: {
+      discountType?: DiscountType;
+      discountValue?: number;
+      supplyNature?: SupplyNature;
+    }
   ) => {
     hasUserEditedQuotesRef.current = true;
     if (!currentCustomer || !currentCustomer.name || !currentCustomer.name.trim()) {
@@ -1056,6 +1175,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         extraCharges: chargesToSave,
         autoRoundOff: applyRoundOffToSave,
         roundOff: roundOffToSave,
+        discountType: taxMeta?.discountType ?? activeDiscountType,
+        discountValue: (taxMeta?.discountValue ?? activeDiscountValue) || undefined,
+        supplyNature: taxMeta?.supplyNature ?? activeSupplyNature,
         status: status || quotations[existingIndex].status,
       };
       updatedQuotes = quotations.map((q, idx) => (idx === existingIndex ? updated : q));
@@ -1082,6 +1204,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         extraCharges: chargesToSave,
         autoRoundOff: applyRoundOffToSave,
         roundOff: roundOffToSave,
+        discountType: taxMeta?.discountType ?? activeDiscountType,
+        discountValue: (taxMeta?.discountValue ?? activeDiscountValue) || undefined,
+        supplyNature: taxMeta?.supplyNature ?? activeSupplyNature,
         status: status,
         notes: appSettings.quotation.defaultNotes || `Standard fabrication quote with ${appSettings.invoice.defaultGstRate ?? 18}% GST.`,
         deliveryTimeline: appSettings.quotation.defaultDeliveryTimeline || '10 to 14 Working Days',
@@ -1308,6 +1433,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               initialStep={builderStep}
               initialExtraCharges={activeExtraCharges}
               initialAutoRoundOff={activeAutoRoundOff}
+              initialDiscountType={activeDiscountType}
+              initialDiscountValue={activeDiscountValue}
+              initialSupplyNature={activeSupplyNature}
               onUpdateCustomer={setCurrentCustomer}
               onAddNewCustomer={handleAddNewCustomer}
               onUpdateCustomerRecord={handleUpdateCustomer}
@@ -1430,6 +1558,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               initialSelectedInvoiceId={focusedInvoiceId}
               onClearInitialSelectedInvoice={() => setFocusedInvoiceId(null)}
               onAddPayment={handleAddPayment}
+              onAddCustomerReceipt={handleAddCustomerReceipt}
+              receipts={customerReceipts}
+              customers={customers}
               onDeletePayment={handleDeletePayment}
               onUpdateInvoice={handleUpdateInvoice}
               onCancelInvoice={handleCancelInvoice}
@@ -1453,6 +1584,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             <ReportsView
               invoices={invoices}
               purchases={purchases}
+              vendors={vendors}
+              customers={customers}
+              receipts={customerReceipts}
               notes={creditDebitNotes}
               auditLogs={auditLogs}
               businessProfile={businessProfile}
@@ -1461,6 +1595,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onAddPurchase={handleAddPurchase}
               onUpdatePurchase={handleUpdatePurchase}
               onDeletePurchase={handleDeletePurchase}
+              onSaveVendor={handleSaveVendor}
+              onDeleteVendor={handleDeleteVendor}
             />
           )}
 
@@ -1490,9 +1626,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                       : nextSettings.invoice.eInvoiceEnabled ?? prev.eInvoiceEnabled;
                   const nextScheme = nextSettings.invoice.taxpayerScheme ?? prev.taxpayerScheme;
                   const nextCfg = nextSettings.invoice.eInvoiceConfig ?? prev.eInvoiceConfig;
+                  const nextEditPolicy = nextSettings.invoice.invoiceEditPolicy ?? prev.invoiceEditPolicy;
+                  const nextLockDate = nextSettings.invoice.periodLockDate ?? prev.periodLockDate;
                   if (
                     nextScheme === prev.taxpayerScheme &&
                     nextEnabled === prev.eInvoiceEnabled &&
+                    nextEditPolicy === prev.invoiceEditPolicy &&
+                    nextLockDate === prev.periodLockDate &&
                     JSON.stringify(nextCfg) === JSON.stringify(prev.eInvoiceConfig)
                   ) {
                     return prev;
@@ -1502,6 +1642,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                     taxpayerScheme: nextScheme,
                     eInvoiceEnabled: nextEnabled,
                     eInvoiceConfig: nextCfg,
+                    invoiceEditPolicy: nextEditPolicy,
+                    periodLockDate: nextLockDate,
                   };
                   if (useCloud) {
                     void dbSaveBusinessProfile(user.id, synced);
@@ -1530,6 +1672,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           customer={quoteToPrint.customer}
           items={quoteToPrint.items}
           extraCharges={quoteToPrint.extraCharges}
+          discountType={quoteToPrint.discountType}
+          discountValue={quoteToPrint.discountValue}
+          supplyNature={quoteToPrint.supplyNature}
           profile={businessProfile}
           defaultTemplate={appSettings.quotation.defaultTemplate}
           gstRate={appSettings.invoice.defaultGstRate}

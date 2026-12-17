@@ -3,9 +3,16 @@ import {
   AuditEvent,
   BusinessProfile,
   CreditDebitNote,
+  Customer,
+  CustomerReceipt,
+  Gstr2bStatus,
   Invoice,
+  PaymentMode,
   PurchaseCategory,
   PurchaseEntry,
+  PurchaseLineItem,
+  Vendor,
+  VendorPaymentRecord,
 } from '../../types';
 import { formatINR, roundCurrency } from '../../utils/calculations';
 import { COMMON_HSN_CODES, parseGstinStructure, PLACE_OF_SUPPLY_OPTIONS, resolvePlaceOfSupply } from '../../utils/gstLookup';
@@ -29,7 +36,11 @@ import {
   isDateInRange,
   ReportPeriodPreset,
 } from '../../utils/caReports';
-import { printDocument } from '../../utils/printDocument';
+import {
+  buildDocumentFilename,
+  generateReceiptVoucherHtml,
+  printDocument,
+} from '../../utils/printDocument';
 import { downloadPdfFile, generatePdfFileFromHtml } from '../../utils/pdfShare';
 import {
   FileSpreadsheet,
@@ -51,6 +62,9 @@ import {
 interface ReportsViewProps {
   invoices: Invoice[];
   purchases: PurchaseEntry[];
+  vendors?: Vendor[];
+  customers?: Customer[];
+  receipts?: CustomerReceipt[];
   notes?: CreditDebitNote[];
   auditLogs?: AuditEvent[];
   businessProfile: BusinessProfile;
@@ -59,6 +73,8 @@ interface ReportsViewProps {
   onAddPurchase: (entry: PurchaseEntry) => void;
   onUpdatePurchase: (entry: PurchaseEntry) => void;
   onDeletePurchase: (id: string) => void;
+  onSaveVendor?: (vendor: Vendor) => void;
+  onDeleteVendor?: (vendorId: string) => void;
 }
 
 type ReportTab = 'gstr1' | 'hsn' | 'purchases' | 'receipts' | 'notes_ewb';
@@ -75,6 +91,9 @@ const PURCHASE_CATEGORIES: PurchaseCategory[] = [
 export const ReportsView: React.FC<ReportsViewProps> = ({
   invoices,
   purchases,
+  vendors = [],
+  customers = [],
+  receipts = [],
   notes = [],
   auditLogs = [],
   businessProfile,
@@ -83,6 +102,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onAddPurchase,
   onUpdatePurchase,
   onDeletePurchase,
+  onSaveVendor,
+  onDeleteVendor,
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('gstr1');
   const [periodPreset, setPeriodPreset] = useState<ReportPeriodPreset>('fy');
@@ -106,6 +127,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [taxableInput, setTaxableInput] = useState('');
   const [purchaseGstRate, setPurchaseGstRate] = useState<number>(18);
   const [itcEligible, setItcEligible] = useState<boolean>(true);
+  const [gstr2bStatus, setGstr2bStatus] = useState<Gstr2bStatus>('pending_verification');
+  const [selectedVendorId, setSelectedVendorId] = useState<string>('');
+  const [saveVendorToMaster, setSaveVendorToMaster] = useState<boolean>(true);
+  const [isMultiLinePurchase, setIsMultiLinePurchase] = useState<boolean>(false);
+  const [purchaseLineItems, setPurchaseLineItems] = useState<PurchaseLineItem[]>([]);
+  const [payingPurchase, setPayingPurchase] = useState<PurchaseEntry | null>(null);
+  const [vendorPayAmount, setVendorPayAmount] = useState<number>(0);
+  const [vendorPayMode, setVendorPayMode] = useState<PaymentMode>('NEFT');
+  const [vendorPayRef, setVendorPayRef] = useState('');
+  const [showVendorsPanel, setShowVendorsPanel] = useState(false);
   const [purchaseNotes, setPurchaseNotes] = useState('');
 
   const range = useMemo(
@@ -139,8 +170,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
 
   const receivableRows = useMemo(
-    () => buildPartyReceivableRows(filteredInvoices),
-    [filteredInvoices]
+    () => buildPartyReceivableRows(filteredInvoices, customers, receipts),
+    [filteredInvoices, customers, receipts]
   );
 
   const rateWiseRows = useMemo(() => buildRateWiseGstRows(salesRows), [salesRows]);
@@ -184,16 +215,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
 
   const eligiblePurchases = filteredPurchases.filter((p) => p.itcEligible);
+  const matched2bPurchases = eligiblePurchases.filter((p) => p.gstr2bStatus === 'matched_2b');
   const inTaxable = roundCurrency(filteredPurchases.reduce((s, p) => s + p.taxableAmount, 0));
   const inCgst = roundCurrency(eligiblePurchases.reduce((s, p) => s + p.cgst, 0));
   const inSgst = roundCurrency(eligiblePurchases.reduce((s, p) => s + p.sgst, 0));
   const inIgst = roundCurrency(eligiblePurchases.reduce((s, p) => s + p.igst, 0));
   const inItcTotal = roundCurrency(inCgst + inSgst + inIgst);
+  const matched2bItcTotal = roundCurrency(
+    matched2bPurchases.reduce((s, p) => s + p.cgst + p.sgst + p.igst, 0)
+  );
+  const totalVendorPayables = roundCurrency(
+    filteredPurchases.reduce((s, p) => s + Math.max(0, roundCurrency(p.totalAmount - (p.paidAmount || 0))), 0)
+  );
 
   const netCgst = roundCurrency(outCgst - inCgst);
   const netSgst = roundCurrency(outSgst - inSgst);
   const netIgst = roundCurrency(outIgst - inIgst);
   const netGstPayable = roundCurrency(netCgst + netSgst + netIgst);
+  const netGstPayableMatched2b = roundCurrency(outTaxTotal - matched2bItcTotal);
 
   const totalCollected = roundCurrency(receiptRows.reduce((s, r) => s + r.amount, 0));
   const totalBalanceDue = roundCurrency(receivableRows.reduce((s, r) => s + r.balanceDue, 0));
@@ -222,12 +261,40 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     (shopStateCode && effectiveVendorCode && shopStateCode !== effectiveVendorCode) ||
       (!effectiveVendorCode && shopStateName && effectiveVendorState && shopStateName !== effectiveVendorState)
   );
-  const previewPurchaseTax = roundCurrency((purchaseNumericTaxable * purchaseGstRate) / 100);
+  const previewPurchaseTax = isMultiLinePurchase
+    ? roundCurrency(purchaseLineItems.reduce((s, l) => s + l.cgst + l.sgst + l.igst, 0))
+    : roundCurrency((purchaseNumericTaxable * purchaseGstRate) / 100);
   const previewHalfTax = roundCurrency(previewPurchaseTax / 2);
-  const previewCgst = isPurchaseInterState ? 0 : previewHalfTax;
-  const previewSgst = isPurchaseInterState ? 0 : roundCurrency(previewPurchaseTax - previewHalfTax);
-  const previewIgst = isPurchaseInterState ? previewPurchaseTax : 0;
-  const previewPurchaseTotal = roundCurrency(purchaseNumericTaxable + previewPurchaseTax);
+  const previewCgst = isMultiLinePurchase
+    ? roundCurrency(purchaseLineItems.reduce((s, l) => s + l.cgst, 0))
+    : isPurchaseInterState
+    ? 0
+    : previewHalfTax;
+  const previewSgst = isMultiLinePurchase
+    ? roundCurrency(purchaseLineItems.reduce((s, l) => s + l.sgst, 0))
+    : isPurchaseInterState
+    ? 0
+    : roundCurrency(previewPurchaseTax - previewHalfTax);
+  const previewIgst = isMultiLinePurchase
+    ? roundCurrency(purchaseLineItems.reduce((s, l) => s + l.igst, 0))
+    : isPurchaseInterState
+    ? previewPurchaseTax
+    : 0;
+  const effectivePurchaseTaxable = isMultiLinePurchase
+    ? roundCurrency(purchaseLineItems.reduce((s, l) => s + l.taxableAmount, 0))
+    : roundCurrency(purchaseNumericTaxable);
+  const previewPurchaseTotal = roundCurrency(effectivePurchaseTaxable + previewPurchaseTax);
+
+  const recomputeLineTaxes = (line: PurchaseLineItem, interState: boolean): PurchaseLineItem => {
+    const tax = roundCurrency((line.taxableAmount * line.gstRate) / 100);
+    const half = roundCurrency(tax / 2);
+    return {
+      ...line,
+      cgst: interState ? 0 : half,
+      sgst: interState ? 0 : roundCurrency(tax - half),
+      igst: interState ? tax : 0,
+    };
+  };
 
   const resetPurchaseForm = () => {
     setEditingPurchaseId(null);
@@ -235,12 +302,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setBillDate(new Date().toISOString().split('T')[0]);
     setVendorName('');
     setVendorGstin('');
+    setSelectedVendorId('');
     setPurchasePos(resolvePlaceOfSupply(businessProfile.state, businessProfile.gstin));
     setPurchaseHsn('39162099');
     setPurchaseCategory('Profiles & Extrusions');
     setTaxableInput('');
     setPurchaseGstRate(18);
     setItcEligible(true);
+    setGstr2bStatus('pending_verification');
+    setIsMultiLinePurchase(false);
+    setPurchaseLineItems([]);
     setPurchaseNotes('');
     setShowPurchaseForm(false);
   };
@@ -251,44 +322,87 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setBillDate(entry.billDate);
     setVendorName(entry.vendorName);
     setVendorGstin(entry.vendorGstin || '');
+    setSelectedVendorId(entry.vendorId || '');
     setPurchasePos(entry.placeOfSupply || '');
     setPurchaseHsn(entry.hsnCode);
     setPurchaseCategory(entry.category);
     setTaxableInput(String(entry.taxableAmount));
     setPurchaseGstRate(entry.gstRate);
     setItcEligible(entry.itcEligible);
+    setGstr2bStatus(entry.gstr2bStatus || 'pending_verification');
+    if (entry.items && entry.items.length > 0) {
+      setIsMultiLinePurchase(true);
+      setPurchaseLineItems(entry.items);
+    } else {
+      setIsMultiLinePurchase(false);
+      setPurchaseLineItems([]);
+    }
     setPurchaseNotes(entry.notes || '');
     setShowPurchaseForm(true);
   };
 
   const handleSavePurchase = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!vendorName.trim() || !billNumber.trim() || purchaseNumericTaxable <= 0) {
+    if (!vendorName.trim() || !billNumber.trim() || effectivePurchaseTaxable <= 0) {
       alert('Please enter Vendor Name, Bill Number, and Taxable Amount greater than 0.');
       return;
     }
+
+    const existingPurchase = editingPurchaseId ? purchases.find((p) => p.id === editingPurchaseId) : undefined;
+    let resolvedVendorId = selectedVendorId || existingPurchase?.vendorId;
+    if (!resolvedVendorId && saveVendorToMaster && onSaveVendor) {
+      const existingVendor = vendors.find(
+        (v) =>
+          (vendorGstin.trim() && v.gstin === vendorGstin.trim().toUpperCase()) ||
+          v.name.toLowerCase() === vendorName.trim().toLowerCase()
+      );
+      if (existingVendor) {
+        resolvedVendorId = existingVendor.id;
+      } else {
+        resolvedVendorId = `vnd-${Date.now()}`;
+        onSaveVendor({
+          id: resolvedVendorId,
+          name: vendorName.trim(),
+          gstin: vendorGstin.trim().toUpperCase() || undefined,
+          state: purchasePos.replace(/\s*\(\d{2}\)\s*$/, '').trim() || undefined,
+        });
+      }
+    }
+
+    const effectiveEligible = gstr2bStatus === 'ineligible_17_5' ? false : itcEligible;
+    const paidAmt = roundCurrency(existingPurchase?.paidAmount || 0);
+    const payStatus: PurchaseEntry['paymentStatus'] =
+      paidAmt >= previewPurchaseTotal ? 'paid' : paidAmt > 0 ? 'partially_paid' : 'unpaid';
 
     const entry: PurchaseEntry = {
       id: editingPurchaseId || `pur-${Date.now()}`,
       billNumber: billNumber.trim().toUpperCase(),
       billDate,
+      vendorId: resolvedVendorId,
       vendorName: vendorName.trim(),
       vendorGstin: vendorGstin.trim().toUpperCase() || undefined,
       placeOfSupply:
         purchasePos.trim() ||
         resolvePlaceOfSupply(businessProfile.state, vendorGstin || businessProfile.gstin) ||
         undefined,
-      hsnCode: purchaseHsn.trim() || '39162099',
+      hsnCode: isMultiLinePurchase
+        ? purchaseLineItems[0]?.hsnCode || purchaseHsn.trim() || '39162099'
+        : purchaseHsn.trim() || '39162099',
       category: purchaseCategory,
-      taxableAmount: roundCurrency(purchaseNumericTaxable),
+      items: isMultiLinePurchase && purchaseLineItems.length > 0 ? purchaseLineItems : undefined,
+      taxableAmount: effectivePurchaseTaxable,
       gstRate: purchaseGstRate,
       cgst: previewCgst,
       sgst: previewSgst,
       igst: previewIgst,
       totalAmount: previewPurchaseTotal,
-      itcEligible,
+      itcEligible: effectiveEligible,
+      gstr2bStatus,
+      paidAmount: paidAmt,
+      paymentStatus: payStatus,
+      payments: existingPurchase?.payments,
       notes: purchaseNotes.trim() || undefined,
-      createdAt: new Date().toISOString(),
+      createdAt: existingPurchase?.createdAt || new Date().toISOString(),
     };
 
     if (editingPurchaseId) {
@@ -297,6 +411,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       onAddPurchase(entry);
     }
     resetPurchaseForm();
+  };
+
+  const handleRecordVendorPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingPurchase) return;
+    const amt = roundCurrency(vendorPayAmount);
+    const due = Math.max(0, roundCurrency(payingPurchase.totalAmount - (payingPurchase.paidAmount || 0)));
+    if (amt <= 0 || amt > due) return;
+    const payment: VendorPaymentRecord = {
+      id: `vpay-${Date.now()}`,
+      date: new Date().toISOString().split('T')[0],
+      amount: amt,
+      mode: vendorPayMode,
+      refNo: vendorPayRef.trim() || `${vendorPayMode}-${Date.now().toString().slice(-6)}`,
+    };
+    const nextPaid = roundCurrency((payingPurchase.paidAmount || 0) + amt);
+    onUpdatePurchase({
+      ...payingPurchase,
+      paidAmount: nextPaid,
+      paymentStatus: nextPaid >= payingPurchase.totalAmount ? 'paid' : 'partially_paid',
+      payments: [...(payingPurchase.payments || []), payment],
+    });
+    setPayingPurchase(null);
+    setVendorPayRef('');
   };
 
   const handlePrintAuditSummary = () => {
@@ -729,8 +867,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* ==================== TAB 3: PURCHASE / INPUT ITC LEDGER ==================== */}
       {activeTab === 'purchases' && (
         <div className="flex flex-col gap-5">
-          {/* GSTR-3B Reconciliation Banner */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          {/* GSTR-3B Reconciliation Banner: Books ITC vs Claimable GSTR-2B ITC */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 grid grid-cols-1 md:grid-cols-5 gap-3.5 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <span className="text-[10.5px] font-bold uppercase text-slate-500 block">Output GST (Sales)</span>
               <span className="font-mono text-base font-extrabold text-slate-900">{formatINR(outTaxTotal)}</span>
@@ -739,18 +877,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </span>
             </div>
             <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-              <span className="text-[10.5px] font-bold uppercase text-emerald-700 block">Eligible Input ITC</span>
+              <span className="text-[10.5px] font-bold uppercase text-emerald-700 block">Books ITC (All Recorded)</span>
               <span className="font-mono text-base font-extrabold text-emerald-800">{formatINR(inItcTotal)}</span>
               <span className="text-[10.5px] text-emerald-700 block mt-0.5">
-                C: {formatINR(inCgst)} | S: {formatINR(inSgst)} | I: {formatINR(inIgst)}
+                Claimable 2B: <strong>{formatINR(matched2bItcTotal)}</strong>
               </span>
             </div>
             <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-              <span className="text-[10.5px] font-bold uppercase text-amber-800 block">Net GST Payable</span>
+              <span className="text-[10.5px] font-bold uppercase text-amber-800 block">Net Payable (Books vs 2B)</span>
               <span className="font-mono text-base font-extrabold text-amber-900">{formatINR(netGstPayable)}</span>
               <span className="text-[10.5px] text-amber-800 block mt-0.5">
-                C: {formatINR(netCgst)} | S: {formatINR(netSgst)} | I: {formatINR(netIgst)}
+                Per GSTR-2B: <strong>{formatINR(netGstPayableMatched2b)}</strong>
               </span>
+            </div>
+            <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
+              <span className="text-[10.5px] font-bold uppercase text-rose-800 block">Vendor Payables Due</span>
+              <span className="font-mono text-base font-extrabold text-rose-900">{formatINR(totalVendorPayables)}</span>
+              <button
+                type="button"
+                onClick={() => setShowVendorsPanel((v) => !v)}
+                className="text-[10.5px] font-bold text-rose-700 hover:underline mt-0.5 cursor-pointer"
+              >
+                {showVendorsPanel ? 'Hide Vendors' : `Manage Suppliers (${vendors.length})`}
+              </button>
             </div>
             <div className="flex flex-col justify-center gap-2">
               <button
@@ -762,7 +911,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Add Vendor Purchase Bill</span>
+                <span>Add Purchase Bill</span>
               </button>
               <button
                 type="button"
@@ -774,6 +923,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </button>
             </div>
           </div>
+
+          {showVendorsPanel && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 text-xs flex flex-col gap-3">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <h4 className="font-bold text-slate-900">Supplier / Vendor Directory ({vendors.length})</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowVendorsPanel(false)}
+                  className="text-slate-500 hover:text-slate-800 font-bold"
+                >
+                  Close
+                </button>
+              </div>
+              {vendors.length === 0 ? (
+                <p className="text-slate-400">Vendors added in Purchase Bills are saved here automatically.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {vendors.map((v) => (
+                    <div key={v.id} className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 truncate">{v.companyName || v.name}</div>
+                        <div className="font-mono text-[10.5px] text-slate-500">{v.gstin || 'Unregistered'} {v.state ? `• ${v.state}` : ''}</div>
+                      </div>
+                      {onDeleteVendor && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteVendor(v.id)}
+                          className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                          title="Delete supplier"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Add / Edit Vendor Purchase Bill Form */}
           {showPurchaseForm && (
@@ -797,7 +985,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Vendor / Supplier Name *</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-slate-700">Vendor / Supplier Name *</label>
+                    {vendors.length > 0 && (
+                      <select
+                        value={selectedVendorId}
+                        onChange={(e) => {
+                          const v = vendors.find((x) => x.id === e.target.value);
+                          setSelectedVendorId(e.target.value);
+                          if (v) {
+                            setVendorName(v.companyName || v.name);
+                            if (v.gstin) {
+                              setVendorGstin(v.gstin);
+                              const pos = resolvePlaceOfSupply(v.state, v.gstin);
+                              if (pos) setPurchasePos(pos);
+                            } else if (v.state) {
+                              setPurchasePos(v.state);
+                            }
+                          }
+                        }}
+                        className="h-5 px-1 rounded border border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-700"
+                      >
+                        <option value="">Pick Saved...</option>
+                        {vendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.companyName || v.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <input
                     type="text"
                     required
@@ -928,32 +1145,263 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 font-semibold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isMultiLinePurchase}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsMultiLinePurchase(checked);
+                        if (checked && purchaseLineItems.length === 0) {
+                          setPurchaseLineItems([
+                            recomputeLineTaxes(
+                              {
+                                id: `pli-${Date.now()}`,
+                                description: purchaseCategory,
+                                hsnCode: purchaseHsn || '39162099',
+                                category: purchaseCategory,
+                                taxableAmount: purchaseNumericTaxable || 0,
+                                gstRate: purchaseGstRate,
+                                cgst: previewCgst,
+                                sgst: previewSgst,
+                                igst: previewIgst,
+                                itcEligible,
+                              },
+                              isPurchaseInterState
+                            ),
+                          ]);
+                        }
+                      }}
+                      className="rounded text-blue-600"
+                    />
+                    <span>Multi-Line Bill (Mixed HSN / GST Rates)</span>
+                  </label>
+
+                  <select
+                    value={gstr2bStatus}
+                    onChange={(e) => {
+                      const val = e.target.value as Gstr2bStatus;
+                      setGstr2bStatus(val);
+                      if (val === 'ineligible_17_5') setItcEligible(false);
+                      else if (val === 'matched_2b') setItcEligible(true);
+                    }}
+                    className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-800"
+                    title="GSTR-2B Reconciliation Status"
+                  >
+                    <option value="pending_verification">GSTR-2B: Pending Verification</option>
+                    <option value="matched_2b">GSTR-2B: Matched (Eligible ITC)</option>
+                    <option value="mismatch_missing">GSTR-2B: Mismatch / Missing (Hold)</option>
+                    <option value="ineligible_17_5">GSTR-2B: Ineligible u/s 17(5)</option>
+                  </select>
+
+                  <label className="flex items-center gap-1.5 font-semibold text-slate-800 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={itcEligible}
                       onChange={(e) => setItcEligible(e.target.checked)}
                       className="rounded text-emerald-600 focus:ring-emerald-500"
                     />
-                    <span>Eligible for Input Tax Credit (ITC)</span>
+                    <span>ITC Eligible</span>
                   </label>
-                  <span className="font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded">
-                    {isPurchaseInterState
-                      ? `IGST: ${formatINR(previewIgst)}`
-                      : `CGST: ${formatINR(previewCgst)} + SGST: ${formatINR(previewSgst)}`}{' '}
-                    • Bill Total: <strong>{formatINR(previewPurchaseTotal)}</strong>
-                  </span>
                 </div>
-
-                <button
-                  type="submit"
-                  className="h-9 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{editingPurchaseId ? 'Update Purchase Bill' : 'Save Purchase Bill'}</span>
-                </button>
               </div>
+
+              {isMultiLinePurchase && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-700 text-[11px] uppercase">
+                      Mixed HSN / Rate Bill Line Items ({purchaseLineItems.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPurchaseLineItems((prev) => [
+                          ...prev,
+                          recomputeLineTaxes(
+                            {
+                              id: `pli-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                              description: 'Extrusion / Hardware / Glass',
+                              hsnCode: '39162099',
+                              category: 'Profiles & Extrusions',
+                              taxableAmount: 0,
+                              gstRate: 18,
+                              cgst: 0,
+                              sgst: 0,
+                              igst: 0,
+                              itcEligible: true,
+                            },
+                            isPurchaseInterState
+                          ),
+                        ])
+                      }
+                      className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      + Add Line Row
+                    </button>
+                  </div>
+                  {purchaseLineItems.map((line) => (
+                    <div key={line.id} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        placeholder="Item / Material Description"
+                        value={line.description}
+                        onChange={(e) =>
+                          setPurchaseLineItems((prev) =>
+                            prev.map((x) => (x.id === line.id ? { ...x, description: e.target.value } : x))
+                          )
+                        }
+                        className="sm:col-span-4 h-8 px-2 rounded border border-slate-300 bg-white text-slate-900"
+                      />
+                      <input
+                        type="text"
+                        placeholder="HSN"
+                        maxLength={8}
+                        value={line.hsnCode}
+                        onChange={(e) =>
+                          setPurchaseLineItems((prev) =>
+                            prev.map((x) => (x.id === line.id ? { ...x, hsnCode: e.target.value } : x))
+                          )
+                        }
+                        className="sm:col-span-2 h-8 px-2 rounded border border-slate-300 bg-white font-mono text-slate-900"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Taxable ₹"
+                        value={line.taxableAmount || ''}
+                        onChange={(e) => {
+                          const amt = Math.max(0, Number(e.target.value) || 0);
+                          setPurchaseLineItems((prev) =>
+                            prev.map((x) =>
+                              x.id === line.id ? recomputeLineTaxes({ ...x, taxableAmount: amt }, isPurchaseInterState) : x
+                            )
+                          );
+                        }}
+                        className="sm:col-span-3 h-8 px-2 rounded border border-slate-300 bg-white font-mono text-slate-900 text-right"
+                      />
+                      <select
+                        value={line.gstRate}
+                        onChange={(e) => {
+                          const rate = Number(e.target.value) || 0;
+                          setPurchaseLineItems((prev) =>
+                            prev.map((x) =>
+                              x.id === line.id ? recomputeLineTaxes({ ...x, gstRate: rate }, isPurchaseInterState) : x
+                            )
+                          );
+                        }}
+                        className="sm:col-span-2 h-8 px-1.5 rounded border border-slate-300 bg-white font-mono text-slate-900"
+                      >
+                        <option value={0}>0%</option>
+                        <option value={5}>5%</option>
+                        <option value={12}>12%</option>
+                        <option value={18}>18%</option>
+                        <option value={28}>28%</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setPurchaseLineItems((prev) => prev.filter((x) => x.id !== line.id))}
+                        className="sm:col-span-1 h-8 flex items-center justify-center text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <span className="font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded">
+                  Taxable: <strong>{formatINR(effectivePurchaseTaxable)}</strong> •{' '}
+                  {isPurchaseInterState
+                    ? `IGST: ${formatINR(previewIgst)}`
+                    : `CGST: ${formatINR(previewCgst)} + SGST: ${formatINR(previewSgst)}`}{' '}
+                  • Bill Total: <strong>{formatINR(previewPurchaseTotal)}</strong>
+                </span>
+
+                <div className="flex items-center gap-3">
+                  {!selectedVendorId && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={saveVendorToMaster}
+                        onChange={(e) => setSaveVendorToMaster(e.target.checked)}
+                        className="rounded"
+                      />
+                      <span>Save vendor</span>
+                    </label>
+                  )}
+                  <button
+                    type="submit"
+                    className="h-9 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{editingPurchaseId ? 'Update Purchase Bill' : 'Save Purchase Bill'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {payingPurchase && (
+            <form onSubmit={handleRecordVendorPayment} className="bg-amber-50/70 rounded-2xl border border-amber-300 p-4 text-xs flex flex-wrap items-end gap-3">
+              <div className="flex-1 min-w-[200px]">
+                <div className="font-bold text-amber-950">
+                  Pay Supplier: {payingPurchase.vendorName} ({payingPurchase.billNumber})
+                </div>
+                <div className="text-[11px] text-amber-800">
+                  Due: {formatINR(Math.max(0, roundCurrency(payingPurchase.totalAmount - (payingPurchase.paidAmount || 0))))}
+                </div>
+              </div>
+              <div>
+                <label className="font-bold block mb-1">Amount (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max={Math.max(0, roundCurrency(payingPurchase.totalAmount - (payingPurchase.paidAmount || 0)))}
+                  value={vendorPayAmount || ''}
+                  onChange={(e) => setVendorPayAmount(Number(e.target.value))}
+                  className="w-32 h-8 px-2 rounded border border-slate-300 bg-white font-mono font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="font-bold block mb-1">Mode</label>
+                <select
+                  value={vendorPayMode}
+                  onChange={(e) => setVendorPayMode(e.target.value as PaymentMode)}
+                  className="h-8 px-2 rounded border border-slate-300 bg-white font-bold text-slate-900"
+                >
+                  <option value="NEFT">NEFT / RTGS</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Cheque">Cheque</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Card</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold block mb-1">UTR / Ref</label>
+                <input
+                  type="text"
+                  placeholder="Optional UTR"
+                  value={vendorPayRef}
+                  onChange={(e) => setVendorPayRef(e.target.value)}
+                  className="w-32 h-8 px-2 rounded border border-slate-300 bg-white font-mono text-slate-900"
+                />
+              </div>
+              <button
+                type="submit"
+                className="h-8 px-4 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold cursor-pointer"
+              >
+                Save Payment
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayingPurchase(null)}
+                className="h-8 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
             </form>
           )}
 
@@ -973,22 +1421,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <th className="py-3 px-3 text-right">SGST</th>
                     <th className="py-3 px-3 text-right">IGST</th>
                     <th className="py-3 px-3 text-right">Total</th>
-                    <th className="py-3 px-3 text-center">ITC</th>
+                    <th className="py-3 px-3 text-center">GSTR-2B / ITC</th>
+                    <th className="py-3 px-3 text-center">Payable Status</th>
                     <th className="py-3 px-3 text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredPurchases.length === 0 ? (
                     <tr>
-                      <td colSpan={12} className="py-10 text-center text-slate-400">
-                        No vendor purchase / ITC bills recorded for {range.label}. Click &quot;Add Vendor Purchase Bill&quot; above.
+                      <td colSpan={13} className="py-10 text-center text-slate-400">
+                        No vendor purchase / ITC bills recorded for {range.label}. Click &quot;Add Purchase Bill&quot; above.
                       </td>
                     </tr>
                   ) : (
-                    filteredPurchases.map((p) => (
+                    filteredPurchases.map((p) => {
+                      const paidAmt = roundCurrency(p.paidAmount || 0);
+                      const dueAmt = Math.max(0, roundCurrency(p.totalAmount - paidAmt));
+                      const reco = p.gstr2bStatus || 'pending_verification';
+                      return (
                       <tr key={p.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 font-mono whitespace-nowrap">{p.billDate}</td>
-                        <td className="py-2.5 px-3 font-mono font-bold text-blue-700">{p.billNumber}</td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-blue-700">
+                          {p.billNumber}
+                          {p.items && p.items.length > 1 && (
+                            <span className="ml-1 text-[9.5px] bg-blue-50 text-blue-700 px-1 rounded">
+                              {p.items.length} lines
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2.5 px-3 font-semibold text-slate-900">
                           <div>{p.vendorName}</div>
                           <div className="text-[10px] text-slate-500">{p.category}</div>
@@ -1003,15 +1463,48 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           {formatINR(p.totalAmount)}
                         </td>
                         <td className="py-2.5 px-3 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              p.itcEligible
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-red-100 text-red-700'
+                          <select
+                            value={reco}
+                            onChange={(e) => {
+                              const next2b = e.target.value as Gstr2bStatus;
+                              onUpdatePurchase({
+                                ...p,
+                                gstr2bStatus: next2b,
+                                itcEligible: next2b === 'ineligible_17_5' ? false : next2b === 'matched_2b' ? true : p.itcEligible,
+                              });
+                            }}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                              reco === 'matched_2b'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : reco === 'mismatch_missing' || reco === 'ineligible_17_5'
+                                ? 'bg-red-100 text-red-700 border-red-300'
+                                : 'bg-amber-50 text-amber-800 border-amber-300'
                             }`}
                           >
-                            {p.itcEligible ? 'Eligible' : 'Blocked'}
-                          </span>
+                            <option value="pending_verification">Pending 2B</option>
+                            <option value="matched_2b">Matched 2B ✓</option>
+                            <option value="mismatch_missing">Missing in 2B</option>
+                            <option value="ineligible_17_5">Blocked 17(5)</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {dueAmt <= 0 ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                              PAID
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPayingPurchase(p);
+                                setVendorPayAmount(dueAmt);
+                              }}
+                              className="px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[10px] cursor-pointer"
+                              title="Record supplier payment"
+                            >
+                              Due {formatINR(dueAmt)} • Pay
+                            </button>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <div className="flex items-center justify-center gap-1">
@@ -1034,7 +1527,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );})
                   )}
                 </tbody>
               </table>
@@ -1071,12 +1564,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <th className="py-2.5 px-3">Party</th>
                     <th className="py-2.5 px-3">Mode</th>
                     <th className="py-2.5 px-3 text-right">Amount</th>
+                    <th className="py-2.5 px-2 text-center">Voucher</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {receiptRows.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
                         No receipts recorded in {range.label}.
                       </td>
                     </tr>
@@ -1089,6 +1583,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <td className="py-2.5 px-3 font-mono">{r.mode}</td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
                           {formatINR(r.amount)}
+                        </td>
+                        <td className="py-2.5 px-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const html = generateReceiptVoucherHtml(
+                                {
+                                  id: r.paymentId,
+                                  receiptNumber: `RCT-${r.invoiceNumber}`,
+                                  date: r.paymentDate,
+                                  customerId: '',
+                                  customerName: r.customerName,
+                                  totalAmount: r.amount,
+                                  mode: (r.mode as PaymentMode) || 'UPI',
+                                  refNo: r.refNo,
+                                  allocations: [
+                                    { invoiceId: r.paymentId, invoiceNumber: r.invoiceNumber, amount: r.amount },
+                                  ],
+                                  unappliedAmount: 0,
+                                  notes: r.notes,
+                                },
+                                businessProfile
+                              );
+                              printDocument(html, buildDocumentFilename(r.customerName, `Receipt_${r.invoiceNumber}`));
+                            }}
+                            className="p-1 text-slate-400 hover:text-blue-700 cursor-pointer"
+                            title="Print Receipt Voucher PDF"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -1139,7 +1663,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <tr key={r.key} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3">
                           <div className="font-semibold text-slate-900">{r.customerName}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{r.gstin}</div>
+                          <div className="font-mono text-[10px] text-slate-500">
+                            {r.gstin}
+                            {r.openingBalance !== 0 ? ` • Op: ${formatINR(r.openingBalance)}` : ''}
+                            {r.creditLimit && r.balanceDue > r.creditLimit ? (
+                              <span className="ml-1 text-red-600 font-bold"> • Over Limit ({formatINR(r.creditLimit)})</span>
+                            ) : ''}
+                          </div>
                         </td>
                         <td className="py-2.5 px-2 text-center font-mono">{r.invoiceCount}</td>
                         <td className="py-2.5 px-2 text-right font-mono">{formatINR(r.totalBilled)}</td>

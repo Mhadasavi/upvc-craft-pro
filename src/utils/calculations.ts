@@ -1,6 +1,7 @@
 import {
   BusinessProfile,
   CreditDebitNote,
+  CustomerReceipt,
   CustomerType,
   DimensionDisplayMode,
   DiscountType,
@@ -14,6 +15,7 @@ import {
   MeasurementUnit,
   PricingMode,
   QuotationItem,
+  RateSheetItem,
   TaxCategory,
   TaxPricingMode,
   TaxpayerScheme,
@@ -836,6 +838,7 @@ export function explainSupplyTaxTreatment(params: {
   placeOfSupply?: string;
   customerType?: CustomerType;
   taxpayerScheme?: TaxpayerScheme;
+  isSezWithoutTax?: boolean;
 }): {
   isIntraState: boolean;
   supplyType: 'intra' | 'inter' | 'non_gst';
@@ -860,10 +863,13 @@ export function explainSupplyTaxTreatment(params: {
     return {
       isIntraState: false,
       supplyType: 'inter',
-      supplyReason:
-        params.customerType === 'sez'
-          ? 'IGST applies because supply to an SEZ unit/developer is treated as inter-state.'
-          : 'IGST applies for export supply.',
+      supplyReason: params.isSezWithoutTax
+        ? params.customerType === 'sez'
+          ? 'SEZ supply under LUT / Bond — 0% IGST without payment of tax.'
+          : 'Export supply under LUT / Bond — 0% IGST without payment of tax.'
+        : params.customerType === 'sez'
+        ? 'IGST applies because supply to an SEZ unit/developer is treated as inter-state.'
+        : 'IGST applies for export supply.',
     };
   }
 
@@ -933,6 +939,7 @@ export function computeMultiRateInvoiceSummary(params: {
   taxpayerScheme?: TaxpayerScheme;
   defaultGstRate?: number;
   isIntraState: boolean;
+  isSezWithoutTax?: boolean;
   supplyReason?: string;
   applyRoundOff?: boolean;
   manualRoundOff?: number;
@@ -941,14 +948,15 @@ export function computeMultiRateInvoiceSummary(params: {
 }): InvoiceTaxSnapshot {
   const scheme: TaxpayerScheme = params.taxpayerScheme || params.profile?.taxpayerScheme || 'regular';
   const defaultRate = params.defaultGstRate ?? 18;
+  const zeroRatedUnderLut = Boolean(params.isSezWithoutTax) && scheme === 'regular';
 
   const lineEntries = [
     ...(params.items || []).map((it) =>
       computeLineTaxDetails({
         baseGrossAmount: it.itemTotal,
-        gstRate: it.gstRate !== undefined ? it.gstRate : defaultRate,
-        taxCategory: it.taxCategory,
-        taxPricingMode: it.taxPricingMode,
+        gstRate: zeroRatedUnderLut ? 0 : it.gstRate !== undefined ? it.gstRate : defaultRate,
+        taxCategory: zeroRatedUnderLut ? 'taxable' : it.taxCategory,
+        taxPricingMode: zeroRatedUnderLut ? 'exclusive' : it.taxPricingMode,
         discountType: it.discountType,
         discountValue: it.discountValue,
         taxpayerScheme: scheme,
@@ -957,8 +965,8 @@ export function computeMultiRateInvoiceSummary(params: {
     ...(params.extraCharges || []).map((ch) =>
       computeLineTaxDetails({
         baseGrossAmount: ch.amount,
-        gstRate: ch.gstRate !== undefined ? ch.gstRate : defaultRate,
-        taxCategory: ch.taxCategory,
+        gstRate: zeroRatedUnderLut ? 0 : ch.gstRate !== undefined ? ch.gstRate : defaultRate,
+        taxCategory: zeroRatedUnderLut ? 'taxable' : ch.taxCategory,
         taxPricingMode: 'exclusive',
         taxpayerScheme: scheme,
       })
@@ -1035,7 +1043,7 @@ export function computeMultiRateInvoiceSummary(params: {
   const documentType: InvoiceDocumentType =
     scheme === 'unregistered'
       ? 'commercial_bill'
-      : scheme === 'composition' || !hasTaxableLines
+      : scheme === 'composition' || (!hasTaxableLines && !zeroRatedUnderLut)
       ? 'bill_of_supply'
       : 'tax_invoice';
 
@@ -1234,4 +1242,100 @@ export function evaluateInvoiceEInvoiceApplicability(params: {
     status: hasIrn ? 'generated' : 'pending',
     enforcement,
   };
+}
+
+/**
+ * Generates the next sequential Customer Receipt Voucher number (e.g. RCT-26-27-001).
+ */
+export function getNextReceiptNumber(
+  existingReceipts: CustomerReceipt[],
+  prefix = 'RCT',
+  startingSeq = 1
+): string {
+  const effectivePrefix = (prefix || 'RCT').trim().toUpperCase() || 'RCT';
+  const { shortFY } = getFinancialYearString(new Date());
+  const escaped = effectivePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`^${escaped}-(?:\\d{2}-\\d{2}-)?(\\d+)$`, 'i');
+  let maxSeq = startingSeq - 1;
+  existingReceipts.forEach((r) => {
+    const m = (r.receiptNumber || '').match(regex);
+    if (m && m[1]) {
+      const val = parseInt(m[1], 10);
+      if (!isNaN(val) && val > maxSeq) maxSeq = val;
+    }
+  });
+  return `${effectivePrefix}-${shortFY}-${String(Math.max(1, maxSeq + 1)).padStart(3, '0')}`;
+}
+
+/**
+ * Hydrates saved RateSheetItem records with A2 Product Catalog metadata defaults.
+ */
+export function hydrateRateSheetCatalog(
+  saved: RateSheetItem[],
+  baseline: RateSheetItem[]
+): RateSheetItem[] {
+  const baselineByTypology = new Map(baseline.map((b) => [b.typologyId, b]));
+  const merged = (saved || []).map((item) => {
+    const base = baselineByTypology.get(item.typologyId);
+    return {
+      ...base,
+      ...item,
+      itemType: item.itemType || base?.itemType || 'finished_goods',
+      uqc: item.uqc || base?.uqc || 'SQF',
+      defaultHsnSac: item.defaultHsnSac || base?.defaultHsnSac || '39252000',
+      defaultGstRate: item.defaultGstRate !== undefined ? item.defaultGstRate : base?.defaultGstRate ?? 18,
+      defaultTaxCategory: item.defaultTaxCategory || base?.defaultTaxCategory || 'taxable',
+      defaultPricingMode: item.defaultPricingMode || base?.defaultPricingMode || 'auto',
+      sku: item.sku || base?.sku,
+    };
+  });
+  const existingIds = new Set(merged.map((r) => r.typologyId));
+  const missing = baseline.filter((b) => !existingIds.has(b.typologyId));
+  return missing.length > 0 ? [...merged, ...missing] : merged;
+}
+
+/**
+ * Evaluates A7 Configurable Issued-Invoice Edit Lock Policy + Period Lock Date.
+ */
+export function isInvoiceEditLocked(
+  invoice?: Partial<Invoice> | null,
+  invoiceSettings?: Partial<InvoiceSettings>,
+  profile?: Partial<BusinessProfile>
+): {
+  locked: boolean;
+  reason?: string;
+  isPeriodLocked?: boolean;
+} {
+  if (!invoice) return { locked: false };
+  const isDraft = invoice.status === 'draft' || Boolean(invoice.isDraft);
+  if (invoice.status === 'cancelled') {
+    return {
+      locked: true,
+      reason: 'Cancelled invoices are permanently read-only for GST audit compliance.',
+    };
+  }
+  if (isDraft) return { locked: false };
+
+  const periodLockDate = (invoiceSettings?.periodLockDate || profile?.periodLockDate || '').trim();
+  if (periodLockDate && /^\d{4}-\d{2}-\d{2}$/.test(periodLockDate) && invoice.date) {
+    const isoInv = dateStringToIso(invoice.date);
+    if (isoInv && isoInv <= periodLockDate) {
+      return {
+        locked: true,
+        isPeriodLocked: true,
+        reason: `GST Period Lock is active through ${periodLockDate}. Issue a Credit/Debit Note instead of editing this invoice.`,
+      };
+    }
+  }
+
+  const policy = invoiceSettings?.invoiceEditPolicy ?? profile?.invoiceEditPolicy ?? 'flexible';
+  if (policy === 'strict_lock') {
+    return {
+      locked: true,
+      reason:
+        'Strict CA Audit Lock Mode is active — issued invoice amounts, items, and buyer GSTIN cannot be modified. Record payments, update EWB Part-B, attach IRN, Cancel, or issue a Credit/Debit Note.',
+    };
+  }
+
+  return { locked: false };
 }

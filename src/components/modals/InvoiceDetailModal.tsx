@@ -22,6 +22,7 @@ import {
   explainSupplyTaxTreatment,
   resolveEInvoiceConfig,
   evaluateInvoiceEInvoiceApplicability,
+  isInvoiceEditLocked,
   roundCurrency,
   numberToIndianCurrencyWords,
 } from '../../utils/calculations';
@@ -35,6 +36,7 @@ import {
   printDocument,
   downloadPrintableHtml,
   generateInvoicePrintHtml,
+  generateReceiptVoucherHtml,
 } from '../../utils/printDocument';
 import {
   downloadPdfFile,
@@ -66,6 +68,7 @@ import {
   Truck,
   FileText,
   Loader2,
+  Lock,
   Ban,
   FileMinus,
 } from 'lucide-react';
@@ -136,6 +139,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   invoiceSettings,
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
+  const editLockState = isInvoiceEditLocked(invoice, invoiceSettings, businessProfile);
+  const isEditLocked = editLockState.locked;
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -778,6 +783,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
               <>
                 <button
                   onClick={() => {
+                    if (isEditLocked) {
+                      alert(editLockState.reason || 'Invoice is locked by CA Audit Policy.');
+                      return;
+                    }
                     if (onEditInvoice) {
                       onClose();
                       onEditInvoice(invoice);
@@ -785,11 +794,16 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                       setIsEditing(true);
                     }
                   }}
-                  className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                    isEditLocked
+                      ? 'bg-white/5 text-slate-400 cursor-not-allowed'
+                      : 'bg-white/10 hover:bg-white/20 text-white cursor-pointer'
+                  }`}
                   type="button"
+                  title={isEditLocked ? editLockState.reason : 'Edit Invoice'}
                 >
-                  <Edit2 className="w-3.5 h-3.5" />
-                  <span>Edit Invoice</span>
+                  {isEditLocked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Edit2 className="w-3.5 h-3.5" />}
+                  <span>{isEditLocked ? 'Locked' : 'Edit Invoice'}</span>
                 </button>
 
                 <button
@@ -918,14 +932,16 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   </button>
                 )}
 
-                <button
-                  onClick={() => setShowDeleteConfirm(true)}
-                  className="p-1.5 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-500/20 transition-colors"
-                  title="Delete Invoice"
-                  type="button"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {(!isEditLocked || invoice.status === 'draft' || invoice.isDraft) && (
+                  <button
+                    onClick={() => setShowDeleteConfirm(true)}
+                    className="p-1.5 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
+                    title="Delete Invoice"
+                    type="button"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -1041,6 +1057,16 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         )}
 
         {/* Cancel Invoice Drawer */}
+        {isEditLocked && !isEditing && (
+          <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 no-print">
+            <div className="flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>
+                <strong>CA Audit Lock Active:</strong> {editLockState.reason}
+              </span>
+            </div>
+          </div>
+        )}
         {showCancelConfirm && onCancelInvoice && (
           <div className="p-3 bg-orange-50 border-b border-orange-200 flex flex-wrap items-center justify-between gap-2 text-xs text-orange-950">
             <div className="flex items-center gap-2 flex-1 min-w-[240px]">
@@ -1151,6 +1177,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <option value="NEFT">NEFT / NetBanking</option>
                   <option value="Cash">Cash</option>
                   <option value="Cheque">Cheque</option>
+                  <option value="Card">Card (POS)</option>
                 </select>
               </div>
 
@@ -2235,14 +2262,57 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                               {formatINR(p.amount)}
                             </td>
                             <td className="py-2.5 px-3 text-center">
-                              <button
-                                onClick={() => onDeletePayment(invoice.id, p.id)}
-                                className="text-slate-400 hover:text-red-600 p-1 transition-colors"
-                                title="Delete payment entry"
-                                type="button"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const voucherHtml = generateReceiptVoucherHtml(
+                                      {
+                                        id: p.receiptBatchId || p.id,
+                                        receiptNumber: p.receiptNumber || `RCT-${invoice.invoiceNumber}-${p.id.slice(-4)}`,
+                                        date: p.date,
+                                        customerId: invoice.customer.id,
+                                        customerName: invoice.customer.companyName || invoice.customer.name,
+                                        customerGstin: invoice.customer.gstin,
+                                        totalAmount: p.amount,
+                                        mode: p.mode,
+                                        refNo: p.refNo,
+                                        isServiceAdvance: p.isServiceAdvance,
+                                        serviceGstRate: p.serviceGstRate,
+                                        allocations: [
+                                          {
+                                            invoiceId: invoice.id,
+                                            invoiceNumber: invoice.invoiceNumber,
+                                            amount: p.amount,
+                                          },
+                                        ],
+                                        unappliedAmount: 0,
+                                        notes: p.notes,
+                                      },
+                                      businessProfile
+                                    );
+                                    printDocument(
+                                      voucherHtml,
+                                      buildDocumentFilename(
+                                        invoice.customer.companyName || invoice.customer.name,
+                                        p.receiptNumber || `Receipt_${invoice.invoiceNumber}`
+                                      )
+                                    );
+                                  }}
+                                  className="text-slate-400 hover:text-blue-700 p-1 transition-colors cursor-pointer"
+                                  title="Print Payment Receipt Voucher PDF"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => onDeletePayment(invoice.id, p.id)}
+                                  className="text-slate-400 hover:text-red-600 p-1 transition-colors cursor-pointer"
+                                  title="Delete payment entry"
+                                  type="button"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
