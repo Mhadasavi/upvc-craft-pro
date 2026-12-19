@@ -6,6 +6,7 @@ import {
   parseGstinStructure,
   saveCustomGstDetails,
   searchGstDatabase,
+  verifyGstinChecksum,
   KNOWN_GST_DATABASE,
   GstCustomerDetails,
   PLACE_OF_SUPPLY_OPTIONS,
@@ -55,10 +56,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const [companyName, setCompanyName] = useState('');
   const [mobile, setMobile] = useState('');
   const [address, setAddress] = useState('');
-  const [city, setCity] = useState('Noida');
-  const [stateName, setStateName] = useState('Uttar Pradesh');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
-  const [shippingCity, setShippingCity] = useState('Noida');
+  const [shippingCity, setShippingCity] = useState('');
   const [sameAsBilling, setSameAsBilling] = useState(true);
   const [gstin, setGstin] = useState('');
   const [customerType, setCustomerType] = useState<CustomerType>('unregistered');
@@ -101,7 +102,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
           entityTypeDesc: struct.entityTypeDesc,
         });
         setStateName(struct.stateName);
-        if (!city || city === 'Pune') {
+        if (!city) {
           setCity(struct.defaultCity);
         }
       }
@@ -119,12 +120,15 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setMobile(lookup.mobile);
       setGstFeedback({
         type: 'success',
-        message: `Verified: ${lookup.companyName} (${lookup.city}, ${lookup.state})`,
+        message: `Loaded saved GST record: ${lookup.companyName} (${lookup.city}, ${lookup.state})`,
       });
     } else if (clean.length === 15) {
+      const checksumOk = verifyGstinChecksum(clean);
       setGstFeedback({
         type: 'info',
-        message: `Valid 15-digit GSTIN detected. Enter or review your actual company name & details below.`,
+        message: checksumOk
+          ? 'Valid 15-digit GSTIN format & checksum detected. Enter registered company name & address below.'
+          : 'GSTIN format detected, but checksum digit may be incorrect. Please verify before billing.',
       });
     } else {
       setGstFeedback(null);
@@ -175,7 +179,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         companyName: trimmedCompany,
         mobile: mobile.trim(),
         address: address.trim() || 'Site Address Pending',
-        city: city.trim() || 'Noida',
+        city: city.trim(),
         state: stateName.trim() || undefined,
         gstin: trimmedGst,
         customerType,
@@ -210,7 +214,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       companyName: trimmedCompany,
       mobile: mobile.trim(),
       address: address.trim() || 'Site Address Pending',
-      city: city.trim() || 'Noida',
+      city: city.trim(),
       state: stateName.trim() || undefined,
       gstin: trimmedGst,
       customerType,
@@ -233,14 +237,14 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         companyName: trimmedCompany || `${name.trim()} Enterprises`,
         tradeName: trimmedCompany,
         name: name.trim(),
-        address: address.trim() || `Industrial Sector, ${city}`,
-        city: city.trim() || 'Noida',
-        state: stateName || 'Uttar Pradesh',
-        stateCode: struct ? struct.stateCode : '09',
+        address: address.trim(),
+        city: city.trim(),
+        state: stateName.trim(),
+        stateCode: struct ? struct.stateCode : '',
         mobile: mobile.trim(),
-        email: `contact@${(trimmedCompany || name).toLowerCase().replace(/[^a-z0-9]/g, '')}.in`,
+        email: '',
         taxPayerType: 'Regular Taxpayer',
-        status: 'Verified',
+        status: 'Active',
         pan: struct ? struct.pan : trimmedGst.substring(2, 12),
         entityType: struct ? struct.entityTypeDesc : 'Business Entity',
       });
@@ -258,10 +262,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setCompanyName(c.companyName || '');
     setMobile(c.mobile);
     setAddress(c.address);
-    setCity(c.city || 'Noida');
-    setStateName(c.state || c.shippingState || 'Uttar Pradesh');
+    setCity(c.city || '');
+    setStateName(c.state || c.shippingState || '');
     setShippingAddress(c.shippingAddress || c.address);
-    setShippingCity(c.shippingCity || c.city || 'Noida');
+    setShippingCity(c.shippingCity || c.city || '');
     setSameAsBilling(c.sameAsBilling !== undefined ? c.sameAsBilling : true);
     setGstin(c.gstin || '');
     setCustomerType(c.customerType || (c.gstin?.trim().length === 15 ? 'registered' : 'unregistered'));
@@ -525,50 +529,17 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                   </div>
                 )}
 
-                {/* Quick Real Noida & Pan-India Presets */}
-                <div className="flex flex-col gap-1 pt-0.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] text-slate-600 font-semibold">
-                      Real Noida &amp; NCR presets (click to test):
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setTab('directory')}
-                      className="text-[10px] text-blue-700 font-bold hover:underline"
-                    >
-                      Browse All 10+ &rarr;
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleGstinChange('09AAACL2718E1ZE')}
-                      className="font-mono text-[9.5px] bg-white text-blue-900 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-100 font-medium"
-                    >
-                      Supertech Noida (09)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleGstinChange('09AABCG3124C1ZQ')}
-                      className="font-mono text-[9.5px] bg-white text-blue-900 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-100 font-medium"
-                    >
-                      Gaursons Gr. Noida (09)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleGstinChange('09AAACF3412K1Z8')}
-                      className="font-mono text-[9.5px] bg-white text-blue-900 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-100 font-medium"
-                    >
-                      Fenesta Systems (09)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleGstinChange('27AABCS1429B1Z')}
-                      className="font-mono text-[9.5px] bg-white text-blue-900 px-2 py-0.5 rounded border border-blue-200 hover:bg-blue-100 font-medium"
-                    >
-                      Sharma Residency (27)
-                    </button>
-                  </div>
+                <div className="flex items-center justify-between pt-0.5">
+                  <span className="text-[10px] text-slate-600 font-semibold">
+                    Or pick an existing business from your saved/known GST directory:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('directory')}
+                    className="text-[10px] text-blue-700 font-bold hover:underline cursor-pointer"
+                  >
+                    Browse Directory &rarr;
+                  </button>
                 </div>
 
                 {gstFeedback && (

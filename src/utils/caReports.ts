@@ -1,4 +1,4 @@
-import { AuditEvent, BusinessProfile, CreditDebitNote, Customer, CustomerReceipt, Invoice, PurchaseEntry } from '../types';
+import { AuditEvent, BankTransaction, BusinessProfile, CreditDebitNote, Customer, CustomerReceipt, ExpenseEntry, Invoice, PurchaseEntry } from '../types';
 import {
   computeMultiRateInvoiceSummary,
   dateStringToIso,
@@ -1000,4 +1000,98 @@ export function generateCaAuditReportHtml(params: {
     </table>
   </body>
   </html>`;
+}
+
+export function exportEInvoicesCsv(invoices: Invoice[], periodLabel: string): void {
+  const rows = invoices
+    .filter((i) => i.irn || i.eInvoiceStatus === 'generated' || i.eInvoiceStatus === 'pending' || i.eInvoiceStatus === 'failed')
+    .map((i) => [
+      dateStringToIso(i.date) || i.date,
+      i.invoiceNumber,
+      i.customer.companyName || i.customer.name,
+      i.customer.gstin || 'URP',
+      i.totalAmount.toFixed(2),
+      i.eInvoiceStatus || (i.irn ? 'generated' : 'pending'),
+      i.irn || '',
+      i.ackNo || '',
+      i.ackDate || '',
+    ]);
+  downloadCsvFile(
+    ['Invoice Date', 'Invoice No.', 'Buyer', 'Buyer GSTIN', 'Invoice Total (INR)', 'E-Invoice Status', 'IRN', 'Ack No.', 'Ack Date'],
+    rows,
+    `EInvoice_Register_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}`
+  );
+}
+
+export function exportExpensesDayBookCsv(expenses: ExpenseEntry[], periodLabel: string): void {
+  downloadCsvFile(
+    ['Date', 'Category', 'Description', 'Payee', 'Mode', 'Ref No.', 'Amount (INR)', 'Notes'],
+    expenses.map((e) => [
+      dateStringToIso(e.expenseDate) || e.expenseDate,
+      e.category,
+      e.description,
+      e.payeeName || '',
+      e.paymentMode,
+      e.refNo || '',
+      e.amount.toFixed(2),
+      e.notes || '',
+    ]),
+    `Expenses_DayBook_${periodLabel.replace(/[^A-Za-z0-9_-]/g, '_')}`
+  );
+}
+
+/**
+ * Parses common Indian bank statement CSV rows (`Date, Description/Narration, Ref, Debit, Credit`)
+ * into normalized BankTransaction records for Bank Reconciliation.
+ */
+export function parseBankStatementCsv(csvText: string): BankTransaction[] {
+  const lines = (csvText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return [];
+
+  const splitLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const headers = splitLine(lines[0]).map((h) => h.toLowerCase());
+  const dateIdx = Math.max(0, headers.findIndex((h) => h.includes('date')));
+  const descIdx = Math.max(1, headers.findIndex((h) => h.includes('desc') || h.includes('narr') || h.includes('partic')));
+  const refIdx = headers.findIndex((h) => h.includes('ref') || h.includes('utr') || h.includes('chq'));
+  const debitIdx = headers.findIndex((h) => h.includes('debit') || h.includes('withdraw') || /\bdr\b/.test(h));
+  const creditIdx = headers.findIndex((h) => h.includes('credit') || h.includes('deposit') || /\bcr\b/.test(h));
+  const amtIdx = headers.findIndex((h) => h === 'amount' || h.includes('amt'));
+
+  const cleanNum = (s?: string) => Math.max(0, parseFloat((s || '0').replace(/[^0-9.-]/g, '')) || 0);
+
+  return lines.slice(1).map((line, idx) => {
+    const cols = splitLine(line);
+    const debit = debitIdx >= 0 ? cleanNum(cols[debitIdx]) : 0;
+    const credit = creditIdx >= 0 ? cleanNum(cols[creditIdx]) : amtIdx >= 0 ? cleanNum(cols[amtIdx]) : 0;
+    return {
+      id: `bnk-${Date.now()}-${idx}`,
+      txnDate: cols[dateIdx] || '',
+      description: cols[descIdx] || 'Bank Entry',
+      refNo: refIdx >= 0 ? cols[refIdx] || undefined : undefined,
+      creditAmount: roundCurrency(credit),
+      debitAmount: roundCurrency(debit),
+      reconciliationStatus: 'unmatched',
+    };
+  });
 }

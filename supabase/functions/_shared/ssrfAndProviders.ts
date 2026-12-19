@@ -405,3 +405,100 @@ export async function executeEwayBillAdapter(params: {
     providerRef: ebn,
   };
 }
+
+export interface EwayBillPartBAdapterInput {
+  provider: SupportedGspProvider;
+  environment: ProviderEnvironment;
+  credentials: StoredCredentialPayload;
+  ewayBillNo: string;
+  vehicleNo?: string;
+  transMode: '1' | '2' | '3' | '4';
+  fromPlace: string;
+  fromState: number;
+  reasonCode: '1' | '2' | '3' | '4';
+  reasonRem: string;
+  transDocNo?: string;
+  transDocDate?: string;
+}
+
+export interface EwayBillCancelAdapterInput {
+  provider: SupportedGspProvider;
+  environment: ProviderEnvironment;
+  credentials: StoredCredentialPayload;
+  ewayBillNo: string;
+  cancelRsnCode: 1 | 2 | 3 | 4;
+  cancelRmrk: string;
+}
+
+export interface EwbLifecycleAdapterOutcome {
+  status: 'succeeded' | 'failed' | 'not_configured';
+  httpStatus: number;
+  validUpto?: string;
+  cancelDate?: string;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+/**
+ * Isolated E-Way Bill Part-B (Vehicle Update) provider adapter interface.
+ * Official GSP endpoint paths & payloads vary across Sandbox/ClearTax/MastersIndia and must
+ * be verified against the active provider contract before enabling `EWB_LIFECYCLE_LIVE_ENABLED`.
+ */
+export async function executeEwayBillPartBAdapter(
+  input: EwayBillPartBAdapterInput,
+  liveLifecycleEnabled = false
+): Promise<EwbLifecycleAdapterOutcome> {
+  if (!/^\d{12}$/.test(input.ewayBillNo)) {
+    return {
+      status: 'failed',
+      httpStatus: 400,
+      errorCode: 'INVALID_EBN',
+      errorMessage: 'Valid 12-digit E-Way Bill Number is required for Part-B update.',
+    };
+  }
+  if (!liveLifecycleEnabled) {
+    return {
+      status: 'not_configured',
+      httpStatus: 501,
+      errorCode: 'EWB_PART_B_ADAPTER_SPEC_REQUIRED',
+      errorMessage: `Live Part-B update endpoint for ${input.provider} (${input.environment}) is disabled until provider contract onboarding is verified. Update Part-B directly on ewaybillgst.gov.in and reconcile here.`,
+    };
+  }
+  return {
+    status: 'not_configured',
+    httpStatus: 501,
+    errorCode: 'EWB_PART_B_PROVIDER_UNIMPLEMENTED',
+    errorMessage: 'Provider-specific Part-B HTTP mapping is not registered for this GSP.',
+  };
+}
+
+/**
+ * Isolated E-Way Bill 24-Hour Cancellation provider adapter interface.
+ */
+export async function executeEwayBillCancelAdapter(
+  input: EwayBillCancelAdapterInput,
+  liveLifecycleEnabled = false
+): Promise<EwbLifecycleAdapterOutcome> {
+  if (!/^\d{12}$/.test(input.ewayBillNo)) {
+    return {
+      status: 'failed',
+      httpStatus: 400,
+      errorCode: 'INVALID_EBN',
+      errorMessage: 'Valid 12-digit E-Way Bill Number is required for cancellation.',
+    };
+  }
+  if (!liveLifecycleEnabled) {
+    return {
+      status: 'not_configured',
+      httpStatus: 501,
+      errorCode: 'EWB_CANCEL_ADAPTER_SPEC_REQUIRED',
+      errorMessage: `Live EWB cancellation endpoint for ${input.provider} (${input.environment}) is disabled until provider contract onboarding is verified. Cancel within 24 hours on ewaybillgst.gov.in and reconcile here.`,
+    };
+  }
+  return {
+    status: 'not_configured',
+    httpStatus: 501,
+    errorCode: 'EWB_CANCEL_PROVIDER_UNIMPLEMENTED',
+    errorMessage: 'Provider-specific EWB cancellation HTTP mapping is not registered for this GSP.',
+  };
+}

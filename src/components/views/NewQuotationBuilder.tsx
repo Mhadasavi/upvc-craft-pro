@@ -72,7 +72,7 @@ import {
   Edit2,
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
-import { computeGstTotals, formatINR } from '../../utils/calculations';
+import { formatINR } from '../../utils/calculations';
 
 interface NewQuotationBuilderProps {
   quoteNumber: string;
@@ -263,8 +263,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newMobile, setNewMobile] = useState('');
   const [newAddress, setNewAddress] = useState('');
-  const [newCity, setNewCity] = useState(customer.city || 'Noida');
-  const [newStateName, setNewStateName] = useState('Uttar Pradesh');
+  const [newCity, setNewCity] = useState(customer.city || profile.city || '');
+  const [newStateName, setNewStateName] = useState(profile.state || '');
   const [newGstin, setNewGstin] = useState('');
   const [gstAutoFilled, setGstAutoFilled] = useState(false);
 
@@ -275,7 +275,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       const struct = parseGstinStructure(clean);
       if (struct) {
         setNewStateName(struct.stateName);
-        if (!newCity || newCity === 'Noida') {
+        if (!newCity) {
           setNewCity(struct.defaultCity);
         }
       }
@@ -289,6 +289,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       setNewStateName(match.state);
       setNewMobile(match.mobile);
       setGstAutoFilled(true);
+    } else {
+      setGstAutoFilled(false);
     }
   };
 
@@ -298,14 +300,19 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       alert('Please provide at least Customer Name and Mobile Number.');
       return;
     }
+    const cleanGst = newGstin.trim().toUpperCase();
+    const resolvedState = newStateName.trim() || profile.state || '';
     const created: Customer = {
       id: `cust-${Date.now()}`,
       name: newName.trim(),
       companyName: newCompanyName.trim() || undefined,
       mobile: newMobile.trim(),
-      address: newAddress.trim() || `${newCity}, ${newStateName}`,
+      address: newAddress.trim() || [newCity.trim(), resolvedState].filter(Boolean).join(', '),
       city: newCity.trim(),
-      gstin: newGstin.trim().toUpperCase() || undefined,
+      state: resolvedState || undefined,
+      shippingState: resolvedState || undefined,
+      customerType: cleanGst.length === 15 ? 'registered' : 'unregistered',
+      gstin: cleanGst || undefined,
     };
     onAddNewCustomer(created);
     onUpdateCustomer(created);
@@ -343,8 +350,6 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     (sum, c) => sum + (Number(c.amount) || 0),
     0
   );
-  const subtotal = Math.round((materialBaseTotal + siteFittingTotal + extraChargesTotal) * 100) / 100;
-  const { gstAmount, grandTotal } = computeGstTotals(subtotal, gstRate, autoRoundOff);
 
   // Extra charges helpers
   const handleAddExtraCharge = (label = '', amount = 0) => {

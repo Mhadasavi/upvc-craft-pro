@@ -199,6 +199,15 @@ export interface ExtraCharge {
   taxCategory?: TaxCategory;
 }
 
+export interface QuotationRevision {
+  revisionNumber: number;
+  savedAt: string;
+  quoteNumber: string;
+  grandTotal: number;
+  items: QuotationItem[];
+  notes?: string;
+}
+
 export interface Quotation {
   id: string;
   quoteNumber: string;
@@ -219,6 +228,11 @@ export interface Quotation {
   discountValue?: number;
   autoRoundOff?: boolean;
   roundOff?: number;
+  shareToken?: string;
+  revisionNumber?: number;
+  revisions?: QuotationRevision[];
+  approvedAt?: string;
+  approvedByName?: string;
 }
 
 export interface PaymentRecord {
@@ -398,7 +412,23 @@ export interface AuditEvent {
   timestamp: string;
   orgId?: string;
   operationId?: string;
-  entityType: 'invoice' | 'note' | 'purchase' | 'settings' | 'backup' | 'receipt' | 'vendor' | 'customer' | 'product';
+  entityType:
+    | 'invoice'
+    | 'note'
+    | 'purchase'
+    | 'settings'
+    | 'backup'
+    | 'receipt'
+    | 'vendor'
+    | 'customer'
+    | 'product'
+    | 'quotation'
+    | 'challan'
+    | 'job'
+    | 'stock'
+    | 'ticket'
+    | 'expense'
+    | 'team';
   entityId: string;
   entityLabel: string;
   action: string;
@@ -651,9 +681,178 @@ export interface AdminUserAccount {
   invoiceCount?: number;
 }
 
+export type IndustryType = 'upvc_fenestration' | 'wooden_doors' | 'architectural_gates' | 'interiors_services';
+
+export interface OrgMemberRecord {
+  id: string;
+  orgId: string;
+  userId: string;
+  email?: string;
+  fullName?: string;
+  role: OrgRole;
+  status: 'active' | 'invited' | 'suspended';
+  createdAt?: string;
+}
+
+export interface OrgGstinRecord {
+  id: string;
+  orgId: string;
+  gstin: string;
+  legalName?: string;
+  tradeName?: string;
+  stateCode?: string;
+  isDefault: boolean;
+  environment: 'sandbox' | 'production';
+}
+
+export type ChallanReason = 'installation_batch' | 'job_work' | 'warranty_replacement' | 'own_use' | 'return';
+
+export interface DeliveryChallan {
+  id: string;
+  challanNumber: string;
+  challanDate: string;
+  reason: ChallanReason;
+  customer: Customer;
+  items: QuotationItem[];
+  placeOfSupply?: string;
+  vehicleNumber?: string;
+  transporterName?: string;
+  transporterId?: string;
+  eWayBillNumber?: string;
+  status: 'open' | 'delivered' | 'invoiced' | 'cancelled';
+  linkedInvoiceId?: string;
+  linkedInvoiceNumber?: string;
+  notes?: string;
+  totalEstimatedValue: number;
+  createdAt?: string;
+}
+
+export type JobStage =
+  | 'measured'
+  | 'confirmed'
+  | 'cutting'
+  | 'welding'
+  | 'glazing'
+  | 'qc_passed'
+  | 'dispatched'
+  | 'installed';
+
+export interface SiteMeasurementRecord {
+  id: string;
+  roomTag: string;
+  openingLabel: string;
+  widthMm: number;
+  heightMm: number;
+  sillCheck?: string;
+  plumbNotes?: string;
+  measuredDate: string;
+}
+
+export interface FabricationJobCard {
+  id: string;
+  jobNumber: string;
+  quotationId?: string;
+  quoteNumber?: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  customerId?: string;
+  customerName: string;
+  siteLabel?: string;
+  stage: JobStage;
+  scheduledStartDate?: string;
+  targetHandoverDate?: string;
+  installedDate?: string;
+  assignedTeam?: string;
+  measurements: SiteMeasurementRecord[];
+  items: QuotationItem[];
+  barLengthMm: number;
+  estimatedMaterialCost: number;
+  actualMaterialCost: number;
+  labourCost: number;
+  wastageCost: number;
+  quotedRevenue: number;
+  notes?: string;
+  createdAt?: string;
+}
+
+export type RawMaterialType = 'profile_bar' | 'glass_sheet' | 'reinforcement' | 'hardware' | 'mesh_gasket' | 'consumable';
+
+export interface RawMaterialStockItem {
+  id: string;
+  sku: string;
+  name: string;
+  materialType: RawMaterialType;
+  unit: string;
+  standardLengthMm?: number;
+  currentQty: number;
+  minAlertQty: number;
+  avgUnitCost: number;
+  brand?: string;
+  colorFoil?: string;
+}
+
+export interface StockMovement {
+  id: string;
+  stockItemId: string;
+  movementType: 'inward_purchase' | 'issue_to_job' | 'offcut_return' | 'scrap_wastage' | 'adjustment';
+  quantity: number;
+  unitCost: number;
+  referenceId?: string;
+  referenceLabel?: string;
+  notes?: string;
+  movementDate: string;
+  createdAt?: string;
+}
+
+export interface ServiceTicket {
+  id: string;
+  ticketNumber: string;
+  customerId?: string;
+  customerName: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  jobId?: string;
+  handoverDate: string;
+  issueSummary: string;
+  serviceType: 'free_warranty' | 'chargeable_repair';
+  status: 'open' | 'scheduled' | 'resolved' | 'closed';
+  visitDate?: string;
+  chargeAmount: number;
+  linkedChallanId?: string;
+  linkedInvoiceId?: string;
+  notes?: string;
+  createdAt?: string;
+}
+
+export interface ExpenseEntry {
+  id: string;
+  expenseDate: string;
+  category: string;
+  description: string;
+  payeeName?: string;
+  paymentMode: PaymentMode;
+  amount: number;
+  refNo?: string;
+  notes?: string;
+  createdAt?: string;
+}
+
+export interface BankTransaction {
+  id: string;
+  txnDate: string;
+  description: string;
+  refNo?: string;
+  creditAmount: number;
+  debitAmount: number;
+  reconciliationStatus: 'unmatched' | 'matched_receipt' | 'matched_vendor' | 'matched_expense' | 'ignored';
+  matchedEntityId?: string;
+  matchedEntityLabel?: string;
+}
+
 export interface AppSettings {
   quotation: QuotationSettings;
   invoice: InvoiceSettings;
   product: ProductSettings;
   customer: CustomerSettings;
+  industryType?: IndustryType;
 }

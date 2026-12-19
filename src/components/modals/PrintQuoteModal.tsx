@@ -27,12 +27,14 @@ import {
   generateQuotationPrintHtml,
 } from '../../utils/printDocument';
 import {
+  dispatchWhatsAppCloudApi,
   downloadPdfFile,
   generatePdfFileFromHtml,
   invokeNativePdfShare,
   preloadPdfEngine,
   sharePdfDocumentViaWhatsApp,
 } from '../../utils/pdfShare';
+import { isSupabaseConfigured } from '../../utils/supabaseClient';
 import {
   X,
   Printer,
@@ -53,6 +55,8 @@ import {
 interface PrintQuoteModalProps {
   isOpen: boolean;
   onClose: () => void;
+  orgId?: string;
+  quoteId?: string;
   quoteNumber: string;
   date: string;
   validUntil: string;
@@ -105,6 +109,8 @@ const TEMPLATES: {
 export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   isOpen,
   onClose,
+  orgId,
+  quoteId,
   quoteNumber,
   date,
   validUntil,
@@ -330,6 +336,30 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     }
   };
 
+  const handleCloudWhatsApp = async () => {
+    if (!customer.mobile) {
+      setShareFeedback('Add a customer mobile number before sending via WhatsApp Cloud API.');
+      return;
+    }
+    setIsSharingPdf(true);
+    setShareFeedback(null);
+    const plainMsg = `Quotation ${quoteNumber} from ${profile.shopName} for ${customer.companyName || customer.name}. Total: ${formatINR(grandTotal)}. Valid until ${validUntil}.`;
+    const res = await dispatchWhatsAppCloudApi({
+      orgId,
+      recipientPhone: customer.mobile,
+      docType: 'quotation',
+      docId: quoteId || quoteNumber,
+      docNumber: quoteNumber,
+      message: plainMsg,
+    });
+    setIsSharingPdf(false);
+    setShareFeedback(
+      res.ok
+        ? `Sent via WhatsApp Cloud API (Msg ID: ${res.messageId || 'accepted'})!`
+        : `WhatsApp Cloud API: ${res.error}`
+    );
+  };
+
   const handleInstantTapShare = async () => {
     if (!readyPdfFile) return;
     try {
@@ -391,6 +421,19 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 )}
                 <span>{isSharingPdf ? 'Preparing PDF...' : 'WhatsApp PDF'}</span>
               </button>
+
+              {isSupabaseConfigured && (
+                <button
+                  onClick={handleCloudWhatsApp}
+                  disabled={isSharingPdf}
+                  className="h-8 px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  type="button"
+                  title="Send automated text notification via Meta WhatsApp Cloud API Edge Function"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Cloud WA</span>
+                </button>
+              )}
 
               <button
                 onClick={handleDownloadPdf}

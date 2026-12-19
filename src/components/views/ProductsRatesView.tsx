@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  IndustryType,
   PricingMode,
   ProductCategory,
   ProfileBrandOption,
@@ -9,6 +10,7 @@ import {
   TaxCategory,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS, INITIAL_RATE_SHEET } from '../../data/initialData';
+import { buildIndustryRatePresets, hydrateRateSheetCatalog } from '../../utils/calculations';
 import { COMMON_HSN_CODES } from '../../utils/gstLookup';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus } from 'lucide-react';
@@ -18,6 +20,7 @@ interface ProductsRatesViewProps {
   onUpdateRateSheet: (rates: RateSheetItem[]) => void;
   profileBrands?: ProfileBrandOption[];
   onUpdateProfileBrands?: (brands: ProfileBrandOption[]) => void;
+  industryType?: IndustryType;
 }
 
 export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
@@ -25,6 +28,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   onUpdateRateSheet,
   profileBrands,
   onUpdateProfileBrands,
+  industryType = 'upvc_fenestration',
 }) => {
   const [rates, setRates] = useState<RateSheetItem[]>(rateSheet);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -192,13 +196,33 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
           <div className="flex items-center gap-2">
             <Tags className="w-5 h-5 text-blue-600" />
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">Products &amp; Master Rate Sheet</h2>
+            <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+              {industryType.replace('_', ' ')}
+            </span>
           </div>
           <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Configure base fabrication rates per sq.ft for all {rates.length} standard UPVC window &amp; door profiles in INR (₹)
+            Configure base rates for all {rates.length} catalog items &amp; services in INR (₹)
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {industryType !== 'upvc_fenestration' && (
+            <button
+              onClick={() => {
+                const presets = buildIndustryRatePresets(industryType);
+                const merged = hydrateRateSheetCatalog(rates, presets);
+                setRates(merged);
+                onUpdateRateSheet(merged);
+                setSavedSuccess(true);
+                setTimeout(() => setSavedSuccess(false), 2500);
+              }}
+              className="h-10 px-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center gap-1.5 hover:bg-indigo-100 transition-colors cursor-pointer"
+              type="button"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Load {industryType.replace('_', ' ')} Presets</span>
+            </button>
+          )}
           <button
             onClick={() => setShowAddCatalogItem((v) => !v)}
             className="h-10 px-4 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"

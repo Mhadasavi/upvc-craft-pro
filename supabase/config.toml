@@ -9,3 +9,6 @@ verify_jwt = true
 
 [functions.e-invoice-proxy]
 verify_jwt = true
+
+[functions.whatsapp-dispatch]
+verify_jwt = true

@@ -27,8 +27,15 @@ interface LocalAccountRecord {
   createdAt: string;
 }
 
+export interface AuthOrgMembership {
+  orgId: string;
+  orgName: string;
+  role: OrgRole;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
+  organizations: AuthOrgMembership[];
   loading: boolean;
   isCloudAuth: boolean;
   profileSyncWarning: string | null;
@@ -39,6 +46,7 @@ interface AuthContextValue {
   resendVerificationEmail: (email: string) => Promise<AuthActionResult>;
   launchDemoSession: () => void;
   refreshUserProfile: () => Promise<void>;
+  switchOrganization: (orgId: string) => void;
 }
 
 const LOCAL_USERS_KEY = 'upvc_local_auth_users_v1';
@@ -174,6 +182,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [organizations, setOrganizations] = useState<AuthOrgMembership[]>([]);
   const [rawSupaUser, setRawSupaUser] = useState<{ id: string; email?: string; user_metadata?: any } | null>(null);
   const [authSessionChecked, setAuthSessionChecked] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -227,18 +236,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
 
-      // Resolve organization membership (added in Migration 0001)
-      const { data: orgMem } = await supabase
+      // Resolve all active organization memberships (added in Migration 0001)
+      const { data: orgMems } = await supabase
         .from('organization_members')
-        .select('org_id, role')
+        .select('org_id, role, org:organizations(id, name)')
         .eq('user_id', supaUser.id)
         .eq('status', 'active')
-        .order('created_at', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      if (orgMem?.org_id) {
-        orgId = orgMem.org_id;
-        orgRole = (orgMem.role as OrgRole) || 'owner';
+        .order('created_at', { ascending: true });
+      if (Array.isArray(orgMems) && orgMems.length > 0) {
+        const mappedOrgs: AuthOrgMembership[] = orgMems.map((row: any) => ({
+          orgId: row.org_id,
+          orgName: row.org?.name || 'Organization Workspace',
+          role: (row.role as OrgRole) || 'staff',
+        }));
+        setOrganizations(mappedOrgs);
+        const preferredOrgId = (() => {
+          try {
+            return localStorage.getItem(`upvc_active_org_${supaUser.id}`) || '';
+          } catch {
+            return '';
+          }
+        })();
+        const chosen = mappedOrgs.find((o) => o.orgId === preferredOrgId) || mappedOrgs[0];
+        orgId = chosen.orgId;
+        orgRole = chosen.role;
+      } else {
+        setOrganizations([]);
       }
     } catch (err: any) {
       console.warn('[Auth] Could not fetch profile metadata:', err);
@@ -527,10 +550,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [rawSupaUser, buildCloudAuthUser, applyAuthenticatedUser]);
 
+  const switchOrganization = useCallback(
+    (targetOrgId: string) => {
+      const target = organizations.find((o) => o.orgId === targetOrgId);
+      if (!target || !user) return;
+      try {
+        localStorage.setItem(`upvc_active_org_${user.id}`, target.orgId);
+      } catch {}
+      applyAuthenticatedUser({
+        ...user,
+        orgId: target.orgId,
+        orgRole: target.role,
+      });
+    },
+    [organizations, user, applyAuthenticatedUser]
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
+        organizations,
         loading,
         isCloudAuth: isSupabaseConfigured,
         profileSyncWarning,
@@ -541,6 +581,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resendVerificationEmail,
         launchDemoSession,
         refreshUserProfile,
+        switchOrganization,
       }}
     >
       {children}

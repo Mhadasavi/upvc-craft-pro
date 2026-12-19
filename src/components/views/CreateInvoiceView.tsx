@@ -523,21 +523,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         setShippingCity(details.city);
         setShippingState(details.state);
       }
-      setGstVerifiedMessage(`✓ Verified: Auto-populated ${details.companyName} (${details.city}, ${details.state})`);
-    } else if (details) {
-      // Only fill blank fields for unfamiliar GSTINs so user-typed details are never overwritten
-      if (!companyName.trim()) setCompanyName(details.companyName);
-      if (!customerName.trim()) setCustomerName(details.name);
-      if (!customerAddress.trim()) setCustomerAddress(details.address);
-      if (!customerCity.trim()) setCustomerCity(details.city);
-      if (!customerMobile.trim()) setCustomerMobile(details.mobile);
-      if (sameAsBilling) {
-        if (!shippingAddress.trim()) setShippingAddress(details.address);
-        if (!shippingCity.trim()) setShippingCity(details.city);
-      }
-      setGstVerifiedMessage(`✓ Valid 15-digit GST format verified (${details.state} - ${details.stateCode}). Verify buyer details below.`);
+      setGstVerifiedMessage(`✓ Loaded Saved/Known GST Record: ${details.companyName} (${details.city}, ${details.state})`);
     } else if (clean.length === 15) {
-      setGstVerifiedMessage(`✓ Valid 15-digit GST format verified. Enter actual company & site details below.`);
+      const struct = parseGstinStructure(clean);
+      setGstVerifiedMessage(
+        struct
+          ? `✓ Valid 15-digit GST format (${struct.stateName} - ${struct.stateCode}, PAN ${struct.pan}). Enter registered buyer details below.`
+          : '✓ Valid 15-digit GST format. Enter actual buyer company & site details below.'
+      );
     } else {
       setGstVerifiedMessage(null);
     }
@@ -1120,11 +1113,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         address: customerAddress,
         city: customerCity,
         state: customerState,
-        stateCode: struct ? struct.stateCode : '09',
+        stateCode: struct ? struct.stateCode : '',
         mobile: customerMobile,
-        email: `accounts@${(companyName || customerName).toLowerCase().replace(/[^a-z0-9]/g, '')}.in`,
+        email: '',
         taxPayerType: 'Regular Taxpayer',
-        status: 'Verified',
+        status: 'Active',
         pan: struct ? struct.pan : cleanGst.substring(2, 12),
         entityType: struct ? struct.entityTypeDesc : 'Business Entity',
       });

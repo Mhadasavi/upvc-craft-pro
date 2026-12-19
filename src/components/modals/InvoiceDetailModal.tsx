@@ -39,12 +39,14 @@ import {
   generateReceiptVoucherHtml,
 } from '../../utils/printDocument';
 import {
+  dispatchWhatsAppCloudApi,
   downloadPdfFile,
   generatePdfFileFromHtml,
   invokeNativePdfShare,
   preloadPdfEngine,
   sharePdfDocumentViaWhatsApp,
 } from '../../utils/pdfShare';
+import { isSupabaseConfigured } from '../../utils/supabaseClient';
 import {
   X,
   Printer,
@@ -607,6 +609,31 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     }
   };
 
+  const handleSendWhatsAppCloud = async () => {
+    const targetInvoice = getEffectiveInvoice();
+    if (!targetInvoice.customer.mobile) {
+      setShareFeedback('Add a customer mobile number before dispatching via WhatsApp Cloud API.');
+      return;
+    }
+    setIsSharingPdf(true);
+    setShareFeedback(null);
+    const plainMsg = `Invoice ${targetInvoice.invoiceNumber} from ${businessProfile.shopName}. Total: ${formatINR(targetInvoice.totalAmount)}, Balance Due: ${formatINR(targetInvoice.balanceDue)}.`;
+    const res = await dispatchWhatsAppCloudApi({
+      orgId,
+      recipientPhone: targetInvoice.customer.mobile,
+      docType: 'invoice',
+      docId: targetInvoice.id,
+      docNumber: targetInvoice.invoiceNumber,
+      message: plainMsg,
+    });
+    setIsSharingPdf(false);
+    setShareFeedback(
+      res.ok
+        ? `Sent via WhatsApp Cloud API (Msg ID: ${res.messageId || 'accepted'})!`
+        : `WhatsApp Cloud API: ${res.error}`
+    );
+  };
+
   const handleInstantTapShare = async () => {
     if (!readyPdfFile) return;
     try {
@@ -866,6 +893,19 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   )}
                   <span className="hidden sm:inline">{isSharingPdf ? 'PDF...' : 'WhatsApp PDF'}</span>
                 </button>
+
+                {isSupabaseConfigured && (
+                  <button
+                    onClick={handleSendWhatsAppCloud}
+                    disabled={isSharingPdf}
+                    className="h-8 px-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                    type="button"
+                    title="Send automated invoice update via Meta WhatsApp Cloud API Edge Function"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Cloud WA</span>
+                  </button>
+                )}
 
                 <button
                   onClick={handleDownloadPdf}
@@ -1669,7 +1709,28 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     )}
                     <div className="mt-2 flex items-center gap-1.5 text-[10.5px] text-emerald-800 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 w-fit">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>{isIntraState ? 'Intra-State (CGST 9% + SGST 9%)' : 'Inter-State (IGST 18%)'}</span>
+                      <span>
+                        {(() => {
+                          if (modalScheme !== 'regular') {
+                            return `${modalTaxSnap.documentType} (${modalScheme === 'composition' ? 'Composition' : 'Non-GST'})`;
+                          }
+                          if (treat.supplyReason === 'sez_lut' || treat.supplyReason === 'export_lut') {
+                            return 'Zero-Rated Supply (Under LUT)';
+                          }
+                          const activeRates = Array.from(
+                            new Set((modalTaxSnap.rateBreakup || []).map((r) => r.gstRate).filter((r) => r > 0))
+                          );
+                          if (isIntraState) {
+                            if (activeRates.length === 1) {
+                              const half = (activeRates[0] / 2).toFixed(1).replace(/\.0$/, '');
+                              return `Intra-State (CGST ${half}% + SGST ${half}%)`;
+                            }
+                            return activeRates.length > 1 ? 'Intra-State (Mixed CGST + SGST)' : 'Intra-State (0% Exempt)';
+                          }
+                          if (activeRates.length === 1) return `Inter-State (IGST ${activeRates[0]}%)`;
+                          return activeRates.length > 1 ? 'Inter-State (Mixed IGST)' : 'Inter-State (0% Exempt)';
+                        })()}
+                      </span>
                     </div>
                   </>
                 ) : (

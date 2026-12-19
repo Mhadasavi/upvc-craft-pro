@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   AuditEvent,
+  BankTransaction,
   BusinessProfile,
   CreditDebitNote,
   Customer,
   CustomerReceipt,
+  ExpenseEntry,
   Gstr2bStatus,
   Invoice,
   PaymentMode,
@@ -24,7 +26,9 @@ import {
   buildReceiptRegisterRows,
   exportAuditLogCsv,
   exportCreditDebitNotesCsv,
+  exportEInvoicesCsv,
   exportEwayBillRegisterCsv,
+  exportExpensesDayBookCsv,
   exportGstr1Csv,
   exportHsnSummaryCsv,
   exportPurchaseItcCsv,
@@ -34,6 +38,7 @@ import {
   generateCaAuditReportHtml,
   getPeriodRange,
   isDateInRange,
+  parseBankStatementCsv,
   ReportPeriodPreset,
 } from '../../utils/caReports';
 import {
@@ -67,6 +72,8 @@ interface ReportsViewProps {
   receipts?: CustomerReceipt[];
   notes?: CreditDebitNote[];
   auditLogs?: AuditEvent[];
+  expenses?: ExpenseEntry[];
+  bankTransactions?: BankTransaction[];
   businessProfile: BusinessProfile;
   gstRate?: number;
   hsnCode?: string;
@@ -75,9 +82,13 @@ interface ReportsViewProps {
   onDeletePurchase: (id: string) => void;
   onSaveVendor?: (vendor: Vendor) => void;
   onDeleteVendor?: (vendorId: string) => void;
+  onAddExpense?: (exp: ExpenseEntry) => void;
+  onDeleteExpense?: (id: string) => void;
+  onImportBankTransactions?: (txns: BankTransaction[]) => void;
+  onUpdateBankTransaction?: (txn: BankTransaction) => void;
 }
 
-type ReportTab = 'gstr1' | 'hsn' | 'purchases' | 'receipts' | 'notes_ewb';
+type ReportTab = 'gstr1' | 'hsn' | 'purchases' | 'receipts' | 'notes_ewb' | 'expenses_bank';
 
 const PURCHASE_CATEGORIES: PurchaseCategory[] = [
   'Profiles & Extrusions',
@@ -96,6 +107,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   receipts = [],
   notes = [],
   auditLogs = [],
+  expenses = [],
+  bankTransactions = [],
   businessProfile,
   gstRate = 18,
   hsnCode = '39252000',
@@ -104,8 +117,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onDeletePurchase,
   onSaveVendor,
   onDeleteVendor,
+  onAddExpense,
+  onDeleteExpense,
+  onImportBankTransactions,
+  onUpdateBankTransaction,
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('gstr1');
+  const [expCategory, setExpCategory] = useState('Workshop Rent');
+  const [expDesc, setExpDesc] = useState('');
+  const [expPayee, setExpPayee] = useState('');
+  const [expMode, setExpMode] = useState<PaymentMode>('Cash');
+  const [expAmount, setExpAmount] = useState('');
+  const [expRef, setExpRef] = useState('');
   const [periodPreset, setPeriodPreset] = useState<ReportPeriodPreset>('fy');
   const [customStart, setCustomStart] = useState<string>(() => {
     const d = new Date();
@@ -640,7 +663,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             ['hsn', `2. HSN / SAC Summary (${hsnRows.length})`],
             ['purchases', `3. Purchase / ITC Ledger (${filteredPurchases.length})`],
             ['receipts', `4. Receipts & Ageing (${receiptRows.length})`],
-            ['notes_ewb', `5. Notes (${filteredNotes.length}) & E-Way Bills (${ewbInvoices.length})`],
+            ['notes_ewb', `5. Notes (${filteredNotes.length}), E-Inv & EWB (${ewbInvoices.length})`],
+            ['expenses_bank', `6. Expenses & Bank Reco (${expenses.length})`],
           ] as [ReportTab, string][]
         ).map(([id, label]) => (
           <button
@@ -1798,6 +1822,248 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+
+          {/* E-Invoice (IRN) Register */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">E-Invoice (IRN) Register</h3>
+                <p className="text-[11px] text-slate-500">B2B / SEZ / Export IRN &amp; Acknowledgement tracking in {range.label}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => exportEInvoicesCsv(filteredInvoices, range.label)}
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>E-Invoice CSV</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-600 uppercase text-[10.5px] font-bold border-b border-slate-200">
+                    <th className="py-2.5 px-4">Invoice #</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Buyer</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">IRN</th>
+                    <th className="py-2.5 px-4 text-right">Value</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredInvoices.filter((i) => i.irn || i.eInvoiceStatus === 'generated' || i.eInvoiceStatus === 'pending').length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-slate-400">No e-Invoice eligible or IRN-tagged bills in {range.label}.</td>
+                    </tr>
+                  ) : (
+                    filteredInvoices
+                      .filter((i) => i.irn || i.eInvoiceStatus === 'generated' || i.eInvoiceStatus === 'pending')
+                      .map((i) => (
+                        <tr key={i.id} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-mono font-bold text-blue-700">{i.invoiceNumber}</td>
+                          <td className="py-2.5 px-3 font-mono">{i.date}</td>
+                          <td className="py-2.5 px-3 font-semibold">{i.customer.companyName || i.customer.name}</td>
+                          <td className="py-2.5 px-3 font-mono uppercase text-[10.5px]">{i.eInvoiceStatus || (i.irn ? 'generated' : 'pending')}</td>
+                          <td className="py-2.5 px-3 font-mono text-[10.5px] text-emerald-700">{i.irn ? `${i.irn.slice(0, 18)}...` : 'Pending IRP'}</td>
+                          <td className="py-2.5 px-4 text-right font-mono font-bold">{formatINR(i.totalAmount)}</td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 6: NON-GST EXPENSES, CASH/BANK BOOK & BANK RECONCILIATION ==================== */}
+      {activeTab === 'expenses_bank' && (
+        <div className="space-y-6 text-xs">
+          {/* Cash & Bank Book Summary Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[10.5px] font-bold uppercase text-slate-500">Receipts Inflow ({range.label})</div>
+              <div className="font-mono text-lg font-extrabold text-emerald-700 mt-1">
+                {formatINR(roundCurrency(receiptRows.reduce((s, r) => s + r.amount, 0)))}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[10.5px] font-bold uppercase text-slate-500">Vendor Payments Paid</div>
+              <div className="font-mono text-lg font-extrabold text-blue-700 mt-1">
+                {formatINR(roundCurrency(filteredPurchases.reduce((s, p) => s + (p.paidAmount || 0), 0)))}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[10.5px] font-bold uppercase text-slate-500">Non-GST Workshop Expenses</div>
+              <div className="font-mono text-lg font-extrabold text-rose-700 mt-1">
+                {formatINR(roundCurrency(expenses.reduce((s, e) => s + e.amount, 0)))}
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4">
+              <div className="text-[10.5px] font-bold uppercase text-slate-500">Unmatched Bank Entries</div>
+              <div className="font-mono text-lg font-extrabold text-amber-700 mt-1">
+                {bankTransactions.filter((b) => b.reconciliationStatus === 'unmatched').length} / {bankTransactions.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Day Book / Non-GST Expenses */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">Day Book &amp; Non-GST Expenses</h3>
+                <button
+                  type="button"
+                  onClick={() => exportExpensesDayBookCsv(expenses, range.label)}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 text-white font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              </div>
+
+              {onAddExpense && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const amt = roundCurrency(parseFloat(expAmount) || 0);
+                    if (!expDesc.trim() || amt <= 0) return;
+                    onAddExpense({
+                      id: `exp-${Date.now()}`,
+                      expenseDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+                      category: expCategory,
+                      description: expDesc.trim(),
+                      payeeName: expPayee.trim() || undefined,
+                      paymentMode: expMode,
+                      amount: amt,
+                      refNo: expRef.trim() || undefined,
+                    });
+                    setExpDesc('');
+                    setExpPayee('');
+                    setExpAmount('');
+                    setExpRef('');
+                  }}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2"
+                >
+                  <select value={expCategory} onChange={(e) => setExpCategory(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white">
+                    <option value="Workshop Rent">Workshop Rent</option>
+                    <option value="Electricity & Power">Electricity &amp; Power</option>
+                    <option value="Staff Wages">Staff Wages</option>
+                    <option value="Site Conveyance">Site Conveyance</option>
+                    <option value="Tea & Welfare">Tea &amp; Welfare</option>
+                    <option value="Other">Other</option>
+                  </select>
+                  <input type="text" placeholder="Description *" required value={expDesc} onChange={(e) => setExpDesc(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
+                  <input type="number" step="0.01" placeholder="Amount ₹ *" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white font-mono" />
+                  <input type="text" placeholder="Payee" value={expPayee} onChange={(e) => setExpPayee(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
+                  <select value={expMode} onChange={(e) => setExpMode(e.target.value as PaymentMode)} className="h-8 px-2 rounded border border-slate-300 bg-white">
+                    <option value="Cash">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="NEFT">NEFT</option>
+                    <option value="Card">Card</option>
+                  </select>
+                  <button type="submit" className="h-8 rounded bg-blue-600 text-white font-bold cursor-pointer">+ Record Expense</button>
+                </form>
+              )}
+
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                {expenses.length === 0 ? (
+                  <p className="py-6 text-center text-slate-400">No non-GST expenses recorded yet.</p>
+                ) : (
+                  expenses.map((ex) => (
+                    <div key={ex.id} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-slate-900">{ex.category} — {ex.description}</div>
+                        <div className="text-[11px] text-slate-500">{ex.expenseDate} • {ex.paymentMode} {ex.payeeName ? `• ${ex.payeeName}` : ''}</div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-rose-700">{formatINR(ex.amount)}</span>
+                        {onDeleteExpense && (
+                          <button type="button" onClick={() => onDeleteExpense(ex.id)} className="text-slate-400 hover:text-red-600 cursor-pointer">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Bank Statement CSV Reconciliation */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Bank Reconciliation (CSV Import)</h3>
+                  <p className="text-[11px] text-slate-500">Import bank statement CSV &amp; match against Receipts / Vendors / Expenses</p>
+                </div>
+                {onImportBankTransactions && (
+                  <label className="h-8 px-3 rounded-lg bg-slate-900 text-white font-bold flex items-center gap-1.5 cursor-pointer">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Import Bank CSV</span>
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = (ev) => {
+                          const parsed = parseBankStatementCsv(String(ev.target?.result || ''));
+                          if (parsed.length > 0) onImportBankTransactions(parsed);
+                        };
+                        reader.readAsText(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                {bankTransactions.length === 0 ? (
+                  <p className="py-6 text-center text-slate-400">
+                    Upload a CSV with columns like <code>Date, Description, Ref, Debit, Credit</code> to reconcile entries.
+                  </p>
+                ) : (
+                  bankTransactions.map((bt) => (
+                    <div key={bt.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-slate-900 truncate">{bt.description}</div>
+                        <div className="text-[10.5px] font-mono text-slate-500">
+                          {bt.txnDate} {bt.refNo ? `• Ref: ${bt.refNo}` : ''}
+                        </div>
+                      </div>
+                      <div className="font-mono font-bold text-right">
+                        {bt.creditAmount > 0 && <span className="text-emerald-700">+{formatINR(bt.creditAmount)}</span>}
+                        {bt.debitAmount > 0 && <span className="text-rose-700">-{formatINR(bt.debitAmount)}</span>}
+                      </div>
+                      {onUpdateBankTransaction && (
+                        <select
+                          value={bt.reconciliationStatus}
+                          onChange={(e) =>
+                            onUpdateBankTransaction({
+                              ...bt,
+                              reconciliationStatus: e.target.value as BankTransaction['reconciliationStatus'],
+                            })
+                          }
+                          className="h-7 px-2 rounded border border-slate-300 bg-white text-[11px] font-semibold"
+                        >
+                          <option value="unmatched">Unmatched</option>
+                          <option value="matched_receipt">Matched: Customer Receipt</option>
+                          <option value="matched_vendor">Matched: Vendor Payment</option>
+                          <option value="matched_expense">Matched: Expense</option>
+                          <option value="ignored">Ignored</option>
+                        </select>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>

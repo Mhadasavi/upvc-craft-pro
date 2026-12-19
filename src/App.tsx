@@ -3,12 +3,16 @@ import {
   AppSettings,
   AuditEvent,
   AuthUser,
+  BankTransaction,
   BusinessProfile,
   CreditDebitNote,
   Customer,
   CustomerReceipt,
+  DeliveryChallan,
   DiscountType,
+  ExpenseEntry,
   ExtraCharge,
+  FabricationJobCard,
   Invoice,
   PaymentRecord,
   ProfileBrandOption,
@@ -17,6 +21,9 @@ import {
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
+  RawMaterialStockItem,
+  ServiceTicket,
+  StockMovement,
   SupplyNature,
   Vendor,
 } from './types';
@@ -30,7 +37,8 @@ import {
   INITIAL_RATE_SHEET,
 } from './data/initialData';
 import {
-  computeGstTotals,
+  buildIndustryRatePresets,
+  computeQuotationTotals,
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
   hydrateRateSheetCatalog,
@@ -40,6 +48,7 @@ import {
   getNextInvoiceNumber,
   calculateValidUntilDate,
 } from './utils/calculations';
+import { clearSyncMutation, enqueueSyncMutation, loadPendingSyncQueue } from './utils/syncQueue';
 import { generateQuotationPrintHtml } from './utils/printDocument';
 import { resolvePlaceOfSupply } from './utils/gstLookup';
 import { sharePdfDocumentViaWhatsApp } from './utils/pdfShare';
@@ -54,8 +63,11 @@ import {
 } from './utils/storage';
 import { isSupabaseConfigured } from './utils/supabaseClient';
 import {
+  dbDeleteChallan,
   dbDeleteCustomer,
+  dbDeleteExpense,
   dbDeleteInvoice,
+  dbDeleteJob,
   dbDeleteNote,
   dbDeletePurchase,
   dbDeleteQuotation,
@@ -63,28 +75,44 @@ import {
   dbDeleteVendor,
   dbFetchAppSettings,
   dbFetchAuditLogs,
+  dbFetchBankTxns,
   dbFetchBusinessProfile,
+  dbFetchChallans,
   dbFetchCustomers,
+  dbFetchExpenses,
   dbFetchInvoices,
+  dbFetchJobs,
   dbFetchNotes,
   dbFetchPurchases,
   dbFetchQuotations,
   dbFetchRateSheet,
   dbFetchReceipts,
+  dbFetchServiceTickets,
+  dbFetchStockItems,
+  dbFetchStockMovements,
   dbFetchVendors,
   dbSaveAppSettings,
   dbSaveAuditLog,
+  dbSaveBankTxn,
   dbSaveBusinessProfile,
+  dbSaveChallan,
   dbSaveCustomer,
+  dbSaveExpense,
   dbSaveInvoice,
+  dbSaveJob,
   dbSaveNote,
   dbSavePurchase,
   dbSaveQuotation,
   dbSaveRateSheet,
   dbSaveReceipt,
+  dbSaveServiceTicket,
+  dbSaveStockItem,
+  dbSaveStockMovement,
   dbSaveVendor,
   dbUpdateQuotationStatus,
 } from './services/supabaseService';
+import { WorkshopView } from './components/views/WorkshopView';
+import { PublicQuoteView } from './components/views/PublicQuoteView';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { NewQuotationBuilder } from './components/views/NewQuotationBuilder';
@@ -247,6 +275,27 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [auditLogs, setAuditLogs] = useState<AuditEvent[]>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.AUDIT_LOGS, user.id), [])
   );
+  const [challans, setChallans] = useState<DeliveryChallan[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.CHALLANS, user.id), [])
+  );
+  const [jobs, setJobs] = useState<FabricationJobCard[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.JOBS, user.id), [])
+  );
+  const [stockItems, setStockItems] = useState<RawMaterialStockItem[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK, user.id), [])
+  );
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK_MOVEMENTS, user.id), [])
+  );
+  const [serviceTickets, setServiceTickets] = useState<ServiceTicket[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.TICKETS, user.id), [])
+  );
+  const [expenses, setExpenses] = useState<ExpenseEntry[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.EXPENSES, user.id), [])
+  );
+  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.BANK_TXNS, user.id), [])
+  );
   const [focusedInvoiceId, setFocusedInvoiceId] = useState<string | null>(null);
   const [rateSheet, setRateSheet] = useState<RateSheetItem[]>(() => {
     const saved = loadFromStorage<RateSheetItem[]>(
@@ -280,14 +329,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setIsCloudProfileHydrating(true);
 
     // Fetch business profile immediately without waiting for heavy quote/invoice joins
-    dbFetchBusinessProfile(user.id)
+    dbFetchBusinessProfile(user.id, user.orgId)
       .then((cloudProfile) => {
         if (!active) return;
         if (!hasUserEditedProfileRef.current) {
           if (cloudProfile) {
             setBusinessProfile(cloudProfile);
           } else {
-            dbSaveBusinessProfile(user.id, createInitialProfileForUser(user));
+            dbSaveBusinessProfile(user.id, createInitialProfileForUser(user), user.orgId);
           }
         }
       })
@@ -307,17 +356,31 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         cloudVendors,
         cloudReceipts,
         cloudAuditLogs,
+        cloudChallans,
+        cloudJobs,
+        cloudStockItems,
+        cloudStockMovements,
+        cloudServiceTickets,
+        cloudExpenses,
+        cloudBankTxns,
       ] = await Promise.all([
-        dbFetchAppSettings(user.id),
-        dbFetchRateSheet(user.id),
-        dbFetchCustomers(user.id),
-        dbFetchQuotations(user.id),
-        dbFetchInvoices(user.id),
-        dbFetchPurchases(user.id),
-        dbFetchNotes(user.id),
-        dbFetchVendors(user.id),
-        dbFetchReceipts(user.id),
+        dbFetchAppSettings(user.id, user.orgId),
+        dbFetchRateSheet(user.id, user.orgId),
+        dbFetchCustomers(user.id, user.orgId),
+        dbFetchQuotations(user.id, user.orgId),
+        dbFetchInvoices(user.id, user.orgId),
+        dbFetchPurchases(user.id, user.orgId),
+        dbFetchNotes(user.id, user.orgId),
+        dbFetchVendors(user.id, user.orgId),
+        dbFetchReceipts(user.id, user.orgId),
         dbFetchAuditLogs(user.orgId),
+        dbFetchChallans(user.id, user.orgId),
+        dbFetchJobs(user.id, user.orgId),
+        dbFetchStockItems(user.id, user.orgId),
+        dbFetchStockMovements(user.id, user.orgId),
+        dbFetchServiceTickets(user.id, user.orgId),
+        dbFetchExpenses(user.id, user.orgId),
+        dbFetchBankTxns(user.id, user.orgId),
       ]);
 
       if (!active) return;
@@ -350,7 +413,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           }));
         }
       } else {
-        dbSaveAppSettings(user.id, INITIAL_APP_SETTINGS);
+        dbSaveAppSettings(user.id, INITIAL_APP_SETTINGS, user.orgId);
       }
 
       if (cloudRates && cloudRates.length > 0) {
@@ -372,6 +435,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (cloudVendors !== null) setVendors(cloudVendors);
       if (cloudReceipts !== null) setCustomerReceipts(cloudReceipts);
       if (cloudAuditLogs && cloudAuditLogs.length > 0) setAuditLogs(cloudAuditLogs);
+      if (cloudChallans !== null) setChallans(cloudChallans);
+      if (cloudJobs !== null) setJobs(cloudJobs);
+      if (cloudStockItems !== null) setStockItems(cloudStockItems);
+      if (cloudStockMovements !== null) setStockMovements(cloudStockMovements);
+      if (cloudServiceTickets !== null) setServiceTickets(cloudServiceTickets);
+      if (cloudExpenses !== null) setExpenses(cloudExpenses);
+      if (cloudBankTxns !== null) setBankTransactions(cloudBankTxns);
     })();
 
     return () => {
@@ -380,7 +450,43 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         hasHydratedCloudRef.current = false;
       }
     };
-  }, [useCloud, user.id, cloudHydrateTrigger]);
+  }, [useCloud, user.id, user.orgId, cloudHydrateTrigger]);
+
+  // Flush queued offline mutations when cloud sync is online
+  useEffect(() => {
+    if (!useCloud) return;
+    const flushQueue = async () => {
+      const pending = loadPendingSyncQueue(user.id);
+      if (pending.length === 0) return;
+      for (const m of pending) {
+        let ok = false;
+        if (m.entity === 'quotation') {
+          const q = quotations.find((x) => x.id === m.payloadId);
+          ok = q ? await dbSaveQuotation(user.id, q, appSettings.invoice.defaultGstRate) : true;
+        } else if (m.entity === 'invoice') {
+          const inv = invoices.find((x) => x.id === m.payloadId);
+          ok = inv ? await dbSaveInvoice(user.id, inv) : true;
+        } else if (m.entity === 'customer') {
+          const cust = customers.find((x) => x.id === m.payloadId);
+          ok = cust ? await dbSaveCustomer(user.id, cust) : true;
+        } else if (m.entity === 'challan') {
+          const dc = challans.find((x) => x.id === m.payloadId);
+          ok = dc ? await dbSaveChallan(user.id, dc) : true;
+        } else if (m.entity === 'job') {
+          const job = jobs.find((x) => x.id === m.payloadId);
+          ok = job ? await dbSaveJob(user.id, job) : true;
+        } else if (m.entity === 'expense') {
+          const exp = expenses.find((x) => x.id === m.payloadId);
+          ok = exp ? await dbSaveExpense(user.id, exp) : true;
+        }
+        if (ok) clearSyncMutation(m.entity, m.payloadId, user.id);
+      }
+    };
+    void flushQueue();
+    const onOnline = () => void flushQueue();
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [useCloud, user.id, quotations, invoices, customers, challans, jobs, expenses, appSettings.invoice.defaultGstRate]);
 
   // Auto-sync collections to user-scoped localStorage cache
   useEffect(() => {
@@ -410,6 +516,34 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.AUDIT_LOGS, user.id), auditLogs);
   }, [auditLogs, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.CHALLANS, user.id), challans);
+  }, [challans, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.JOBS, user.id), jobs);
+  }, [jobs, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.STOCK, user.id), stockItems);
+  }, [stockItems, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.STOCK_MOVEMENTS, user.id), stockMovements);
+  }, [stockMovements, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.TICKETS, user.id), serviceTickets);
+  }, [serviceTickets, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.EXPENSES, user.id), expenses);
+  }, [expenses, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.BANK_TXNS, user.id), bankTransactions);
+  }, [bankTransactions, user.id]);
 
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), customers);
@@ -461,9 +595,17 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   const handleUpdateAppSettings = (newSettings: AppSettings) => {
     const clean = sanitizeAppSettingsForStorage(newSettings);
+    const prevIndustry = appSettings.industryType || 'upvc_fenestration';
+    const nextIndustry = clean.industryType || 'upvc_fenestration';
     setAppSettings(clean);
     saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), clean);
-    if (useCloud) dbSaveAppSettings(user.id, clean);
+    if (useCloud) dbSaveAppSettings(user.id, clean, user.orgId);
+
+    if (nextIndustry !== prevIndustry && nextIndustry !== 'upvc_fenestration') {
+      const merged = hydrateRateSheetCatalog(rateSheet, buildIndustryRatePresets(nextIndustry));
+      setRateSheet(merged);
+      if (useCloud) void dbSaveRateSheet(user.id, merged);
+    }
 
     // If active quote is not yet saved in database, update it to the new format immediately
     const alreadySaved = quotations.some((q) => q.quoteNumber === activeQuoteNumber);
@@ -487,7 +629,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
     setAppSettings(updated);
     saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), updated);
-    if (useCloud) dbSaveAppSettings(user.id, updated);
+    if (useCloud) dbSaveAppSettings(user.id, updated, user.orgId);
     showToast('uPVC Profile Brands updated!');
   };
 
@@ -512,11 +654,23 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     targetExtraCharges: ExtraCharge[],
     targetNotes?: string,
     applyRoundOff = false,
-    targetRoundOff?: number
+    targetRoundOff?: number,
+    discountType?: import('./types').DiscountType,
+    discountValue?: number
   ) => {
-    const itemsTotal = targetItems.reduce((acc, i) => acc + i.itemTotal, 0);
-    const extraTotal = targetExtraCharges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-    const { grandTotal } = computeGstTotals(itemsTotal + extraTotal, appSettings.invoice.defaultGstRate, applyRoundOff);
+    const { grandTotal } = computeQuotationTotals(
+      {
+        items: targetItems,
+        extraCharges: targetExtraCharges,
+        discountType,
+        discountValue,
+        autoRoundOff: applyRoundOff,
+        roundOff: targetRoundOff,
+        customer: targetCustomer,
+      },
+      businessProfile,
+      appSettings.invoice.defaultGstRate
+    );
     const customerLabel = targetCustomer.companyName
       ? `${targetCustomer.companyName} (${targetCustomer.name})`
       : targetCustomer.name;
@@ -594,7 +748,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       quotationItems,
       activeExtraCharges,
       appSettings.quotation.defaultNotes,
-      activeAutoRoundOff
+      activeAutoRoundOff,
+      undefined,
+      activeDiscountType,
+      activeDiscountValue
     );
   };
 
@@ -608,7 +765,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       quote.extraCharges || [],
       quote.notes,
       Boolean(quote.autoRoundOff),
-      quote.roundOff
+      quote.roundOff,
+      quote.discountType,
+      quote.discountValue
     );
   };
 
@@ -1165,13 +1324,17 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       calculateValidUntilDate(quoteDateToSave, appSettings.quotation.defaultValidityDays || 30);
     const chargesToSave = extraCharges !== undefined ? extraCharges : activeExtraCharges;
     const applyRoundOffToSave = autoRoundOffArg !== undefined ? autoRoundOffArg : activeAutoRoundOff;
-    const subtotalToSave =
-      quotationItems.reduce((acc, i) => acc + i.itemTotal, 0) +
-      chargesToSave.reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-    const { roundOff: roundOffToSave } = computeGstTotals(
-      subtotalToSave,
-      appSettings.invoice.defaultGstRate,
-      applyRoundOffToSave
+    const { roundOff: roundOffToSave } = computeQuotationTotals(
+      {
+        items: quotationItems,
+        extraCharges: chargesToSave,
+        discountType: taxMeta?.discountType ?? activeDiscountType,
+        discountValue: (taxMeta?.discountValue ?? activeDiscountValue) || undefined,
+        autoRoundOff: applyRoundOffToSave,
+        customer: currentCustomer,
+      },
+      businessProfile,
+      appSettings.invoice.defaultGstRate
     );
 
     const existingIndex = quotations.findIndex((q) => q.quoteNumber === activeQuoteNumber);
@@ -1197,7 +1360,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (useCloud) {
         const ok = await dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
         if (!ok) {
-          showToast('Saved locally, but Supabase failed to sync quotation update.');
+          enqueueSyncMutation('quotation', updated.id, user.id);
+          showToast('Saved locally & queued for cloud sync when online.');
         } else {
           showToast(`Quotation ${activeQuoteNumber} updated successfully!`);
         }
@@ -1230,7 +1394,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (useCloud) {
         const ok = await dbSaveQuotation(user.id, newQuote, appSettings.invoice.defaultGstRate);
         if (!ok) {
-          showToast('Saved locally, but Supabase failed to save quotation — check console or schema.');
+          enqueueSyncMutation('quotation', newQuote.id, user.id);
+          showToast('Saved locally & queued for cloud sync when online.');
         } else {
           showToast(`Quotation ${activeQuoteNumber} saved to database!`);
         }
@@ -1318,7 +1483,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
     setBusinessProfile(sanitized);
     if (useCloud) {
-      const res = await dbSaveBusinessProfile(user.id, sanitized);
+      const res = await dbSaveBusinessProfile(user.id, sanitized, user.orgId);
       if (!res.success) {
         showToast(`Cloud save failed: ${res.error || 'Check connection or database permissions.'}`);
         return;
@@ -1513,7 +1678,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'quotations' && (
             <QuotationsView
               quotations={quotations}
-          gstRate={appSettings.invoice.defaultGstRate}
+              businessProfile={businessProfile}
+              gstRate={appSettings.invoice.defaultGstRate}
               searchQuery={searchQuery}
               onOpenNewQuote={handleStartFreshQuote}
               onEditQuote={handleEditQuoteInBuilder}
@@ -1522,6 +1688,47 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onDeleteQuote={handleDeleteQuote}
               onUpdateQuoteStatus={handleUpdateQuoteStatus}
               onDuplicateQuote={handleDuplicateQuote}
+              onCreateRevision={(q) => {
+                const nextRev = (q.revisionNumber || 1) + 1;
+                const { grandTotal: snapGrand } = computeQuotationTotals(
+                  q,
+                  businessProfile,
+                  appSettings.invoice.defaultGstRate
+                );
+                const prevSnapshot = {
+                  revisionNumber: q.revisionNumber || 1,
+                  savedAt: new Date().toISOString(),
+                  quoteNumber: q.quoteNumber,
+                  grandTotal: snapGrand,
+                  items: q.items,
+                  notes: q.notes,
+                };
+                const updated: Quotation = {
+                  ...q,
+                  revisionNumber: nextRev,
+                  revisions: [...(q.revisions || []), prevSnapshot],
+                };
+                setQuotations((prev) => prev.map((x) => (x.id === q.id ? updated : x)));
+                if (useCloud) void dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
+                appendAuditLog('quotation', q.id, q.quoteNumber, 'Saved Revision', `Created Revision R${nextRev}`);
+                showToast(`Saved ${q.quoteNumber} Revision R${nextRev}!`);
+              }}
+              onCopyShareLink={(q) => {
+                const token = q.shareToken || `${q.id}-${crypto.randomUUID().replace(/-/g, '')}`;
+                if (!q.shareToken) {
+                  const updated: Quotation = { ...q, shareToken: token, status: q.status === 'draft' ? 'sent' : q.status };
+                  setQuotations((prev) => prev.map((x) => (x.id === q.id ? updated : x)));
+                  if (useCloud) void dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
+                }
+                const link = `${window.location.origin}/?quoteToken=${encodeURIComponent(token)}`;
+                navigator.clipboard?.writeText(link);
+                appendAuditLog('quotation', q.id, q.quoteNumber, 'Generated Portal Link', 'Copied 1-click customer approval link');
+                showToast(
+                  useCloud
+                    ? 'Copied customer quote approval portal link!'
+                    : 'Local portal link copied (same browser only; connect Supabase Cloud for external customer access).'
+                );
+              }}
               onConvertToInvoice={(q) => {
                 handleFinalizeInvoice(q);
               }}
@@ -1551,6 +1758,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'products-rates' && (
             <ProductsRatesView
               rateSheet={rateSheet}
+              industryType={appSettings.industryType}
               onUpdateRateSheet={(newRates) => {
                 setRateSheet(newRates);
                 if (useCloud) dbSaveRateSheet(user.id, newRates);
@@ -1593,6 +1801,155 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             />
           )}
 
+          {activeTab === 'workshop' && (
+            <WorkshopView
+              profile={businessProfile}
+              customers={customers}
+              quotations={quotations}
+              challans={challans}
+              jobs={jobs}
+              stockItems={stockItems}
+              stockMovements={stockMovements}
+              serviceTickets={serviceTickets}
+              onSaveChallan={(dc) => {
+                setChallans((prev) => {
+                  const exists = prev.some((x) => x.id === dc.id);
+                  return exists ? prev.map((x) => (x.id === dc.id ? dc : x)) : [dc, ...prev];
+                });
+                if (useCloud) void dbSaveChallan(user.id, dc);
+                appendAuditLog('challan', dc.id, dc.challanNumber, 'Saved Delivery Challan', `${dc.reason} (${dc.status})`);
+                showToast(`Delivery Challan ${dc.challanNumber} saved!`);
+              }}
+              onDeleteChallan={(id) => {
+                setChallans((prev) => prev.filter((x) => x.id !== id));
+                if (useCloud) void dbDeleteChallan(id);
+                showToast('Delivery Challan deleted.');
+              }}
+              onConvertChallansToInvoice={(selected) => {
+                if (selected.length === 0) return;
+                const customerKey = (c: DeliveryChallan) =>
+                  (c.customer.id && c.customer.id !== 'walkin'
+                    ? c.customer.id
+                    : (c.customer.gstin || c.customer.mobile || c.customer.name || '').trim().toLowerCase());
+                const distinctCustomers = new Set(selected.map(customerKey));
+                if (distinctCustomers.size > 1) {
+                  showToast('Select Delivery Challans belonging to the same customer before consolidating.');
+                  return;
+                }
+                const first = selected[0];
+                const mergedItems = selected.flatMap((c) => c.items);
+                const gstRate = appSettings.invoice.defaultGstRate ?? 18;
+                const scheme = businessProfile.taxpayerScheme || 'regular';
+                const pos = resolvePlaceOfSupply(first.customer.shippingState || first.customer.state, first.customer.gstin) || '';
+                const treat = explainSupplyTaxTreatment({
+                  sellerGstin: businessProfile.gstin,
+                  sellerState: businessProfile.state,
+                  customerGstin: first.customer.gstin,
+                  customerState: first.customer.shippingState || first.customer.state,
+                  placeOfSupply: pos,
+                  customerType: first.customer.customerType,
+                  taxpayerScheme: scheme,
+                });
+                const snap = computeMultiRateInvoiceSummary({
+                  items: mergedItems,
+                  taxpayerScheme: scheme,
+                  defaultGstRate: gstRate,
+                  isIntraState: treat.isIntraState,
+                  applyRoundOff: true,
+                  profile: businessProfile,
+                  placeOfSupply: pos,
+                });
+                const invNo = getNextInvoiceNumber(invoices, appSettings.invoice);
+                const newInv: Invoice = {
+                  id: `inv-${Date.now()}`,
+                  invoiceNumber: invNo,
+                  quotationId: selected.map((c) => c.challanNumber).join(', '),
+                  quoteNumber: selected.map((c) => c.challanNumber).join(', '),
+                  date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+                  dueDate: new Date(Date.now() + (appSettings.invoice.defaultDueDays ?? 14) * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+                  placeOfSupply: pos || undefined,
+                  vehicleNumber: first.vehicleNumber,
+                  documentType: snap.documentType,
+                  taxSnapshot: snap,
+                  roundOff: snap.roundOff,
+                  customer: first.customer,
+                  items: mergedItems,
+                  totalAmount: snap.grandTotal,
+                  advanceReceived: 0,
+                  balanceDue: snap.grandTotal,
+                  status: 'pending',
+                  payments: [],
+                  notes: `Consolidated from Challans: ${selected.map((c) => c.challanNumber).join(', ')}`,
+                };
+                setInvoices((prev) => [newInv, ...prev]);
+                setChallans((prev) =>
+                  prev.map((c) =>
+                    selected.some((s) => s.id === c.id)
+                      ? { ...c, status: 'invoiced', linkedInvoiceId: newInv.id, linkedInvoiceNumber: invNo }
+                      : c
+                  )
+                );
+                if (useCloud) {
+                  void dbSaveInvoice(user.id, newInv);
+                  selected.forEach((c) =>
+                    void dbSaveChallan(user.id, { ...c, status: 'invoiced', linkedInvoiceId: newInv.id, linkedInvoiceNumber: invNo })
+                  );
+                }
+                appendAuditLog('invoice', newInv.id, invNo, 'Converted Challans', `Billed ${selected.length} Rule 55 challans`);
+                setFocusedInvoiceId(newInv.id);
+                setActiveTab('invoices');
+                showToast(`Converted ${selected.length} Challan(s) into Invoice ${invNo}!`);
+              }}
+              onSaveJob={(job) => {
+                setJobs((prev) => {
+                  const exists = prev.some((x) => x.id === job.id);
+                  return exists ? prev.map((x) => (x.id === job.id ? job : x)) : [job, ...prev];
+                });
+                if (useCloud) void dbSaveJob(user.id, job);
+                appendAuditLog('job', job.id, job.jobNumber, 'Updated Fabrication Job', `Stage: ${job.stage}`);
+                showToast(`Job Card ${job.jobNumber} (${job.stage}) saved!`);
+              }}
+              onDeleteJob={(id) => {
+                setJobs((prev) => prev.filter((x) => x.id !== id));
+                if (useCloud) void dbDeleteJob(id);
+                showToast('Job card removed.');
+              }}
+              onSaveStockItem={(item) => {
+                setStockItems((prev) => {
+                  const exists = prev.some((x) => x.id === item.id);
+                  return exists ? prev.map((x) => (x.id === item.id ? item : x)) : [item, ...prev];
+                });
+                if (useCloud) void dbSaveStockItem(user.id, item);
+                showToast(`Stock item ${item.sku} saved!`);
+              }}
+              onRecordStockMovement={(mv) => {
+                setStockMovements((prev) => [mv, ...prev]);
+                const delta =
+                  mv.movementType === 'inward_purchase' || mv.movementType === 'offcut_return'
+                    ? mv.quantity
+                    : -mv.quantity;
+                setStockItems((prev) =>
+                  prev.map((it) => {
+                    if (it.id !== mv.stockItemId) return it;
+                    const updated = { ...it, currentQty: Math.max(0, roundCurrency(it.currentQty + delta)) };
+                    if (useCloud) void dbSaveStockItem(user.id, updated);
+                    return updated;
+                  })
+                );
+                if (useCloud) void dbSaveStockMovement(user.id, mv);
+                showToast('Stock ledger updated!');
+              }}
+              onSaveServiceTicket={(tk) => {
+                setServiceTickets((prev) => {
+                  const exists = prev.some((x) => x.id === tk.id);
+                  return exists ? prev.map((x) => (x.id === tk.id ? tk : x)) : [tk, ...prev];
+                });
+                if (useCloud) void dbSaveServiceTicket(user.id, tk);
+                showToast(`Service ticket ${tk.ticketNumber} saved!`);
+              }}
+            />
+          )}
+
           {activeTab === 'reports' && (
             <ReportsView
               invoices={invoices}
@@ -1602,6 +1959,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               receipts={customerReceipts}
               notes={creditDebitNotes}
               auditLogs={auditLogs}
+              expenses={expenses}
+              bankTransactions={bankTransactions}
               businessProfile={businessProfile}
               gstRate={appSettings.invoice.defaultGstRate}
               hsnCode={appSettings.invoice.hsnCode}
@@ -1610,12 +1969,34 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onDeletePurchase={handleDeletePurchase}
               onSaveVendor={handleSaveVendor}
               onDeleteVendor={handleDeleteVendor}
+              onAddExpense={(exp) => {
+                setExpenses((prev) => [exp, ...prev]);
+                if (useCloud) void dbSaveExpense(user.id, exp);
+                appendAuditLog('expense', exp.id, exp.category, 'Recorded Expense', `${exp.description} • ₹${exp.amount}`);
+                showToast('Expense recorded in Day Book!');
+              }}
+              onDeleteExpense={(id) => {
+                setExpenses((prev) => prev.filter((e) => e.id !== id));
+                if (useCloud) void dbDeleteExpense(id);
+                showToast('Expense removed.');
+              }}
+              onImportBankTransactions={(txns) => {
+                setBankTransactions((prev) => [...txns, ...prev]);
+                if (useCloud) txns.forEach((t) => void dbSaveBankTxn(user.id, t));
+                showToast(`Imported ${txns.length} bank statement rows!`);
+              }}
+              onUpdateBankTransaction={(txn) => {
+                setBankTransactions((prev) => prev.map((b) => (b.id === txn.id ? txn : b)));
+                if (useCloud) void dbSaveBankTxn(user.id, txn);
+              }}
             />
           )}
 
           {activeTab === 'settings' && (
             <SettingsView
               orgId={user.orgId}
+              userId={user.id}
+              orgRole={user.orgRole}
               profile={businessProfile}
               appSettings={appSettings}
               quotations={quotations}
@@ -1660,7 +2041,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                     periodLockDate: nextLockDate,
                   };
                   if (useCloud) {
-                    void dbSaveBusinessProfile(user.id, synced);
+                    void dbSaveBusinessProfile(user.id, synced, user.orgId);
                   }
                   return synced;
                 });
@@ -1680,6 +2061,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         <PrintQuoteModal
           isOpen={Boolean(quoteToPrint)}
           onClose={() => setQuoteToPrint(null)}
+          orgId={user.orgId}
+          quoteId={quoteToPrint.id}
           quoteNumber={quoteToPrint.quoteNumber}
           date={quoteToPrint.date}
           validUntil={quoteToPrint.validUntil}
@@ -1738,6 +2121,26 @@ function AuthGate() {
 }
 
 export default function App() {
+  const [portalToken, setPortalToken] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('quoteToken');
+    } catch {
+      return null;
+    }
+  });
+
+  if (portalToken) {
+    return (
+      <PublicQuoteView
+        token={portalToken}
+        onExitPortal={() => {
+          window.history.replaceState({}, '', window.location.pathname);
+          setPortalToken(null);
+        }}
+      />
+    );
+  }
+
   return (
     <AuthProvider>
       <LanguageProvider>

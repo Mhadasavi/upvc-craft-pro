@@ -9,6 +9,8 @@ import {
 } from '../_shared/security.ts';
 import {
   executeEwayBillAdapter,
+  executeEwayBillCancelAdapter,
+  executeEwayBillPartBAdapter,
   resolveProviderEnvironment,
   resolveSupportedProvider,
   type FetchLike,
@@ -138,8 +140,13 @@ export function createEwayBillProxyHandler(deps: EwayProxyDeps) {
     }
 
     const action = String(body.action || 'generate').toLowerCase();
-    if (action !== 'generate' && action !== 'reconcile') {
-      return errorResponse('INVALID_ACTION', 'Supported actions are "generate" and "reconcile".', 400, cors.headers);
+    if (action !== 'generate' && action !== 'reconcile' && action !== 'update_part_b' && action !== 'cancel') {
+      return errorResponse(
+        'INVALID_ACTION',
+        'Supported actions are "generate", "reconcile", "update_part_b", and "cancel".',
+        400,
+        cors.headers
+      );
     }
 
     const invoiceId = typeof body.invoiceId === 'string' ? body.invoiceId.trim() : '';
@@ -310,6 +317,138 @@ export function createEwayBillProxyHandler(deps: EwayProxyDeps) {
         200,
         cors.headers
       );
+    }
+
+    // Handle E-Way Bill Part-B (Vehicle / Transporter) Update via isolated provider adapter
+    if (action === 'update_part_b') {
+      const ebn = String(body.ewayBillNo || '').replace(/\D/g, '');
+      const vehicleNo = String(body.vehicleNo || '').replace(/\s+/g, '').toUpperCase();
+      const fromPlace = String(body.fromPlace || '').trim();
+      const fromState = Number(body.fromState || 0);
+      const transMode = (['1', '2', '3', '4'].includes(String(body.transMode || '1'))
+        ? String(body.transMode || '1')
+        : '1') as '1' | '2' | '3' | '4';
+      const reasonCode = (['1', '2', '3', '4'].includes(String(body.reasonCode || '1'))
+        ? String(body.reasonCode || '1')
+        : '1') as '1' | '2' | '3' | '4';
+      const reasonRem = String(body.reasonRem || 'Vehicle update').trim();
+
+      if (!/^\d{12}$/.test(ebn) || !fromPlace || !fromState || (transMode === '1' && !vehicleNo)) {
+        return errorResponse(
+          'INVALID_PART_B_INPUT',
+          'Part-B update requires 12-digit ewayBillNo, vehicleNo (for Road), fromPlace, and fromState.',
+          400,
+          cors.headers
+        );
+      }
+
+      const storedCreds = await gateway.getConfigAndCredentials(orgId, 'eway_bill', provider, environment, gstin);
+      const opId = `op-ewb-partb-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      const outcome = await executeEwayBillPartBAdapter(
+        {
+          provider,
+          environment,
+          credentials: storedCreds?.credentials || {},
+          ewayBillNo: ebn,
+          vehicleNo,
+          transMode,
+          fromPlace,
+          fromState,
+          reasonCode,
+          reasonRem,
+        },
+        env.get('EWB_LIFECYCLE_LIVE_ENABLED') === 'true'
+      );
+
+      await gateway.writeAuditLog({
+        orgId,
+        actorUserId: user.id,
+        operationId: opId,
+        entityType: 'invoice',
+        entityId: invoiceId,
+        entityLabel: invoice.invoice_number,
+        action: 'EWB_PART_B_UPDATE_ATTEMPT',
+        provider,
+        environment,
+        outcome: outcome.status === 'succeeded' ? 'success' : 'blocked',
+        details: outcome.errorMessage || `Updated Part-B vehicle ${vehicleNo} for EBN ${ebn}.`,
+      });
+
+      if (outcome.status !== 'succeeded') {
+        return errorResponse(
+          outcome.errorCode || 'EWB_PART_B_FAILED',
+          outcome.errorMessage || 'Part-B update could not be dispatched.',
+          outcome.httpStatus,
+          cors.headers,
+          { operationId: opId }
+        );
+      }
+
+      await gateway.updateInvoiceComplianceFields(invoiceId, orgId, {
+        vehicle_number: vehicleNo || null,
+      });
+
+      return jsonResponse({ ok: true, operationId: opId, ewayBillNo: ebn, validUpto: outcome.validUpto }, 200, cors.headers);
+    }
+
+    // Handle E-Way Bill 24-Hour Cancellation via isolated provider adapter
+    if (action === 'cancel') {
+      const ebn = String(body.ewayBillNo || '').replace(/\D/g, '');
+      const rsnCode = Number(body.cancelRsnCode || 0);
+      const cancelRmrk = String(body.cancelRmrk || '').trim();
+      if (!/^\d{12}$/.test(ebn) || ![1, 2, 3, 4].includes(rsnCode) || !cancelRmrk) {
+        return errorResponse(
+          'INVALID_CANCEL_INPUT',
+          'Cancellation requires 12-digit ewayBillNo, cancelRsnCode (1..4), and cancelRmrk.',
+          400,
+          cors.headers
+        );
+      }
+
+      const storedCreds = await gateway.getConfigAndCredentials(orgId, 'eway_bill', provider, environment, gstin);
+      const opId = `op-ewb-cancel-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      const outcome = await executeEwayBillCancelAdapter(
+        {
+          provider,
+          environment,
+          credentials: storedCreds?.credentials || {},
+          ewayBillNo: ebn,
+          cancelRsnCode: rsnCode as 1 | 2 | 3 | 4,
+          cancelRmrk,
+        },
+        env.get('EWB_LIFECYCLE_LIVE_ENABLED') === 'true'
+      );
+
+      await gateway.writeAuditLog({
+        orgId,
+        actorUserId: user.id,
+        operationId: opId,
+        entityType: 'invoice',
+        entityId: invoiceId,
+        entityLabel: invoice.invoice_number,
+        action: 'EWB_CANCEL_ATTEMPT',
+        provider,
+        environment,
+        outcome: outcome.status === 'succeeded' ? 'success' : 'blocked',
+        details: outcome.errorMessage || `Cancelled E-Way Bill ${ebn}.`,
+      });
+
+      if (outcome.status !== 'succeeded') {
+        return errorResponse(
+          outcome.errorCode || 'EWB_CANCEL_FAILED',
+          outcome.errorMessage || 'E-Way Bill cancellation could not be dispatched.',
+          outcome.httpStatus,
+          cors.headers,
+          { operationId: opId }
+        );
+      }
+
+      await gateway.updateInvoiceComplianceFields(invoiceId, orgId, {
+        eway_bill_number: null,
+        eway_bill_valid_upto: null,
+      });
+
+      return jsonResponse({ ok: true, operationId: opId, ewayBillNo: ebn, cancelled: true }, 200, cors.headers);
     }
 
     // Validate bill payload before consuming provider quota or locking

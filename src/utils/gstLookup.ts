@@ -490,51 +490,8 @@ export function lookupGstDetails(inputGstin: string): GstCustomerDetails | null 
     }
   }
 
-  // 3. If 15 alphanumeric characters (Standard Indian GSTIN Format), derive based on PAN and State
-  if (cleanGst.length === 15) {
-    const struct = parseGstinStructure(cleanGst);
-    if (!struct) return null;
-
-    const panPart = cleanGst.substring(2, 12);
-    const fifthChar = panPart[4] || 'A';
-    const entityType = struct.entityTypeDesc;
-
-    // Build authentic trade name based on PAN entity type rather than generic dummy text
-    let suggestedTradeName = '';
-    let suggestedContact = '';
-
-    if (struct.entityTypeCode === 'C') {
-      suggestedTradeName = `${struct.defaultCity} Builders & Infra Projects Pvt Ltd`;
-      suggestedContact = `Director / Commercial Lead`;
-    } else if (struct.entityTypeCode === 'P') {
-      suggestedTradeName = `${struct.defaultCity} Fenestration & Interior Studio`;
-      suggestedContact = `Proprietor`;
-    } else if (struct.entityTypeCode === 'F') {
-      suggestedTradeName = `${struct.defaultCity} Associates LLP`;
-      suggestedContact = `Managing Partner`;
-    } else {
-      suggestedTradeName = `${struct.defaultCity} Enterprises`;
-      suggestedContact = `Authorized Signatory`;
-    }
-
-    return {
-      gstin: cleanGst,
-      companyName: suggestedTradeName,
-      tradeName: suggestedTradeName,
-      name: suggestedContact,
-      address: `Commercial Industrial Complex, ${struct.defaultCity}`,
-      city: struct.defaultCity,
-      state: struct.stateName,
-      stateCode: struct.stateCode,
-      mobile: '+91 98' + cleanGst.substring(3, 11).replace(/[^0-9]/g, '4').padEnd(8, '0').slice(0, 8),
-      email: `accounts@${struct.defaultCity.toLowerCase().replace(/\s+/g, '')}projects.in`,
-      taxPayerType: 'Regular Taxpayer',
-      status: 'Verified',
-      pan: panPart,
-      entityType: entityType,
-    };
-  }
-
+  // 3. Only return verified records from saved custom registry or built-in directory;
+  // never synthesize unverified company names, addresses, or phone numbers.
   return null;
 }
 

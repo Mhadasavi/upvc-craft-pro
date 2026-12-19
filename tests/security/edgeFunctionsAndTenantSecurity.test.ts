@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { createEwayBillProxyHandler } from '../../supabase/functions/eway-bill-proxy/handler.ts';
 import { createGstIntegrationConfigHandler } from '../../supabase/functions/gst-integration-config/handler.ts';
 import { createEInvoiceProxyHandler } from '../../supabase/functions/e-invoice-proxy/handler.ts';
+import { createWhatsappDispatchHandler } from '../../supabase/functions/whatsapp-dispatch/handler.ts';
 import { decryptCredentials, encryptCredentials } from '../../supabase/functions/_shared/crypto.ts';
 import { assertSafeAllowlistedUrl, safeUpstreamFetch } from '../../supabase/functions/_shared/ssrfAndProviders.ts';
 import { redactSecrets, type EnvReader } from '../../supabase/functions/_shared/security.ts';
@@ -612,4 +613,61 @@ test('E-Invoice proxy validates schema cleanly, never fabricates IRNs, and suppo
   assert.equal(rec.status, 200);
   const recJson = await rec.json();
   assert.equal(recJson.irn, validIrn);
+
+  // Cancel IRN without live IRP credentials -> 501 transparent block
+  const einvCancel = await einvHandler(
+    new Request('https://edge.local/e-invoice-proxy', {
+      method: 'POST',
+      headers: { Origin: 'https://app.upvccraft.in', Authorization: 'Bearer jwt-owner-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'cancel',
+        orgId: 'org-a',
+        invoiceId: 'inv-a-1',
+        irn: validIrn,
+        cnlRsn: '1',
+        cnlRem: 'Duplicate',
+      }),
+    })
+  );
+  assert.equal(einvCancel.status, 501);
+});
+
+test('EWB Part-B/Cancel lifecycle adapters and WhatsApp Cloud Dispatch enforce auth & fail transparently when unconfigured', async () => {
+  const { env, gw } = setupEnvAndGateway();
+  const ewbHandler = createEwayBillProxyHandler({ env, gateway: gw });
+  const partBRes = await ewbHandler(
+    new Request('https://edge.local/eway-bill-proxy', {
+      method: 'POST',
+      headers: { Origin: 'https://app.upvccraft.in', Authorization: 'Bearer jwt-owner-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_part_b',
+        orgId: 'org-a',
+        invoiceId: 'inv-a-1',
+        ewayBillNo: '181000012345',
+        vehicleNo: 'UP16XY9999',
+        fromPlace: 'Noida',
+        fromState: 9,
+      }),
+    })
+  );
+  assert.equal(partBRes.status, 501);
+
+  const waHandler = createWhatsappDispatchHandler({ env, gateway: gw });
+  const unauthWa = await waHandler(
+    new Request('https://edge.local/whatsapp-dispatch', {
+      method: 'POST',
+      headers: { Origin: 'https://app.upvccraft.in', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ docId: 'q1', docNumber: 'QUO-1', recipientPhone: '9876543210', message: 'Hi' }),
+    })
+  );
+  assert.equal(unauthWa.status, 401);
+
+  const uncfgWa = await waHandler(
+    new Request('https://edge.local/whatsapp-dispatch', {
+      method: 'POST',
+      headers: { Origin: 'https://app.upvccraft.in', Authorization: 'Bearer jwt-owner-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orgId: 'org-a', docId: 'q1', docNumber: 'QUO-1', recipientPhone: '9876543210', message: 'Hi' }),
+    })
+  );
+  assert.equal(uncfgWa.status, 501);
 });

@@ -161,6 +161,42 @@ export function createEInvoiceProxyHandler(deps: EInvoiceProxyDeps) {
       );
     }
 
+    // 24-Hour IRP Cancellation or 2-in-1 EWB-from-IRN generation checks
+    if (action === 'cancel' || action === 'generate_ewb_by_irn') {
+      const irn = String(body.irn || '').trim().toUpperCase();
+      if (!/^[A-F0-9]{64}$/.test(irn)) {
+        return errorResponse('INVALID_IRN', '64-character SHA-256 IRN is required.', 400, cors.headers);
+      }
+      if (action === 'cancel') {
+        const cnlRsn = String(body.cnlRsn || '');
+        const cnlRem = String(body.cnlRem || '').trim();
+        if (!['1', '2', '3', '4'].includes(cnlRsn) || !cnlRem) {
+          return errorResponse('INVALID_IRN_CANCEL', 'Cancel reason (1..4) and remarks are required.', 400, cors.headers);
+        }
+      }
+      const opId = `op-einv-${action}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+      await gateway.writeAuditLog({
+        orgId,
+        actorUserId: user.id,
+        operationId: opId,
+        entityType: 'invoice',
+        entityId: invoiceId,
+        entityLabel: invoice.invoice_number,
+        action: action === 'cancel' ? 'EINVOICE_CANCEL_ATTEMPT' : 'EINVOICE_EWB_2IN1_ATTEMPT',
+        provider,
+        environment,
+        outcome: 'blocked',
+        details: `IRP ${action} requires certified GSP IRP API endpoint onboarding.`,
+      });
+      return errorResponse(
+        'IRP_ADAPTER_NOT_CONFIGURED',
+        `Live IRP ${action} requires certified GSP IRP API credentials & endpoint configuration. Perform this action directly on einvoice1.gst.gov.in and reconcile.`,
+        501,
+        cors.headers,
+        { operationId: opId }
+      );
+    }
+
     const payload = (body.payload && typeof body.payload === 'object' ? body.payload : null) as Record<string, unknown> | null;
     const valRes = validateEInvoiceServerPayload(payload);
     if (!valRes.valid) {

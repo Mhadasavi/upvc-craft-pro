@@ -3,15 +3,22 @@ build/
 dist/
 coverage/
 .DS_Store
+Thumbs.db
 *.log
+*.tsbuildinfo
+*.pbtxt
 .env*
 !.env.example
 .antigravity/
+.gemini/
+.vite/
+.vite-temp/
+.wrangler/
+.supabase/
+supabase/.temp/
+supabase/.branches/
 
 # IDE
-.idea/**/workspace.xml
-.idea/**/tasks.xml
-.idea/**/shelf/
-.idea/**/contentModel.xml
+.idea/
 .vscode/
 
