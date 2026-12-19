@@ -174,8 +174,8 @@ export function buildNicEInvoicePayload(
   const defaultGstRate = opts?.gstRate ?? 18;
   const defaultHsn = (opts?.defaultHsn || '39252000').replace(/\D/g, '') || '39252000';
   const sellerGstin = (profile.gstin || '').trim().toUpperCase();
-  const sellerStateCode = resolveStateCodeStr(profile.state, sellerGstin, '27');
-  const sellerPin = parseInt((profile.pinCode || '').replace(/\D/g, '') || '400001', 10);
+  const sellerStateCode = resolveStateCodeStr(profile.state, sellerGstin, '');
+  const sellerPin = parseInt((profile.pinCode || '').replace(/\D/g, '') || '0', 10);
 
   const buyerGstinRaw = (invoice.customer.gstin || '').trim().toUpperCase();
   const isExport = invoice.customer.customerType === 'export';

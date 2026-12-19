@@ -1,4 +1,5 @@
 import { buildDocumentBaseTitle } from './printDocument';
+import { isSupabaseConfigured, supabase } from './supabaseClient';
 
 export interface SharePdfWhatsAppParams {
   htmlContent: string;
@@ -309,4 +310,45 @@ export async function sharePdfDocumentViaWhatsApp(
       ? `PDF "${pdfFile.name}" downloaded. Direct file sharing on mobile requires HTTPS (open via https:// or attach the downloaded PDF in WhatsApp).`
       : `PDF "${pdfFile.name}" downloaded — attach or drag it into the opened WhatsApp chat.`,
   };
+}
+
+export async function dispatchWhatsAppCloudApi(params: {
+  orgId?: string;
+  recipientPhone: string;
+  docType: 'quotation' | 'invoice';
+  docId: string;
+  docNumber: string;
+  message: string;
+}): Promise<{ ok: boolean; messageId?: string; error?: string; code?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, code: 'OFFLINE', error: 'Supabase Cloud Auth is required for WhatsApp Cloud API dispatch.' };
+  }
+  try {
+    const { data, error } = await supabase.functions.invoke('whatsapp-dispatch', {
+      body: {
+        orgId: params.orgId,
+        recipientPhone: params.recipientPhone,
+        docType: params.docType,
+        docId: params.docId,
+        docNumber: params.docNumber,
+        message: params.message,
+      },
+    });
+    if (error) {
+      let msg = error.message || 'WhatsApp dispatch failed.';
+      let code = 'DISPATCH_ERROR';
+      try {
+        const ctxBody = (error as any)?.context ? await (error as any).context.json() : null;
+        if (ctxBody?.message) msg = ctxBody.message;
+        if (ctxBody?.code) code = ctxBody.code;
+      } catch {}
+      return { ok: false, code, error: msg };
+    }
+    if (data?.ok) {
+      return { ok: true, messageId: data.messageId };
+    }
+    return { ok: false, code: data?.code || 'DISPATCH_FAILED', error: data?.message || 'Unexpected WhatsApp API response.' };
+  } catch (err: any) {
+    return { ok: false, code: 'NETWORK_ERROR', error: err?.message || 'Failed calling WhatsApp dispatch.' };
+  }
 }

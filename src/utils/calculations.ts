@@ -9,6 +9,7 @@ import {
   EInvoiceEnforcementPolicy,
   EInvoiceStatus,
   ExtraCharge,
+  IndustryType,
   InvoiceDocumentType,
   InvoiceRateBreakupRow,
   InvoiceTaxSnapshot,
@@ -26,6 +27,8 @@ import {
   QuotationNumberFormat,
   QuotationSettings,
 } from '../types';
+import { WOODEN_DOOR_PRESETS } from '../modules/wooden-doors';
+import { INTERIORS_SERVICE_PRESETS } from '../modules/interiors-services';
 
 /**
  * Convert any supported dimension unit to inches
@@ -1159,6 +1162,53 @@ export function computeMultiRateInvoiceSummary(params: {
 }
 
 /**
+ * Computes consistent quotation subtotal, GST, round-off, and grand total
+ * using the same multi-rate, discount, extraCharges, and taxpayerScheme logic
+ * across Builder, SummaryBar, Dashboard, Quotations Directory, Revisions, and Cloud Save.
+ */
+export function computeQuotationTotals(
+  quote: Pick<
+    Quotation,
+    | 'items'
+    | 'extraCharges'
+    | 'discountType'
+    | 'discountValue'
+    | 'autoRoundOff'
+    | 'roundOff'
+    | 'gstRate'
+    | 'customer'
+  >,
+  profile?: Partial<BusinessProfile>,
+  defaultGstRate = 18
+): InvoiceTaxSnapshot {
+  const effectiveDefaultRate = quote.gstRate !== undefined ? quote.gstRate : defaultGstRate;
+  const scheme = profile?.taxpayerScheme || 'regular';
+  const treatment = explainSupplyTaxTreatment({
+    sellerGstin: profile?.gstin,
+    sellerState: profile?.state,
+    customerGstin: quote.customer?.gstin,
+    shipToGstin: quote.customer?.shippingGstin,
+    customerState: quote.customer?.shippingState || quote.customer?.state,
+    customerType: quote.customer?.customerType,
+    taxpayerScheme: scheme,
+  });
+
+  return computeMultiRateInvoiceSummary({
+    items: quote.items || [],
+    extraCharges: quote.extraCharges || [],
+    billDiscountType: quote.discountType,
+    billDiscountValue: quote.discountValue,
+    taxpayerScheme: scheme,
+    defaultGstRate: effectiveDefaultRate,
+    isIntraState: treatment.isIntraState,
+    supplyReason: treatment.supplyReason,
+    applyRoundOff: quote.autoRoundOff !== undefined ? Boolean(quote.autoRoundOff) : true,
+    manualRoundOff: quote.roundOff,
+    profile,
+  });
+}
+
+/**
  * Shared minor-unit tax calculation for Credit & Debit Notes.
  */
 export function computeCreditDebitNoteSummary(params: {
@@ -1488,4 +1538,75 @@ export function isInvoiceEditLocked(
   }
 
   return { locked: false };
+}
+
+/**
+ * Generates industry-specific catalog presets without modifying uPVC extrusion defaults.
+ */
+export function buildIndustryRatePresets(industryType?: IndustryType): RateSheetItem[] {
+  if (industryType === 'wooden_doors') {
+    return WOODEN_DOOR_PRESETS.map((p) => ({
+      id: `ind-${p.id}`,
+      typologyId: p.id,
+      name: `${p.name} (${p.woodSpecies})`,
+      baseRatePerSqFt: p.baseRatePerSqFt,
+      category: 'doors' as const,
+      itemType: 'finished_goods' as const,
+      uqc: p.defaultUqc,
+      defaultHsnSac: p.defaultHsn,
+      defaultGstRate: p.defaultGstRate,
+      defaultTaxCategory: 'taxable' as const,
+      defaultPricingMode: 'auto' as const,
+      isCustom: true,
+    }));
+  }
+  if (industryType === 'interiors_services') {
+    return INTERIORS_SERVICE_PRESETS.map((p) => ({
+      id: `ind-${p.id}`,
+      typologyId: p.id,
+      name: p.name,
+      baseRatePerSqFt: p.baseUnitRate,
+      category: 'custom' as const,
+      itemType: 'service' as const,
+      uqc: p.defaultUqc,
+      defaultHsnSac: p.defaultSac,
+      defaultGstRate: p.defaultGstRate,
+      defaultTaxCategory: 'taxable' as const,
+      defaultPricingMode: p.defaultUqc === 'NOS' ? ('fixed_unit' as const) : ('auto' as const),
+      isCustom: true,
+    }));
+  }
+  if (industryType === 'architectural_gates') {
+    return [
+      {
+        id: 'ind-ms-cnc-gate',
+        typologyId: 'ms-cnc-laser-gate',
+        name: 'MS Laser-Cut CNC Main Gate',
+        baseRatePerSqFt: 520,
+        category: 'doors',
+        itemType: 'finished_goods',
+        uqc: 'SQF',
+        defaultHsnSac: '73089090',
+        defaultGstRate: 18,
+        defaultTaxCategory: 'taxable',
+        defaultPricingMode: 'auto',
+        isCustom: true,
+      },
+      {
+        id: 'ind-ss304-railing',
+        typologyId: 'ss304-glass-railing',
+        name: 'SS-304 Toughened Glass Balcony Railing',
+        baseRatePerSqFt: 780,
+        category: 'custom',
+        itemType: 'finished_goods',
+        uqc: 'SQF',
+        defaultHsnSac: '73089090',
+        defaultGstRate: 18,
+        defaultTaxCategory: 'taxable',
+        defaultPricingMode: 'auto',
+        isCustom: true,
+      },
+    ];
+  }
+  return [];
 }

@@ -1,41 +1,59 @@
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
-import { computeGstTotals } from '../utils/calculations';
+import { computeQuotationTotals } from '../utils/calculations';
 import { sanitizeAppSettingsForStorage } from '../utils/storage';
 import {
   AdminUserAccount,
   AppSettings,
   AuditEvent,
+  BankTransaction,
   BusinessProfile,
   CreditDebitNote,
   Customer,
   CustomerReceipt,
+  DeliveryChallan,
+  ExpenseEntry,
+  FabricationJobCard,
   Invoice,
+  OrgGstinRecord,
+  OrgMemberRecord,
+  OrgRole,
   PaymentRecord,
   PurchaseEntry,
   Quotation,
   QuotationStatus,
   RateSheetItem,
+  RawMaterialStockItem,
+  ServiceTicket,
+  StockMovement,
   Vendor,
 } from '../types';
 
 /**
  * Multi-Tenant Supabase Data Service
- * All reads and writes are scoped by `userId` (`auth.uid()`) so every registered shop
- * has strict tenant isolation in PostgreSQL + RLS.
+ * Tenant isolation is enforced at the database layer via PostgreSQL Row Level Security
+ * (`org_id` membership & RBAC roles). Optional `orgId` scopes queries when switching orgs.
  */
+
+function applyOrgScope(query: any, orgId?: string) {
+  return orgId ? query.eq('org_id', orgId) : query;
+}
 
 // ================= CUSTOMERS =================
 
-export async function dbFetchCustomers(userId: string): Promise<Customer[] | null> {
+export async function dbFetchCustomers(userId: string, orgId?: string): Promise<Customer[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('customers')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let { data, error } = await applyOrgScope(
+      supabase.from('customers').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('customers').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
-    return (data || []).map((row) => ({
+    return (data || []).map((row: any) => ({
       id: row.id,
       name: row.name,
       companyName: row.company_name || undefined,
@@ -106,8 +124,7 @@ export async function dbDeleteCustomer(userId: string, customerId: string): Prom
     const { error } = await supabase
       .from('customers')
       .delete()
-      .eq('id', customerId)
-      .eq('user_id', userId);
+      .eq('id', customerId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -223,37 +240,43 @@ function mapLineItemRow(i: any) {
 
 // ================= QUOTATIONS =================
 
-export async function dbFetchQuotations(userId: string): Promise<Quotation[] | null> {
+export async function dbFetchQuotations(userId: string, orgId?: string): Promise<Quotation[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
     let rows: any[] | null = null;
-    const { data, error } = await supabase
-      .from('quotations')
-      .select('*, customer:customers(*), items:quotation_items(*)')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    const { data, error } = await applyOrgScope(
+      supabase
+        .from('quotations')
+        .select('*, customer:customers(*), items:quotation_items(*)')
+        .order('created_at', { ascending: false }),
+      orgId
+    );
 
     if (!error) {
       rows = data || [];
     } else {
       // Fallback if PostgREST embedded relation cache hasn't refreshed after schema setup
       console.warn('[Supabase] Embedded quotation join failed, using separate queries:', error.message);
-      const { data: baseQuotes, error: baseErr } = await supabase
-        .from('quotations')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false });
+      let { data: baseQuotes, error: baseErr } = await applyOrgScope(
+        supabase.from('quotations').select('*').order('created_at', { ascending: false }),
+        orgId
+      );
+      if (baseErr && (String(baseErr.code || '') === '42703' || String(baseErr.code || '') === 'PGRST204')) {
+        const retry = await supabase.from('quotations').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+        baseQuotes = retry.data;
+        baseErr = retry.error;
+      }
       if (baseErr) throw baseErr;
 
       const quoteList = baseQuotes || [];
-      const quoteIds = quoteList.map((q) => q.id);
+      const quoteIds = quoteList.map((q: any) => q.id);
       let itemsByQuoteId = new Map<string, any[]>();
       let customersById = new Map<string, any>();
 
       if (quoteIds.length > 0) {
         const [{ data: rawItems }, { data: rawCusts }] = await Promise.all([
           supabase.from('quotation_items').select('*').in('quotation_id', quoteIds),
-          supabase.from('customers').select('*').eq('user_id', userId),
+          applyOrgScope(supabase.from('customers').select('*'), orgId),
         ]);
         (rawItems || []).forEach((it: any) => {
           const arr = itemsByQuoteId.get(it.quotation_id) || [];
@@ -265,7 +288,7 @@ export async function dbFetchQuotations(userId: string): Promise<Quotation[] | n
         });
       }
 
-      rows = quoteList.map((q) => ({
+      rows = quoteList.map((q: any) => ({
         ...q,
         customer: q.customer_id ? customersById.get(q.customer_id) || null : null,
         items: itemsByQuoteId.get(q.id) || [],
@@ -283,6 +306,11 @@ export async function dbFetchQuotations(userId: string): Promise<Quotation[] | n
       paymentTerms: row.payment_terms || '50% Advance, 40% Dispatch, 10% Handover',
       createdAt: row.created_at,
       extraCharges: Array.isArray(row.extra_charges) ? row.extra_charges : [],
+      shareToken: row.share_token || undefined,
+      revisionNumber: row.revision_number !== undefined ? Number(row.revision_number) : undefined,
+      revisions: Array.isArray(row.revisions) ? row.revisions : undefined,
+      approvedAt: row.approved_at || undefined,
+      approvedByName: row.approved_by_name || undefined,
       supplyNature: row.customer_snapshot?.__supplyNature || undefined,
       taxPricingMode: row.customer_snapshot?.__taxPricingMode || undefined,
       gstRate: row.customer_snapshot?.__gstRate !== undefined ? Number(row.customer_snapshot.__gstRate) : undefined,
@@ -310,10 +338,11 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
     }
 
     const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
-    const itemsSubtotal = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
-    const extraTotal = (quote.extraCharges || []).reduce((acc, c) => acc + (Number(c.amount) || 0), 0);
-    const subtotal = itemsSubtotal + extraTotal;
-    const { gstAmount, roundOff, grandTotal } = computeGstTotals(subtotal, gstRate, Boolean(quote.autoRoundOff));
+    const quoteSnap = computeQuotationTotals(quote, undefined, gstRate);
+    const subtotal = quoteSnap.taxableSubtotal;
+    const gstAmount = quoteSnap.totalGst;
+    const roundOff = quoteSnap.roundOff;
+    const grandTotal = quoteSnap.grandTotal;
     const quoteCustomerSnap = {
       ...quote.customer,
       ...(quote.autoRoundOff !== undefined ? { __autoRoundOff: Boolean(quote.autoRoundOff) } : {}),
@@ -325,7 +354,7 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
       ...(quote.discountValue !== undefined ? { __discountValue: quote.discountValue } : {}),
     };
 
-    const { error: quoteErr } = await supabase.from('quotations').upsert({
+    const baseQuoteRow = {
       id: quote.id,
       user_id: userId,
       quote_number: quote.quoteNumber,
@@ -342,7 +371,17 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
       gst_amount: gstAmount,
       grand_total: grandTotal,
       total_area_sqft: totalArea,
-    });
+    };
+    const portalFields = {
+      ...(quote.shareToken ? { share_token: quote.shareToken } : {}),
+      ...(quote.revisionNumber !== undefined ? { revision_number: quote.revisionNumber } : {}),
+      ...(quote.revisions ? { revisions: quote.revisions } : {}),
+    };
+    let { error: quoteErr } = await supabase.from('quotations').upsert({ ...baseQuoteRow, ...portalFields });
+    if (quoteErr && (String(quoteErr.code || '') === '42703' || String(quoteErr.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('quotations').upsert(baseQuoteRow);
+      quoteErr = retry.error;
+    }
     if (quoteErr) throw quoteErr;
 
     // Replace quotation_items cleanly so removed line items do not linger
@@ -413,8 +452,7 @@ export async function dbUpdateQuotationStatus(
     const { error } = await supabase
       .from('quotations')
       .update({ status })
-      .eq('id', quoteId)
-      .eq('user_id', userId);
+      .eq('id', quoteId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -429,8 +467,7 @@ export async function dbDeleteQuotation(userId: string, quoteId: string): Promis
     const { error } = await supabase
       .from('quotations')
       .delete()
-      .eq('id', quoteId)
-      .eq('user_id', userId);
+      .eq('id', quoteId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -441,29 +478,35 @@ export async function dbDeleteQuotation(userId: string, quoteId: string): Promis
 
 // ================= INVOICES & PAYMENTS =================
 
-export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null> {
+export async function dbFetchInvoices(userId: string, orgId?: string): Promise<Invoice[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
     let rows: any[] | null = null;
-    const { data, error } = await supabase
-      .from('invoices')
-      .select('*, customer:customers(*), items:invoice_items(*), payments:invoice_payments(*)')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    const { data, error } = await applyOrgScope(
+      supabase
+        .from('invoices')
+        .select('*, customer:customers(*), items:invoice_items(*), payments:invoice_payments(*)')
+        .order('created_at', { ascending: false }),
+      orgId
+    );
 
     if (!error) {
       rows = data || [];
     } else {
       console.warn('[Supabase] Embedded invoice join failed, using separate queries:', error.message);
-      const { data: baseInvoices, error: baseErr } = await supabase
-        .from('invoices')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false });
+      let { data: baseInvoices, error: baseErr } = await applyOrgScope(
+        supabase.from('invoices').select('*').order('created_at', { ascending: false }),
+        orgId
+      );
+      if (baseErr && (String(baseErr.code || '') === '42703' || String(baseErr.code || '') === 'PGRST204')) {
+        const retry = await supabase.from('invoices').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+        baseInvoices = retry.data;
+        baseErr = retry.error;
+      }
       if (baseErr) throw baseErr;
 
       const invList = baseInvoices || [];
-      const invIds = invList.map((inv) => inv.id);
+      const invIds = invList.map((inv: any) => inv.id);
       let itemsByInvId = new Map<string, any[]>();
       let paymentsByInvId = new Map<string, any[]>();
       let customersById = new Map<string, any>();
@@ -472,7 +515,7 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
         const [{ data: rawItems }, { data: rawPayments }, { data: rawCusts }] = await Promise.all([
           supabase.from('invoice_items').select('*').in('invoice_id', invIds),
           supabase.from('invoice_payments').select('*').in('invoice_id', invIds),
-          supabase.from('customers').select('*').eq('user_id', userId),
+          applyOrgScope(supabase.from('customers').select('*'), orgId),
         ]);
         (rawItems || []).forEach((it: any) => {
           const arr = itemsByInvId.get(it.invoice_id) || [];
@@ -489,7 +532,7 @@ export async function dbFetchInvoices(userId: string): Promise<Invoice[] | null>
         });
       }
 
-      rows = invList.map((inv) => ({
+      rows = invList.map((inv: any) => ({
         ...inv,
         customer: inv.customer_id ? customersById.get(inv.customer_id) || null : null,
         items: itemsByInvId.get(inv.id) || [],
@@ -736,8 +779,7 @@ export async function dbDeleteInvoice(userId: string, invoiceId: string): Promis
     const { error } = await supabase
       .from('invoices')
       .delete()
-      .eq('id', invoiceId)
-      .eq('user_id', userId);
+      .eq('id', invoiceId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -748,14 +790,17 @@ export async function dbDeleteInvoice(userId: string, invoiceId: string): Promis
 
 // ================= BUSINESS PROFILE =================
 
-export async function dbFetchBusinessProfile(userId: string): Promise<BusinessProfile | null> {
+export async function dbFetchBusinessProfile(userId: string, orgId?: string): Promise<BusinessProfile | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('business_profile')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle();
+    let { data, error } = await (orgId
+      ? supabase.from('business_profile').select('*').eq('org_id', orgId).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+      : supabase.from('business_profile').select('*').eq('user_id', userId).maybeSingle());
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('business_profile').select('*').eq('user_id', userId).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     if (!data) return null;
     return {
@@ -788,40 +833,50 @@ export async function dbFetchBusinessProfile(userId: string): Promise<BusinessPr
 
 export async function dbSaveBusinessProfile(
   userId: string,
-  profile: BusinessProfile
+  profile: BusinessProfile,
+  orgId?: string
 ): Promise<{ success: boolean; error?: string }> {
   if (!isSupabaseConfigured || !supabase || !userId) {
     return { success: false, error: 'Supabase cloud auth is not configured.' };
   }
   try {
     const cleanGstin = (profile.gstin || '').trim().toUpperCase().slice(0, 15);
-    const { error } = await supabase.from('business_profile').upsert(
-      {
-        user_id: userId,
-        shop_name: (profile.shopName || 'My uPVC Workshop').trim(),
-        tagline: (profile.tagline || '').trim(),
-        owner_name: (profile.ownerName || 'Shop Owner').trim(),
-        role: (profile.role || 'Proprietor').trim(),
-        mobile: (profile.mobile || '').trim(),
-        email: (profile.email || '').trim(),
-        address: (profile.address || '').trim(),
-        city: (profile.city || '').trim(),
-        state: (profile.state || '').trim(),
-        pin_code: (profile.pinCode || '').trim(),
-        gstin: cleanGstin,
-        bank_name: (profile.bankName || '').trim(),
-        account_no: (profile.accountNo || '').trim(),
-        ifsc_code: (profile.ifscCode || '').trim().toUpperCase(),
-        upi_id: (profile.upiId || '').trim(),
-        rate_tier: profile.rateTier || 'Standard Commercial',
-        terms_and_conditions: Array.isArray(profile.termsAndConditions) ? profile.termsAndConditions : [],
-        logo_url: profile.logoUrl || null,
-        company_logo_url: profile.companyLogoUrl || null,
-        avatar_url: profile.avatarUrl || null,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' }
-    );
+    const payload = {
+      shop_name: (profile.shopName || 'My uPVC Workshop').trim(),
+      tagline: (profile.tagline || '').trim(),
+      owner_name: (profile.ownerName || 'Shop Owner').trim(),
+      role: (profile.role || 'Proprietor').trim(),
+      mobile: (profile.mobile || '').trim(),
+      email: (profile.email || '').trim(),
+      address: (profile.address || '').trim(),
+      city: (profile.city || '').trim(),
+      state: (profile.state || '').trim(),
+      pin_code: (profile.pinCode || '').trim(),
+      gstin: cleanGstin,
+      bank_name: (profile.bankName || '').trim(),
+      account_no: (profile.accountNo || '').trim(),
+      ifsc_code: (profile.ifscCode || '').trim().toUpperCase(),
+      upi_id: (profile.upiId || '').trim(),
+      rate_tier: profile.rateTier || 'Standard Commercial',
+      terms_and_conditions: Array.isArray(profile.termsAndConditions) ? profile.termsAndConditions : [],
+      logo_url: profile.logoUrl || null,
+      company_logo_url: profile.companyLogoUrl || null,
+      avatar_url: profile.avatarUrl || null,
+      updated_at: new Date().toISOString(),
+    };
+    if (orgId) {
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('business_profile')
+        .update(payload)
+        .eq('org_id', orgId)
+        .select('user_id');
+      if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return { success: true };
+      }
+    }
+    const { error } = await supabase
+      .from('business_profile')
+      .upsert({ user_id: userId, ...payload }, { onConflict: 'user_id' });
     if (error) throw error;
     return { success: true };
   } catch (err: any) {
@@ -832,15 +887,17 @@ export async function dbSaveBusinessProfile(
 
 // ================= RATE SHEET =================
 
-export async function dbFetchRateSheet(userId: string): Promise<RateSheetItem[] | null> {
+export async function dbFetchRateSheet(userId: string, orgId?: string): Promise<RateSheetItem[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('rate_sheet_items')
-      .select('*')
-      .eq('user_id', userId);
+    let { data, error } = await applyOrgScope(supabase.from('rate_sheet_items').select('*'), orgId);
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('rate_sheet_items').select('*').eq('user_id', userId);
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
-    return (data || []).map((row) => ({
+    return (data || []).map((row: any) => ({
       id: row.id,
       typologyId: row.typology_id,
       name: row.name,
@@ -894,14 +951,17 @@ export async function dbSaveRateSheet(userId: string, rates: RateSheetItem[]): P
 
 // ================= APP SETTINGS =================
 
-export async function dbFetchAppSettings(userId: string): Promise<AppSettings | null> {
+export async function dbFetchAppSettings(userId: string, orgId?: string): Promise<AppSettings | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('app_settings')
-      .select('settings')
-      .eq('user_id', userId)
-      .maybeSingle();
+    let { data, error } = await (orgId
+      ? supabase.from('app_settings').select('settings').eq('org_id', orgId).order('updated_at', { ascending: false }).limit(1).maybeSingle()
+      : supabase.from('app_settings').select('settings').eq('user_id', userId).maybeSingle());
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('app_settings').select('settings').eq('user_id', userId).maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return data?.settings ? sanitizeAppSettingsForStorage(data.settings as AppSettings) : null;
   } catch (err) {
@@ -910,14 +970,25 @@ export async function dbFetchAppSettings(userId: string): Promise<AppSettings | 
   }
 }
 
-export async function dbSaveAppSettings(userId: string, settings: AppSettings): Promise<boolean> {
+export async function dbSaveAppSettings(userId: string, settings: AppSettings, orgId?: string): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
     const cleanSettings = sanitizeAppSettingsForStorage(settings);
+    const nowIso = new Date().toISOString();
+    if (orgId) {
+      const { data: updatedRows, error: updErr } = await supabase
+        .from('app_settings')
+        .update({ settings: cleanSettings, updated_at: nowIso })
+        .eq('org_id', orgId)
+        .select('user_id');
+      if (!updErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+        return true;
+      }
+    }
     const { error } = await supabase.from('app_settings').upsert({
       user_id: userId,
       settings: cleanSettings,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso,
     });
     if (error) throw error;
     return true;
@@ -988,16 +1059,20 @@ export async function dbFetchAuditLogs(orgId?: string): Promise<AuditEvent[] | n
 
 // ================= PURCHASE / ITC ENTRIES =================
 
-export async function dbFetchPurchases(userId: string): Promise<PurchaseEntry[] | null> {
+export async function dbFetchPurchases(userId: string, orgId?: string): Promise<PurchaseEntry[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('purchase_entries')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let { data, error } = await applyOrgScope(
+      supabase.from('purchase_entries').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('purchase_entries').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
-    return (data || []).map((row) => ({
+    return (data || []).map((row: any) => ({
       id: row.id,
       billNumber: row.bill_number,
       billDate: row.bill_date,
@@ -1072,8 +1147,7 @@ export async function dbDeletePurchase(userId: string, purchaseId: string): Prom
     const { error } = await supabase
       .from('purchase_entries')
       .delete()
-      .eq('id', purchaseId)
-      .eq('user_id', userId);
+      .eq('id', purchaseId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -1084,16 +1158,20 @@ export async function dbDeletePurchase(userId: string, purchaseId: string): Prom
 
 // ================= CREDIT / DEBIT NOTES =================
 
-export async function dbFetchNotes(userId: string): Promise<CreditDebitNote[] | null> {
+export async function dbFetchNotes(userId: string, orgId?: string): Promise<CreditDebitNote[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('credit_debit_notes')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let { data, error } = await applyOrgScope(
+      supabase.from('credit_debit_notes').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('credit_debit_notes').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
-    return (data || []).map((row) => ({
+    return (data || []).map((row: any) => ({
       id: row.id,
       noteNumber: row.note_number,
       type: row.note_type === 'debit' ? 'debit' : 'credit',
@@ -1164,8 +1242,7 @@ export async function dbDeleteNote(userId: string, noteId: string): Promise<bool
     const { error } = await supabase
       .from('credit_debit_notes')
       .delete()
-      .eq('id', noteId)
-      .eq('user_id', userId);
+      .eq('id', noteId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -1176,14 +1253,18 @@ export async function dbDeleteNote(userId: string, noteId: string): Promise<bool
 
 // ================= VENDORS MASTER (A5) =================
 
-export async function dbFetchVendors(userId: string): Promise<Vendor[] | null> {
+export async function dbFetchVendors(userId: string, orgId?: string): Promise<Vendor[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('vendors')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let { data, error } = await applyOrgScope(
+      supabase.from('vendors').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('vendors').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return (data || []).map((row: any) => ({
       id: row.id,
@@ -1230,7 +1311,7 @@ export async function dbSaveVendor(userId: string, vendor: Vendor): Promise<bool
 export async function dbDeleteVendor(userId: string, vendorId: string): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    const { error } = await supabase.from('vendors').delete().eq('id', vendorId).eq('user_id', userId);
+    const { error } = await supabase.from('vendors').delete().eq('id', vendorId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -1241,14 +1322,18 @@ export async function dbDeleteVendor(userId: string, vendorId: string): Promise<
 
 // ================= CUSTOMER RECEIPTS (A6) =================
 
-export async function dbFetchReceipts(userId: string): Promise<CustomerReceipt[] | null> {
+export async function dbFetchReceipts(userId: string, orgId?: string): Promise<CustomerReceipt[] | null> {
   if (!isSupabaseConfigured || !supabase || !userId) return null;
   try {
-    const { data, error } = await supabase
-      .from('customer_receipts')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    let { data, error } = await applyOrgScope(
+      supabase.from('customer_receipts').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase.from('customer_receipts').select('*').eq('user_id', userId).order('created_at', { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return (data || []).map((row: any) => ({
       id: row.id,
@@ -1304,7 +1389,7 @@ export async function dbSaveReceipt(userId: string, receipt: CustomerReceipt): P
 export async function dbDeleteReceipt(userId: string, receiptId: string): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId) return false;
   try {
-    const { error } = await supabase.from('customer_receipts').delete().eq('id', receiptId).eq('user_id', userId);
+    const { error } = await supabase.from('customer_receipts').delete().eq('id', receiptId);
     if (error) throw error;
     return true;
   } catch (err) {
@@ -1387,5 +1472,609 @@ export async function dbUpdateAdminUserAccess(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed updating user access' };
+  }
+}
+
+// ================= TEAM MEMBERSHIPS, MULTI-ORG & MULTI-GSTIN =================
+
+export async function dbFetchUserOrganizations(
+  userId: string
+): Promise<Array<{ orgId: string; name: string; role: OrgRole }>> {
+  if (!isSupabaseConfigured || !supabase || !userId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('organization_members')
+      .select('org_id, role, org:organizations(id, name)')
+      .eq('user_id', userId)
+      .eq('status', 'active');
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row: any) => ({
+      orgId: row.org_id,
+      name: row.org?.name || 'Workshop',
+      role: (row.role as OrgRole) || 'owner',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function dbFetchOrgMembers(orgId?: string): Promise<OrgMemberRecord[]> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('organization_members')
+      .select('id, org_id, user_id, role, status, created_at')
+      .eq('org_id', orgId)
+      .order('created_at', { ascending: true });
+    if (error || !Array.isArray(data)) return [];
+    return data.map((r: any) => ({
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      role: r.role as OrgRole,
+      status: r.status,
+      createdAt: r.created_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function dbAddOrgMemberByEmail(
+  orgId: string,
+  email: string,
+  role: OrgRole
+): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !orgId) {
+    return { success: false, error: 'Cloud authentication is required for team invitations.' };
+  }
+  try {
+    const cleanEmail = email.trim().toLowerCase();
+    const { data: prof, error: profErr } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+    if (profErr || !prof?.id) {
+      return {
+        success: false,
+        error: 'User must register an account with this email first before being added to your workspace.',
+      };
+    }
+    const { error } = await supabase.from('organization_members').upsert(
+      {
+        org_id: orgId,
+        user_id: prof.id,
+        role,
+        status: 'active',
+      },
+      { onConflict: 'org_id,user_id' }
+    );
+    if (error) return { success: false, error: error.message };
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed adding team member.' };
+  }
+}
+
+export async function dbUpdateOrgMember(
+  memberId: string,
+  orgId: string,
+  updates: { role?: OrgRole; status?: 'active' | 'invited' | 'suspended' }
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return false;
+  try {
+    const { error } = await supabase
+      .from('organization_members')
+      .update(updates)
+      .eq('id', memberId)
+      .eq('org_id', orgId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbFetchOrgGstins(orgId?: string): Promise<OrgGstinRecord[]> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return [];
+  try {
+    const { data, error } = await supabase
+      .from('org_gstins')
+      .select('*')
+      .eq('org_id', orgId)
+      .order('is_default', { ascending: false });
+    if (error || !Array.isArray(data)) return [];
+    return data.map((r: any) => ({
+      id: r.id,
+      orgId: r.org_id,
+      gstin: r.gstin,
+      legalName: r.legal_name || undefined,
+      tradeName: r.trade_name || undefined,
+      stateCode: r.state_code || undefined,
+      isDefault: Boolean(r.is_default),
+      environment: r.environment === 'production' ? 'production' : 'sandbox',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function dbSaveOrgGstin(
+  orgId: string,
+  rec: Omit<OrgGstinRecord, 'id' | 'orgId'> & { id?: string }
+): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return false;
+  try {
+    const { error } = await supabase.from('org_gstins').upsert(
+      {
+        ...(rec.id ? { id: rec.id } : {}),
+        org_id: orgId,
+        gstin: rec.gstin.trim().toUpperCase(),
+        legal_name: rec.legalName || null,
+        trade_name: rec.tradeName || null,
+        state_code: rec.gstin.slice(0, 2),
+        is_default: rec.isDefault,
+        environment: rec.environment,
+      },
+      { onConflict: 'org_id,gstin' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteOrgGstin(id: string, orgId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !orgId) return false;
+  try {
+    const { error } = await supabase.from('org_gstins').delete().eq('id', id).eq('org_id', orgId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+// ================= PUBLIC QUOTE SHARE PORTAL =================
+
+export async function dbFetchPublicQuoteByToken(token: string): Promise<any | null> {
+  if (!isSupabaseConfigured || !supabase || !token) return null;
+  try {
+    const { data, error } = await supabase.rpc('get_public_quote_by_token', { p_token: token });
+    if (error) return null;
+    return data || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function dbApprovePublicQuoteByToken(
+  token: string,
+  approverName: string
+): Promise<{ ok: boolean; status?: string; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !token) {
+    return { ok: false, error: 'Cloud portal connection unavailable.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('approve_public_quote_by_token', {
+      p_token: token,
+      p_approver_name: approverName || 'Customer',
+    });
+    if (error) return { ok: false, error: error.message };
+    return data || { ok: false, error: 'Unexpected portal response' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Approval failed' };
+  }
+}
+
+// ================= TRACK B & C1 CLOUD PERSISTENCE =================
+
+export async function dbSaveChallan(userId: string, dc: DeliveryChallan): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('delivery_challans').upsert({
+      id: dc.id,
+      user_id: userId,
+      challan_number: dc.challanNumber,
+      challan_date: dc.challanDate,
+      reason: dc.reason,
+      customer_id: dc.customer?.id || null,
+      customer_snapshot: dc.customer,
+      items: dc.items || [],
+      place_of_supply: dc.placeOfSupply || null,
+      vehicle_number: dc.vehicleNumber || null,
+      transporter_name: dc.transporterName || null,
+      transporter_id: dc.transporterId || null,
+      eway_bill_number: dc.eWayBillNumber || null,
+      status: dc.status,
+      linked_invoice_id: dc.linkedInvoiceId || null,
+      linked_invoice_number: dc.linkedInvoiceNumber || null,
+      notes: dc.notes || null,
+      total_estimated_value: dc.totalEstimatedValue,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveJob(userId: string, job: FabricationJobCard): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('fabrication_jobs').upsert({
+      id: job.id,
+      user_id: userId,
+      job_number: job.jobNumber,
+      quotation_id: job.quotationId || null,
+      quote_number: job.quoteNumber || null,
+      invoice_id: job.invoiceId || null,
+      invoice_number: job.invoiceNumber || null,
+      customer_id: job.customerId || null,
+      customer_name: job.customerName,
+      site_label: job.siteLabel || null,
+      stage: job.stage,
+      scheduled_start_date: job.scheduledStartDate || null,
+      target_handover_date: job.targetHandoverDate || null,
+      installed_date: job.installedDate || null,
+      assigned_team: job.assignedTeam || null,
+      measurements: job.measurements || [],
+      items: job.items || [],
+      bar_length_mm: job.barLengthMm || 6000,
+      estimated_material_cost: job.estimatedMaterialCost,
+      actual_material_cost: job.actualMaterialCost,
+      labour_cost: job.labourCost,
+      wastage_cost: job.wastageCost,
+      quoted_revenue: job.quotedRevenue,
+      notes: job.notes || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveStockItem(userId: string, st: RawMaterialStockItem): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('raw_material_stock').upsert({
+      id: st.id,
+      user_id: userId,
+      sku: st.sku,
+      name: st.name,
+      material_type: st.materialType,
+      unit: st.unit,
+      standard_length_mm: st.standardLengthMm ?? null,
+      current_qty: st.currentQty,
+      min_alert_qty: st.minAlertQty,
+      avg_unit_cost: st.avgUnitCost,
+      brand: st.brand || null,
+      color_foil: st.colorFoil || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveStockMovement(userId: string, mv: StockMovement): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('stock_movements').upsert({
+      id: mv.id,
+      user_id: userId,
+      stock_item_id: mv.stockItemId,
+      movement_type: mv.movementType,
+      quantity: mv.quantity,
+      unit_cost: mv.unitCost,
+      reference_id: mv.referenceId || null,
+      reference_label: mv.referenceLabel || null,
+      notes: mv.notes || null,
+      movement_date: mv.movementDate,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveServiceTicket(userId: string, tk: ServiceTicket): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('service_tickets').upsert({
+      id: tk.id,
+      user_id: userId,
+      ticket_number: tk.ticketNumber,
+      customer_id: tk.customerId || null,
+      customer_name: tk.customerName,
+      invoice_id: tk.invoiceId || null,
+      invoice_number: tk.invoiceNumber || null,
+      job_id: tk.jobId || null,
+      handover_date: tk.handoverDate,
+      issue_summary: tk.issueSummary,
+      service_type: tk.serviceType,
+      status: tk.status,
+      visit_date: tk.visitDate || null,
+      charge_amount: tk.chargeAmount,
+      linked_challan_id: tk.linkedChallanId || null,
+      linked_invoice_id: tk.linkedInvoiceId || null,
+      notes: tk.notes || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveExpense(userId: string, exp: ExpenseEntry): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('expense_entries').upsert({
+      id: exp.id,
+      user_id: userId,
+      expense_date: exp.expenseDate,
+      category: exp.category,
+      description: exp.description,
+      payee_name: exp.payeeName || null,
+      payment_mode: exp.paymentMode,
+      amount: exp.amount,
+      ref_no: exp.refNo || null,
+      notes: exp.notes || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbSaveBankTxn(userId: string, b: BankTransaction): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('bank_transactions').upsert({
+      id: b.id,
+      user_id: userId,
+      txn_date: b.txnDate,
+      description: b.description,
+      ref_no: b.refNo || null,
+      credit_amount: b.creditAmount,
+      debit_amount: b.debitAmount,
+      reconciliation_status: b.reconciliationStatus,
+      matched_entity_id: b.matchedEntityId || null,
+      matched_entity_label: b.matchedEntityLabel || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteChallan(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !id) return false;
+  try {
+    const { error } = await supabase.from('delivery_challans').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteJob(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !id) return false;
+  try {
+    const { error } = await supabase.from('fabrication_jobs').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteExpense(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !id) return false;
+  try {
+    const { error } = await supabase.from('expense_entries').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbFetchChallans(userId: string, orgId?: string): Promise<DeliveryChallan[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('delivery_challans').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      challanNumber: row.challan_number,
+      challanDate: row.challan_date,
+      reason: row.reason,
+      customer: row.customer_snapshot || { id: row.customer_id || '', name: '' },
+      items: Array.isArray(row.items) ? row.items : [],
+      placeOfSupply: row.place_of_supply || undefined,
+      vehicleNumber: row.vehicle_number || undefined,
+      transporterName: row.transporter_name || undefined,
+      transporterId: row.transporter_id || undefined,
+      eWayBillNumber: row.eway_bill_number || undefined,
+      status: row.status || 'open',
+      linkedInvoiceId: row.linked_invoice_id || undefined,
+      linkedInvoiceNumber: row.linked_invoice_number || undefined,
+      notes: row.notes || undefined,
+      totalEstimatedValue: Number(row.total_estimated_value) || 0,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchJobs(userId: string, orgId?: string): Promise<FabricationJobCard[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('fabrication_jobs').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      jobNumber: row.job_number,
+      quotationId: row.quotation_id || undefined,
+      quoteNumber: row.quote_number || undefined,
+      invoiceId: row.invoice_id || undefined,
+      invoiceNumber: row.invoice_number || undefined,
+      customerId: row.customer_id || undefined,
+      customerName: row.customer_name || '',
+      siteLabel: row.site_label || undefined,
+      stage: row.stage || 'measured',
+      scheduledStartDate: row.scheduled_start_date || undefined,
+      targetHandoverDate: row.target_handover_date || undefined,
+      installedDate: row.installed_date || undefined,
+      assignedTeam: row.assigned_team || undefined,
+      measurements: Array.isArray(row.measurements) ? row.measurements : [],
+      items: Array.isArray(row.items) ? row.items : [],
+      barLengthMm: Number(row.bar_length_mm) || 6000,
+      estimatedMaterialCost: Number(row.estimated_material_cost) || 0,
+      actualMaterialCost: Number(row.actual_material_cost) || 0,
+      labourCost: Number(row.labour_cost) || 0,
+      wastageCost: Number(row.wastage_cost) || 0,
+      quotedRevenue: Number(row.quoted_revenue) || 0,
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchStockItems(userId: string, orgId?: string): Promise<RawMaterialStockItem[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('raw_material_stock').select('*').order('name', { ascending: true }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      sku: row.sku,
+      name: row.name,
+      materialType: row.material_type,
+      unit: row.unit || 'NOS',
+      standardLengthMm: row.standard_length_mm ?? undefined,
+      currentQty: Number(row.current_qty) || 0,
+      minAlertQty: Number(row.min_alert_qty) || 0,
+      avgUnitCost: Number(row.avg_unit_cost) || 0,
+      brand: row.brand || undefined,
+      colorFoil: row.color_foil || undefined,
+      updatedAt: row.updated_at || row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchStockMovements(userId: string, orgId?: string): Promise<StockMovement[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('stock_movements').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      stockItemId: row.stock_item_id,
+      movementType: row.movement_type,
+      quantity: Number(row.quantity) || 0,
+      unitCost: Number(row.unit_cost) || 0,
+      referenceId: row.reference_id || undefined,
+      referenceLabel: row.reference_label || undefined,
+      notes: row.notes || undefined,
+      movementDate: row.movement_date,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchServiceTickets(userId: string, orgId?: string): Promise<ServiceTicket[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('service_tickets').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      ticketNumber: row.ticket_number,
+      customerId: row.customer_id || undefined,
+      customerName: row.customer_name || '',
+      invoiceId: row.invoice_id || undefined,
+      invoiceNumber: row.invoice_number || undefined,
+      jobId: row.job_id || undefined,
+      handoverDate: row.handover_date,
+      issueSummary: row.issue_summary,
+      serviceType: row.service_type || 'free_warranty',
+      status: row.status || 'open',
+      visitDate: row.visit_date || undefined,
+      chargeAmount: Number(row.charge_amount) || 0,
+      linkedChallanId: row.linked_challan_id || undefined,
+      linkedInvoiceId: row.linked_invoice_id || undefined,
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchExpenses(userId: string, orgId?: string): Promise<ExpenseEntry[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('expense_entries').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      expenseDate: row.expense_date,
+      category: row.category,
+      description: row.description,
+      payeeName: row.payee_name || undefined,
+      paymentMode: row.payment_mode || 'Cash',
+      amount: Number(row.amount) || 0,
+      refNo: row.ref_no || undefined,
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbFetchBankTxns(userId: string, orgId?: string): Promise<BankTransaction[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('bank_transactions').select('*').order('created_at', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      txnDate: row.txn_date,
+      description: row.description,
+      refNo: row.ref_no || undefined,
+      creditAmount: Number(row.credit_amount) || 0,
+      debitAmount: Number(row.debit_amount) || 0,
+      reconciliationStatus: row.reconciliation_status || 'unmatched',
+      matchedEntityId: row.matched_entity_id || undefined,
+      matchedEntityLabel: row.matched_entity_label || undefined,
+    }));
+  } catch {
+    return null;
   }
 }

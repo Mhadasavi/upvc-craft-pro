@@ -15,6 +15,13 @@ export const STORAGE_KEYS = {
   PROFILE: 'upvc_craft_profile',
   SETTINGS: 'upvc_craft_settings',
   RATE_SHEET: 'upvc_craft_rates',
+  CHALLANS: 'upvc_craft_challans',
+  JOBS: 'upvc_craft_jobs',
+  STOCK: 'upvc_craft_stock',
+  STOCK_MOVEMENTS: 'upvc_craft_stock_movements',
+  TICKETS: 'upvc_craft_tickets',
+  EXPENSES: 'upvc_craft_expenses',
+  BANK_TXNS: 'upvc_craft_bank_txns',
   SIDEBAR: 'upvc_sidebar_collapsed',
 } as const;
 

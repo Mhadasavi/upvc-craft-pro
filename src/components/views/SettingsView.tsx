@@ -9,8 +9,12 @@ import {
   EInvoiceEnforcementPolicy,
   EInvoiceGenerationMode,
   EWayBillGspProvider,
+  IndustryType,
   Invoice,
   InvoiceEditPolicy,
+  OrgGstinRecord,
+  OrgMemberRecord,
+  OrgRole,
   Quotation,
   QuotationNumberFormat,
   MeasurementUnit,
@@ -52,6 +56,7 @@ import {
   QrCode,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   formatQuotationNumber,
   getNextQuotationNumber,
@@ -64,6 +69,15 @@ import {
 import { exportDatabaseBackup, clearAllStorageData } from '../../utils/storage';
 import { ThemeMode } from '../../utils/theme';
 import { parseGstinStructure } from '../../utils/gstLookup';
+import { uploadOrEncodeProfileMedia } from '../../services/mediaStorageService';
+import {
+  dbAddOrgMemberByEmail,
+  dbDeleteOrgGstin,
+  dbFetchOrgGstins,
+  dbFetchOrgMembers,
+  dbSaveOrgGstin,
+  dbUpdateOrgMember,
+} from '../../services/supabaseService';
 import {
   disconnectGstIntegrationCredentials,
   fetchGstIntegrationStatuses,
@@ -75,6 +89,8 @@ type SettingsTab = 'quotation' | 'invoice' | 'product' | 'customer' | 'shop';
 
 interface SettingsViewProps {
   orgId?: string;
+  userId?: string;
+  orgRole?: OrgRole;
   profile: BusinessProfile;
   appSettings: AppSettings;
   quotations: Quotation[];
@@ -91,6 +107,8 @@ interface SettingsViewProps {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   orgId,
+  userId = '',
+  orgRole = 'owner',
   profile,
   appSettings,
   quotations,
@@ -109,6 +127,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [settingsData, setSettingsData] = useState<AppSettings>(appSettings);
   const [isSaved, setIsSaved] = useState(false);
   const { language, setLanguage, t } = useLanguage();
+  const { organizations, switchOrganization } = useAuth();
   const isProfileDirtyRef = useRef(false);
   const isSettingsDirtyRef = useRef(false);
   const profileDataRef = useRef<BusinessProfile>(profileData);
@@ -124,15 +143,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [vaultStatuses, setVaultStatuses] = useState<GstIntegrationStatusRecord[]>([]);
   const [vaultBusy, setVaultBusy] = useState(false);
   const [vaultMsg, setVaultMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [orgMembers, setOrgMembers] = useState<OrgMemberRecord[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<OrgRole>('staff');
+  const [teamMsg, setTeamMsg] = useState<string | null>(null);
+  const [orgGstins, setOrgGstins] = useState<OrgGstinRecord[]>([]);
+  const [newBranchGstin, setNewBranchGstin] = useState('');
+  const [newBranchTradeName, setNewBranchTradeName] = useState('');
 
   const loadVaultStatus = async () => {
     const res = await fetchGstIntegrationStatuses({ orgId, integrationKind: 'eway_bill' });
     if (res.ok) setVaultStatuses(res.configs);
   };
 
+  const loadTeamAndBranches = async () => {
+    if (!orgId) return;
+    const [mems, gstins] = await Promise.all([dbFetchOrgMembers(orgId), dbFetchOrgGstins(orgId)]);
+    setOrgMembers(mems);
+    setOrgGstins(gstins);
+  };
+
   useEffect(() => {
     if (activeTab === 'invoice') {
       void loadVaultStatus();
+    } else if (activeTab === 'shop') {
+      void loadTeamAndBranches();
     }
   }, [activeTab, orgId]);
 
@@ -242,25 +277,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     });
   };
 
-  const handleCompanyLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCompanyLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        alert('File size exceeds 5MB limit. Please choose a smaller image.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (uploadEvent) => {
-        const dataUrl = uploadEvent.target?.result as string;
-        if (dataUrl) {
-          const updated = { ...profileDataRef.current, companyLogoUrl: dataUrl };
-          isProfileDirtyRef.current = false;
-          profileDataRef.current = updated;
-          setProfileData(updated);
-          onUpdateProfile(updated);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert('File size exceeds 5MB limit. Please choose a smaller image.');
+      return;
+    }
+    const res = await uploadOrEncodeProfileMedia({
+      file,
+      bucket: 'company-logos',
+      userId,
+      maxDimension: 480,
+    });
+    if (res.url) {
+      const updated = { ...profileDataRef.current, companyLogoUrl: res.url };
+      isProfileDirtyRef.current = false;
+      profileDataRef.current = updated;
+      setProfileData(updated);
+      onUpdateProfile(updated);
     }
   };
 
@@ -272,25 +307,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onUpdateProfile(updated);
   };
 
-  const handleUserAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUserAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        alert('File size exceeds 5MB limit. Please choose a smaller image.');
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (uploadEvent) => {
-        const dataUrl = uploadEvent.target?.result as string;
-        if (dataUrl) {
-          const updated = { ...profileDataRef.current, avatarUrl: dataUrl, logoUrl: dataUrl };
-          isProfileDirtyRef.current = false;
-          profileDataRef.current = updated;
-          setProfileData(updated);
-          onUpdateProfile(updated);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert('File size exceeds 5MB limit. Please choose a smaller image.');
+      return;
+    }
+    const res = await uploadOrEncodeProfileMedia({
+      file,
+      bucket: 'user-avatars',
+      userId,
+      maxDimension: 320,
+    });
+    if (res.url) {
+      const updated = { ...profileDataRef.current, avatarUrl: res.url, logoUrl: res.url };
+      isProfileDirtyRef.current = false;
+      profileDataRef.current = updated;
+      setProfileData(updated);
+      onUpdateProfile(updated);
     }
   };
 
@@ -2510,6 +2545,235 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </p>
                   </div>
                 </button>
+              </div>
+            </div>
+
+            {/* Team Accounts, Roles (RBAC), Multi-GSTIN Branches & Industry Profile */}
+            <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-blue-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Organization Team, Multi-GSTIN &amp; Industry Module</h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {organizations.length > 1 && (
+                    <select
+                      value={orgId || organizations[0]?.orgId || ''}
+                      onChange={(e) => switchOrganization(e.target.value)}
+                      className="h-7 px-2 rounded border border-blue-300 bg-blue-50 text-[11px] font-bold text-blue-900"
+                      title="Switch Active Workspace Organization"
+                    >
+                      {organizations.map((org) => (
+                        <option key={org.orgId} value={org.orgId}>
+                          {org.orgName} ({org.role})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <span className="text-[10.5px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 uppercase">
+                    Active Role: {orgRole}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <label className="font-bold text-slate-800 block">Primary Business Industry Module</label>
+                  <select
+                    value={settingsData.industryType || 'upvc_fenestration'}
+                    onChange={(e) => {
+                      const next: AppSettings = { ...settingsData, industryType: e.target.value as IndustryType };
+                      setSettingsData(next);
+                      onUpdateAppSettings(next);
+                    }}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
+                  >
+                    <option value="upvc_fenestration">uPVC &amp; Aluminium Fenestration (CAD + 6m Cut-Lists)</option>
+                    <option value="wooden_doors">Wooden Doors &amp; Frames</option>
+                    <option value="architectural_gates">Architectural Gates, Railings &amp; Metal Fabrication</option>
+                    <option value="interiors_services">Interior Design &amp; Site Contracting</option>
+                  </select>
+                  <p className="text-[11px] text-slate-500">
+                    Core invoicing, GST compliance, and multi-tenant vault remain shared across all industry verticals.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <label className="font-bold text-slate-800 block">Additional Organization GSTINs / Branches ({orgGstins.length})</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={15}
+                      placeholder="15-char Branch GSTIN"
+                      value={newBranchGstin}
+                      onChange={(e) => setNewBranchGstin(e.target.value.toUpperCase())}
+                      className="flex-1 h-8 px-2 rounded border border-slate-300 bg-white font-mono uppercase"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Branch Label"
+                      value={newBranchTradeName}
+                      onChange={(e) => setNewBranchTradeName(e.target.value)}
+                      className="w-32 h-8 px-2 rounded border border-slate-300 bg-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={!orgId || newBranchGstin.length !== 15}
+                      onClick={async () => {
+                        if (!orgId) return;
+                        const ok = await dbSaveOrgGstin(orgId, {
+                          gstin: newBranchGstin,
+                          tradeName: newBranchTradeName || profileData.shopName,
+                          isDefault: orgGstins.length === 0,
+                          environment: 'sandbox',
+                        });
+                        if (ok) {
+                          setNewBranchGstin('');
+                          setNewBranchTradeName('');
+                          await loadTeamAndBranches();
+                        }
+                      }}
+                      className="h-8 px-3 rounded bg-slate-900 text-white font-bold cursor-pointer disabled:opacity-40"
+                    >
+                      Add
+                    </button>
+                  </div>
+                  <div className="space-y-1 max-h-24 overflow-y-auto">
+                    {orgGstins.map((g) => {
+                      const isActiveBranch = profileData.gstin?.trim().toUpperCase() === g.gstin.trim().toUpperCase();
+                      return (
+                        <div key={g.id} className="flex items-center justify-between gap-2 text-[11px] bg-white px-2 py-1 rounded border border-slate-200">
+                          <span className="font-mono font-bold text-slate-800 truncate">
+                            {g.gstin} {g.tradeName ? `(${g.tradeName})` : ''}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const gstStruct = parseGstinStructure(g.gstin);
+                                const updatedProfile: BusinessProfile = {
+                                  ...profileData,
+                                  gstin: g.gstin,
+                                  state: gstStruct ? gstStruct.stateName : profileData.state,
+                                  shopName: g.tradeName || profileData.shopName,
+                                };
+                                setProfileData(updatedProfile);
+                                profileDataRef.current = updatedProfile;
+                                isProfileDirtyRef.current = false;
+                                onUpdateProfile(updatedProfile);
+                              }}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                isActiveBranch
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
+                              }`}
+                            >
+                              {isActiveBranch ? 'Active Billing GSTIN' : 'Use for Billing'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!orgId) return;
+                                await dbDeleteOrgGstin(g.id, orgId);
+                                await loadTeamAndBranches();
+                              }}
+                              className="text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800">Workspace Team Members ({orgMembers.length})</span>
+                  {(orgRole === 'owner' || orgRole === 'admin') && orgId && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="email"
+                        placeholder="Staff registered email"
+                        value={inviteEmail}
+                        onChange={(e) => setInviteEmail(e.target.value)}
+                        className="h-8 px-2.5 rounded border border-slate-300 bg-white w-52"
+                      />
+                      <select
+                        value={inviteRole}
+                        onChange={(e) => setInviteRole(e.target.value as OrgRole)}
+                        className="h-8 px-2 rounded border border-slate-300 bg-white font-semibold"
+                      >
+                        <option value="staff">Staff / Workshop</option>
+                        <option value="accountant">Accountant</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setTeamMsg(null);
+                          const res = await dbAddOrgMemberByEmail(orgId, inviteEmail, inviteRole);
+                          if (res.success) {
+                            setInviteEmail('');
+                            setTeamMsg('Team member added to workspace.');
+                            await loadTeamAndBranches();
+                          } else {
+                            setTeamMsg(res.error || 'Could not add team member.');
+                          }
+                        }}
+                        className="h-8 px-3 rounded bg-blue-600 text-white font-bold cursor-pointer"
+                      >
+                        Add Member
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {teamMsg && <div className="text-[11px] font-semibold text-blue-800">{teamMsg}</div>}
+                {orgMembers.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    Connect Supabase Cloud + run Migration 0001 to manage multi-user organization memberships.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200 bg-white rounded-lg border border-slate-200">
+                    {orgMembers.map((m) => (
+                      <div key={m.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span className="font-mono text-slate-700">{m.userId.slice(0, 12)}...</span>
+                        <div className="flex items-center gap-2">
+                          <select
+                            disabled={orgRole !== 'owner' && orgRole !== 'admin'}
+                            value={m.role}
+                            onChange={async (e) => {
+                              if (!orgId) return;
+                              await dbUpdateOrgMember(m.id, orgId, { role: e.target.value as OrgRole });
+                              await loadTeamAndBranches();
+                            }}
+                            className="h-7 px-2 rounded border border-slate-300 bg-white font-bold"
+                          >
+                            <option value="owner">owner</option>
+                            <option value="admin">admin</option>
+                            <option value="accountant">accountant</option>
+                            <option value="staff">staff</option>
+                          </select>
+                          <select
+                            disabled={orgRole !== 'owner' && orgRole !== 'admin'}
+                            value={m.status}
+                            onChange={async (e) => {
+                              if (!orgId) return;
+                              await dbUpdateOrgMember(m.id, orgId, { status: e.target.value as OrgMemberRecord['status'] });
+                              await loadTeamAndBranches();
+                            }}
+                            className="h-7 px-2 rounded border border-slate-300 bg-white font-semibold"
+                          >
+                            <option value="active">active</option>
+                            <option value="suspended">suspended</option>
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </form>

@@ -11,6 +11,7 @@ test('Edge Functions strictly enforce verify_jwt = true and zero --no-verify-jwt
   assert.match(configToml, /\[functions\.eway-bill-proxy\][\s\S]*verify_jwt = true/);
   assert.match(configToml, /\[functions\.gst-integration-config\][\s\S]*verify_jwt = true/);
   assert.match(configToml, /\[functions\.e-invoice-proxy\][\s\S]*verify_jwt = true/);
+  assert.match(configToml, /\[functions\.whatsapp-dispatch\][\s\S]*verify_jwt = true/);
 
   const walk = (dir: string): string[] =>
     fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
@@ -67,4 +68,16 @@ test('SQL migrations enforce RLS on all tenant/vault tables and revoke client ac
   assert.match(m2, /REVOKE ALL ON public\.rate_limit_buckets FROM PUBLIC, anon, authenticated/);
   assert.match(m2, /uq_gst_ops_inflight/);
   assert.match(m2, /uq_gst_ops_succeeded_generate/);
+
+  const m3 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612190003_workshop_operations_expenses_storage_portal.sql'),
+    'utf8'
+  );
+  assert.match(m3, /delivery_challans/);
+  assert.match(m3, /fabrication_jobs/);
+  assert.match(m3, /raw_material_stock/);
+  assert.match(m3, /service_tickets/);
+  assert.match(m3, /expense_entries/);
+  assert.match(m3, /bank_transactions/);
+  assert.match(m3, /length\(trim\(p_token\)\) < 24/);
 });

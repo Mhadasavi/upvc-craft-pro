@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-19]
+
+### Added
+- **Hardened Multi-Tenant Architecture, Vault & Edge Functions**:
+  - Added database migrations [`202612170001_organizations_multitenancy_rls.sql`](supabase/migrations/202612170001_organizations_multitenancy_rls.sql), [`202612170002_gst_vault_operations_audit_ratelimit.sql`](supabase/migrations/202612170002_gst_vault_operations_audit_ratelimit.sql), and [`202612190003_workshop_operations_expenses_storage_portal.sql`](supabase/migrations/202612190003_workshop_operations_expenses_storage_portal.sql) introducing organization workspaces, RBAC memberships (`owner`/`admin`/`accountant`/`staff`), `org_gstins` branches, AES-256-GCM GST/GSP credential vault, operation idempotency (`gst_operations`), rate limits, audit logs, and Storage buckets (`company-logos`, `user-avatars`).
+  - Hardened Edge Functions (`gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`) with `verify_jwt = true`, CORS allowlists, org/role verification, SSRF guards, EWB `update_part_b` / `cancel` isolated adapters, and E-Invoice `cancel` / `generate_ewb_by_irn` guards returning `501` until certified GSP/IRP onboarding is configured.
+  - Added authenticated [`whatsapp-dispatch`](supabase/functions/whatsapp-dispatch/handler.ts) Edge Function (`WHATSAPP_CLOUD_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID`) and wired **Cloud WA** dispatch actions in [`pdfShare.ts`](src/utils/pdfShare.ts), [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx), and [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx).
+- **Track B — Workshop Operations, Delivery Challans, Inventory & Warranty**:
+  - Created [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx) and [`workshopUtils.ts`](src/utils/workshopUtils.ts) (wired into [`Sidebar.tsx`](src/components/layout/Sidebar.tsx), [`Header.tsx`](src/components/layout/Header.tsx), and [`App.tsx`](src/App.tsx)) supporting 8-stage Fabrication Job Cards & margin tracking, CGST Rule 55 Delivery Challans + consolidated invoicing, raw material stock movements, a 1D First-Fit Decreasing 6000mm bar cut nesting optimizer (`optimizeBarCutting`), and 10Y/1Y warranty service tickets with full Supabase cloud persistence (`dbFetch*` / `dbSave*` / `dbDelete*`).
+- **Track C — Expenses Day Book, Bank CSV Reconciliation, Quote Portal, Team & Multi-Industry**:
+  - Added Tab 6 (`expenses_bank`) in [`ReportsView.tsx`](src/components/views/ReportsView.tsx) and [`caReports.ts`](src/utils/caReports.ts) for Non-GST Workshop Expenses Day Book (`exportExpensesDayBookCsv`), Bank Statement CSV import & reconciliation (`parseBankStatementCsv`), plus E-Invoice Register CSV (`exportEInvoicesCsv`) in Tab 5.
+  - Added Quotation Revision Snapshots (`R1`, `R2`...) in [`QuotationsView.tsx`](src/components/views/QuotationsView.tsx) and token-gated `?quoteToken=` **Customer 1-Click Approval Portal** ([`PublicQuoteView.tsx`](src/components/views/PublicQuoteView.tsx)) with `get_public_quote_by_token` / `approve_public_quote_by_token` RPCs and local fallback.
+  - Added Team Member RBAC management, active Organization switcher (`switchOrganization` in [`AuthContext.tsx`](src/context/AuthContext.tsx)), Multi-GSTIN branch manager with 1-click **"Use for Billing"** switching, and industry switcher presets (`wooden-doors`, `interiors-services`, `architectural_gates`) across [`SettingsView.tsx`](src/components/views/SettingsView.tsx), [`ProductsRatesView.tsx`](src/components/views/ProductsRatesView.tsx), and [`calculations.ts`](src/utils/calculations.ts).
+  - Added Supabase Storage upload offloading ([`mediaStorageService.ts`](src/services/mediaStorageService.ts)), offline mutation queue flushing ([`syncQueue.ts`](src/utils/syncQueue.ts)), Vite manual chunking ([`vite.config.ts`](vite.config.ts)), CI pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), and comprehensive unit & security test suites (`26` passing tests).
+
+### Fixed
+- **Honest GSTIN Lookup & Hardcoded Fallbacks**: Stopped [`gstLookup.ts`](src/utils/gstLookup.ts) from synthesizing fake company names, addresses, mobile numbers, emails, and `"Verified"` badges for unknown 15-character GSTINs; aligned [`CustomerModal.tsx`](src/components/modals/CustomerModal.tsx), [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), and [`eInvoiceService.ts`](src/utils/eInvoiceService.ts) to remove hardcoded state/`400001` PIN/demo-party fallbacks.
+- **Unified Multi-Rate Quotation Totals & Customer State**: Added `computeQuotationTotals` in [`calculations.ts`](src/utils/calculations.ts) so [`DashboardView.tsx`](src/components/views/DashboardView.tsx), [`QuotationsView.tsx`](src/components/views/QuotationsView.tsx), [`App.tsx`](src/App.tsx) revision snapshots/WhatsApp totals, and `dbSaveQuotation` include `extraCharges`, discounts, mixed GST slabs, and `taxpayerScheme` consistently; persisted `state`/`shippingState` in Step-1 quick customer creation.
+- **Multi-User Organization Scoping & Cloud Deletes**: Replaced strict `.eq('user_id', userId)` filters in [`supabaseService.ts`](src/services/supabaseService.ts) with `org_id`/RLS-compatible scoping so invited team members can access shared org records, updated [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx) tax badge to render dynamic rates/schemes, added `dbDeleteChallan`/`dbDeleteJob`/`dbDeleteExpense`, and blocked consolidating Delivery Challans across different customers.
+- **Bank CSV Header Parsing**: Fixed `parseBankStatementCsv` in [`caReports.ts`](src/utils/caReports.ts) so `"Description"` no longer matches the `"cr"` credit substring check.
+
+---
+
 ## [2026-12-17]
 
 ### Added

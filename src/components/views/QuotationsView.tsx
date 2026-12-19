@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Quotation, QuotationStatus } from '../../types';
-import { computeGstTotals, formatINR } from '../../utils/calculations';
+import { BusinessProfile, Quotation, QuotationStatus } from '../../types';
+import { computeQuotationTotals, formatINR } from '../../utils/calculations';
 import {
   Search,
   Plus,
@@ -12,10 +12,13 @@ import {
   Receipt,
   Copy,
   AlertCircle,
+  GitBranch,
+  Share2,
 } from 'lucide-react';
 
 interface QuotationsViewProps {
   quotations: Quotation[];
+  businessProfile?: BusinessProfile;
   searchQuery?: string;
   gstRate?: number;
   onOpenNewQuote: () => void;
@@ -26,10 +29,13 @@ interface QuotationsViewProps {
   onConvertToInvoice: (quote: Quotation) => void;
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
   onDuplicateQuote?: (quote: Quotation) => void;
+  onCreateRevision?: (quote: Quotation) => void;
+  onCopyShareLink?: (quote: Quotation) => void;
 }
 
 export const QuotationsView: React.FC<QuotationsViewProps> = ({
   quotations,
+  businessProfile,
   searchQuery,
   gstRate = 18,
   onOpenNewQuote,
@@ -40,6 +46,8 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   onConvertToInvoice,
   onUpdateQuoteStatus,
   onDuplicateQuote,
+  onCreateRevision,
+  onCopyShareLink,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
@@ -150,8 +158,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
               filtered.map((quote) => {
                 const totalUnits = quote.items.reduce((acc, i) => acc + i.quantity, 0);
                 const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
-                const sub = quote.items.reduce((acc, i) => acc + i.itemTotal, 0);
-                const { grandTotal: grand } = computeGstTotals(sub, gstRate, Boolean(quote.autoRoundOff));
+                const { grandTotal: grand } = computeQuotationTotals(quote, businessProfile, gstRate);
 
                 return (
                   <tr key={quote.id} className="hover:bg-slate-50 transition-colors">
@@ -218,6 +225,30 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                             type="button"
                           >
                             <Copy className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {/* Save Revision (R1, R2...) */}
+                        {onCreateRevision && (
+                          <button
+                            onClick={() => onCreateRevision(quote)}
+                            className="w-7 h-7 flex items-center justify-center text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded transition-colors cursor-pointer"
+                            title={`Save Revision Snapshot (Current: Rev ${quote.revisionNumber || 1})`}
+                            type="button"
+                          >
+                            <GitBranch className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {/* Copy Client Approval Share Link */}
+                        {onCopyShareLink && (
+                          <button
+                            onClick={() => onCopyShareLink(quote)}
+                            className="w-7 h-7 flex items-center justify-center text-teal-600 hover:text-teal-800 hover:bg-teal-50 rounded transition-colors cursor-pointer"
+                            title="Copy Customer 1-Click Approval Portal Link"
+                            type="button"
+                          >
+                            <Share2 className="w-4 h-4" />
                           </button>
                         )}
 
