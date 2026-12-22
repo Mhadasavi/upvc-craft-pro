@@ -6,6 +6,7 @@ import {
   DeliveryChallan,
   FabricationJobCard,
   JobStage,
+  OrgRole,
   Quotation,
   RawMaterialStockItem,
   RawMaterialType,
@@ -13,6 +14,7 @@ import {
   StockMovement,
 } from '../../types';
 import { formatINR, isoToDisplayDate, dateStringToIso, roundCurrency } from '../../utils/calculations';
+import { canViewCostAndMargins } from '../../core/tenancy';
 import {
   computeJobProfitability,
   computeWarrantyStatus,
@@ -51,6 +53,7 @@ const JOB_STAGES: { id: JobStage; label: string }[] = [
 ];
 
 interface WorkshopViewProps {
+  orgRole?: OrgRole;
   profile: BusinessProfile;
   customers: Customer[];
   quotations: Quotation[];
@@ -70,6 +73,7 @@ interface WorkshopViewProps {
 }
 
 export const WorkshopView: React.FC<WorkshopViewProps> = ({
+  orgRole,
   profile,
   customers,
   quotations,
@@ -88,6 +92,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   onSaveServiceTicket,
 }) => {
   const [activeTab, setActiveTab] = useState<WorkshopTab>('jobs');
+  const showCostAndMargin = canViewCostAndMargins(orgRole);
 
   // --- B2 Job Card Creation ---
   const [selectedQuoteIdForJob, setSelectedQuoteIdForJob] = useState('');
@@ -351,11 +356,15 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                           {job.siteLabel && <span className="text-slate-500">• Site: {job.siteLabel}</span>}
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5">
-                          Team: {job.assignedTeam || 'Workshop'} • Openings: {job.measurements.length} • Quoted Revenue:{' '}
-                          <strong>{formatINR(job.quotedRevenue)}</strong> • Est. Margin:{' '}
-                          <strong className={margin.grossMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}>
-                            {formatINR(margin.grossMargin)} ({margin.marginPercent}%)
-                          </strong>
+                          Team: {job.assignedTeam || 'Workshop'} • Openings: {job.measurements.length}
+                          {showCostAndMargin && (
+                            <>
+                              {' '}• Quoted Revenue: <strong>{formatINR(job.quotedRevenue)}</strong> • Est. Margin:{' '}
+                              <strong className={margin.grossMargin >= 0 ? 'text-emerald-700' : 'text-red-700'}>
+                                {formatINR(margin.grossMargin)} ({margin.marginPercent}%)
+                              </strong>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -466,44 +475,46 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                       </div>
                     )}
 
-                    {/* Cost & Margin Inputs */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
-                      <div>
-                        <label className="text-[10.5px] font-bold text-slate-500 block">Actual Material Cost (₹)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={job.actualMaterialCost || ''}
-                          placeholder={String(job.estimatedMaterialCost)}
-                          onChange={(e) => onSaveJob({ ...job, actualMaterialCost: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
-                        />
+                    {/* Cost & Margin Inputs (hidden for staff role) */}
+                    {showCostAndMargin && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-500 block">Actual Material Cost (₹)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={job.actualMaterialCost || ''}
+                            placeholder={String(job.estimatedMaterialCost)}
+                            onChange={(e) => onSaveJob({ ...job, actualMaterialCost: Number(e.target.value) || 0 })}
+                            className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-500 block">Labour &amp; Fitting Cost (₹)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={job.labourCost || ''}
+                            onChange={(e) => onSaveJob({ ...job, labourCost: Number(e.target.value) || 0 })}
+                            className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10.5px] font-bold text-slate-500 block">Scrap / Wastage Cost (₹)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={job.wastageCost || ''}
+                            onChange={(e) => onSaveJob({ ...job, wastageCost: Number(e.target.value) || 0 })}
+                            className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
+                          />
+                        </div>
+                        <div className="flex flex-col justify-end">
+                          <span className="text-[10.5px] font-bold text-slate-500">Net Direct Cost</span>
+                          <span className="font-mono font-bold text-slate-900 text-sm">{formatINR(margin.directCost)}</span>
+                        </div>
                       </div>
-                      <div>
-                        <label className="text-[10.5px] font-bold text-slate-500 block">Labour &amp; Fitting Cost (₹)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={job.labourCost || ''}
-                          onChange={(e) => onSaveJob({ ...job, labourCost: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10.5px] font-bold text-slate-500 block">Scrap / Wastage Cost (₹)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={job.wastageCost || ''}
-                          onChange={(e) => onSaveJob({ ...job, wastageCost: Number(e.target.value) || 0 })}
-                          className="w-full h-8 px-2 rounded border border-slate-200 font-mono text-slate-900"
-                        />
-                      </div>
-                      <div className="flex flex-col justify-end">
-                        <span className="text-[10.5px] font-bold text-slate-500">Net Direct Cost</span>
-                        <span className="font-mono font-bold text-slate-900 text-sm">{formatINR(margin.directCost)}</span>
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })
@@ -751,13 +762,15 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                   onChange={(e) => setStUnit(e.target.value.toUpperCase())}
                   className="h-8 px-2 rounded border border-slate-300 bg-white font-mono"
                 />
-                <input
-                  type="number"
-                  placeholder="Avg Cost ₹"
-                  value={stCost}
-                  onChange={(e) => setStCost(Number(e.target.value) || 0)}
-                  className="h-8 px-2 rounded border border-slate-300 bg-white font-mono"
-                />
+                {showCostAndMargin && (
+                  <input
+                    type="number"
+                    placeholder="Avg Cost ₹"
+                    value={stCost}
+                    onChange={(e) => setStCost(Number(e.target.value) || 0)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white font-mono"
+                  />
+                )}
                 <button type="submit" className="col-span-2 h-8 rounded bg-emerald-600 text-white font-bold cursor-pointer">
                   Save Raw Material
                 </button>
@@ -842,7 +855,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                         {item.name} <span className="font-mono text-[10px] text-slate-500">[{item.sku}]</span>
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Avg Cost: {formatINR(item.avgUnitCost)}/{item.unit} • Alert ≤ {item.minAlertQty}
+                        {showCostAndMargin ? `Avg Cost: ${formatINR(item.avgUnitCost)}/${item.unit} • ` : ''}Alert ≤ {item.minAlertQty}
                       </div>
                     </div>
                     <div className="text-right">

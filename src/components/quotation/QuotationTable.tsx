@@ -132,7 +132,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
               </tr>
             ) : (
               items.map((item, index) => {
-                const dims = formatDimension(item.widthInInches, item.heightInInches);
+                const dims = formatDimension(item.widthInInches, item.heightInInches, item.unit);
                 const isFixed = item.pricingMode === 'fixed_unit';
                 const isCustomSqFt = item.pricingMode === 'custom_sqft';
                 const isEditingInline = inlinePriceItemId === item.id;

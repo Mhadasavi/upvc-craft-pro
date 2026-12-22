@@ -707,4 +707,5 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
     autoVerifyGst: true,
     whatsappTemplate: 'Hello {NAME}, please find attached the UPVC fabrication quote {QUOTE_NO} for {AMOUNT}.',
   },
+  workspaceMode: 'pro',
 };

@@ -21,6 +21,7 @@ import {
   ProfileBrandOption,
   ProfileFoilColor,
   TaxpayerScheme,
+  WorkspaceMode,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import {
@@ -54,6 +55,8 @@ import {
   Truck,
   ExternalLink,
   QrCode,
+  Zap,
+  Wrench,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
@@ -66,7 +69,7 @@ import {
   getFinancialYearString,
   resolveEInvoiceConfig,
 } from '../../utils/calculations';
-import { exportDatabaseBackup, clearAllStorageData } from '../../utils/storage';
+import { exportDatabaseBackup, clearAllStorageData, setStoredWorkspaceMode } from '../../utils/storage';
 import { ThemeMode } from '../../utils/theme';
 import { parseGstinStructure } from '../../utils/gstLookup';
 import { uploadOrEncodeProfileMedia } from '../../services/mediaStorageService';
@@ -103,6 +106,8 @@ interface SettingsViewProps {
   initialTab?: SettingsTab;
   theme?: ThemeMode;
   onSelectTheme?: (t: ThemeMode) => void;
+  workspaceMode?: WorkspaceMode;
+  onChangeWorkspaceMode?: (mode: WorkspaceMode) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -121,10 +126,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   initialTab = 'quotation',
   theme = 'light',
   onSelectTheme,
+  workspaceMode = 'pro',
+  onChangeWorkspaceMode,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [profileData, setProfileData] = useState<BusinessProfile>(profile);
   const [settingsData, setSettingsData] = useState<AppSettings>(appSettings);
+  const effectiveWorkspaceMode = settingsData.workspaceMode || workspaceMode || 'pro';
   const [isSaved, setIsSaved] = useState(false);
   const { language, setLanguage, t } = useLanguage();
   const { organizations, switchOrganization } = useAuth();
@@ -1175,6 +1183,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </select>
                   </div>
 
+                  {effectiveWorkspaceMode !== 'quick' && (
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <label className="font-bold text-slate-800 text-xs">E-Invoicing (IRN &amp; QR) Applicability</label>
@@ -1203,9 +1212,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="mandatory">Mandatory (AATO ≥ ₹5 Cr Statutory IRN)</option>
                     </select>
                   </div>
+                  )}
                 </div>
 
-                {activeScheme !== 'regular' ? (
+                {effectiveWorkspaceMode === 'quick' ? null : activeScheme !== 'regular' ? (
                   <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium">
                     IRP E-Invoicing applies only to Regular GST Taxpayers issuing Tax Invoices.{' '}
                     {activeScheme === 'composition' ? 'Composition Bills of Supply' : 'Unregistered Commercial Bills'} automatically skip IRN.
@@ -1731,8 +1741,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div>
                 <label className="font-bold text-slate-800 block mb-1">Default Measurement Unit</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['in', 'mm', 'ft'] as MeasurementUnit[]).map((u) => (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {(['in', 'in-soot', 'soot', 'mm', 'cm', 'ft'] as MeasurementUnit[]).map((u) => (
                     <button
                       key={u}
                       type="button"
@@ -1743,7 +1753,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      {u === 'in' ? 'Inches (in)' : u === 'mm' ? 'Millimeters (mm)' : 'Feet (ft)'}
+                      {u === 'in'
+                        ? 'Inches (in)'
+                        : u === 'in-soot'
+                        ? 'In + Soot'
+                        : u === 'soot'
+                        ? 'Soot (1/8 in)'
+                        : u === 'mm'
+                        ? 'Millimeters (mm)'
+                        : u === 'cm'
+                        ? 'Centimeters (cm)'
+                        : 'Feet (ft)'}
                     </button>
                   ))}
                 </div>
@@ -1830,54 +1850,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Accessory Unit Rates */}
+            {/* Accessory Unit Rates (hidden for staff role) */}
             <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4">
               <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
                 <Percent className="w-4 h-4 text-emerald-700" />
                 <h3 className="text-sm font-bold text-slate-900">Standard Add-On Fabrication Surcharges</h3>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-800 block mb-1">GI Reinforcement (₹/sq.ft)</label>
-                  <input
-                    type="number"
-                    value={settingsData.product.reinforcementRatePerSqFt}
-                    onChange={(e) => handleProductSettingChange('reinforcementRatePerSqFt', parseFloat(e.target.value) || 0)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+              {orgRole === 'staff' ? (
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 font-medium">
+                  Fabrication surcharge &amp; cost rate settings are hidden for the <strong>staff</strong> role. Contact an Owner or Admin to adjust rates.
                 </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">GI Reinforcement (₹/sq.ft)</label>
+                    <input
+                      type="number"
+                      value={settingsData.product.reinforcementRatePerSqFt}
+                      onChange={(e) => handleProductSettingChange('reinforcementRatePerSqFt', parseFloat(e.target.value) || 0)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-bold text-slate-800 block mb-1">Georgian Bars (₹/sq.ft)</label>
-                  <input
-                    type="number"
-                    value={settingsData.product.georgianBarsRatePerSqFt}
-                    onChange={(e) => handleProductSettingChange('georgianBarsRatePerSqFt', parseFloat(e.target.value) || 0)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">Georgian Bars (₹/sq.ft)</label>
+                    <input
+                      type="number"
+                      value={settingsData.product.georgianBarsRatePerSqFt}
+                      onChange={(e) => handleProductSettingChange('georgianBarsRatePerSqFt', parseFloat(e.target.value) || 0)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-bold text-slate-800 block mb-1">Installation Charges (₹/sq.ft)</label>
-                  <input
-                    type="number"
-                    value={settingsData.product.siteFittingRatePerSqFt}
-                    onChange={(e) => handleProductSettingChange('siteFittingRatePerSqFt', parseFloat(e.target.value) || 0)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">Installation Charges (₹/sq.ft)</label>
+                    <input
+                      type="number"
+                      value={settingsData.product.siteFittingRatePerSqFt}
+                      onChange={(e) => handleProductSettingChange('siteFittingRatePerSqFt', parseFloat(e.target.value) || 0)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
 
-                <div>
-                  <label className="font-bold text-slate-800 block mb-1">SS304 Mosquito Mesh (₹/sq.ft)</label>
-                  <input
-                    type="number"
-                    value={settingsData.product.mosquitoMeshRatePerSqFt}
-                    onChange={(e) => handleProductSettingChange('mosquitoMeshRatePerSqFt', parseFloat(e.target.value) || 0)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+                  <div>
+                    <label className="font-bold text-slate-800 block mb-1">SS304 Mosquito Mesh (₹/sq.ft)</label>
+                    <input
+                      type="number"
+                      value={settingsData.product.mosquitoMeshRatePerSqFt}
+                      onChange={(e) => handleProductSettingChange('mosquitoMeshRatePerSqFt', parseFloat(e.target.value) || 0)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="font-bold text-slate-800 block mb-1">Corner Welding Burn-off Allowance (mm)</label>
@@ -2279,6 +2305,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="unregistered">Unregistered Dealer (Non-GST Bill)</option>
                     </select>
                   </div>
+                  {effectiveWorkspaceMode !== 'quick' && (
                   <div className="flex flex-col justify-center">
                     <label className="font-bold text-slate-800 block mb-1 text-xs">E-Invoicing (IRN &amp; QR) Mode</label>
                     <select
@@ -2299,6 +2326,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       Configure B2B/B2C rules &amp; NIC JSON workflow in <strong>Invoice Rules</strong> tab ({auditLogs.length} audit events logged)
                     </span>
                   </div>
+                  )}
                 </div>
 
                 <div>
@@ -2543,6 +2571,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
                       {t('settings.langHiDesc')}
                     </p>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Workspace UI Mode (Quick Shop vs Workshop Pro ERP) */}
+            <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4 lg:col-span-2">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-blue-600" />
+                  <h3 className="text-sm font-bold text-slate-900">{t('mode.title')}</h3>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {language === 'hi' ? 'वर्तमान सक्रिय मोड: ' : 'Currently active: '}
+                  <strong className="text-blue-700 uppercase">
+                    {effectiveWorkspaceMode === 'quick' ? t('mode.quickTitle') : t('mode.proTitle')}
+                  </strong>
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">{t('mode.subtitle')}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: AppSettings = { ...settingsData, workspaceMode: 'quick' };
+                    setSettingsData(next);
+                    setStoredWorkspaceMode('quick', userId);
+                    if (onChangeWorkspaceMode) {
+                      onChangeWorkspaceMode('quick');
+                    } else {
+                      onUpdateAppSettings(next);
+                    }
+                  }}
+                  className={`p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 cursor-pointer ${
+                    effectiveWorkspaceMode === 'quick'
+                      ? 'border-blue-600 bg-blue-50/60 shadow-xs ring-2 ring-blue-600/20'
+                      : 'border-slate-200 hover:border-slate-300 bg-white'
+                  }`}
+                >
+                  <div className="p-2.5 rounded-lg bg-blue-100 text-blue-700 shrink-0">
+                    <Zap className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 text-sm">{t('mode.quickTitle')}</span>
+                      {effectiveWorkspaceMode === 'quick' && (
+                        <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-1.5 py-0.2 rounded font-mono">
+                          {t('mode.activeBadge')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">{t('mode.quickDesc')}</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next: AppSettings = { ...settingsData, workspaceMode: 'pro' };
+                    setSettingsData(next);
+                    setStoredWorkspaceMode('pro', userId);
+                    if (onChangeWorkspaceMode) {
+                      onChangeWorkspaceMode('pro');
+                    } else {
+                      onUpdateAppSettings(next);
+                    }
+                  }}
+                  className={`p-4 rounded-xl border text-left transition-all flex items-start gap-3.5 cursor-pointer ${
+                    effectiveWorkspaceMode === 'pro'
+                      ? 'border-indigo-600 bg-indigo-50/60 shadow-xs ring-2 ring-indigo-600/20'
+                      : 'border-slate-200 hover:border-slate-300 bg-white'
+                  }`}
+                >
+                  <div className="p-2.5 rounded-lg bg-indigo-100 text-indigo-700 shrink-0">
+                    <Wrench className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 text-sm">{t('mode.proTitle')}</span>
+                      {effectiveWorkspaceMode === 'pro' && (
+                        <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100 px-1.5 py-0.2 rounded font-mono">
+                          {t('mode.activeBadge')}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">{t('mode.proDesc')}</p>
                   </div>
                 </button>
               </div>

@@ -16,8 +16,10 @@ import {
   ShieldCheck,
   FileSpreadsheet,
   Wrench,
+  Wallet,
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
+import { WorkspaceMode } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 
 export type NavTab =
@@ -26,6 +28,7 @@ export type NavTab =
   | 'create-invoice'
   | 'quotations'
   | 'invoices'
+  | 'payments'
   | 'workshop'
   | 'customers'
   | 'products-rates'
@@ -43,6 +46,7 @@ interface SidebarProps {
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   isAdmin?: boolean;
+  workspaceMode?: WorkspaceMode;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -55,24 +59,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   theme = 'light',
   onToggleTheme,
   isAdmin = false,
+  workspaceMode = 'pro',
 }) => {
   const { t } = useLanguage();
 
-  const navItems = [
-    { id: 'dashboard' as NavTab, label: t('nav.dashboard'), icon: LayoutDashboard },
-    { id: 'new-quotation' as NavTab, label: t('nav.newQuotation'), icon: FilePlus },
-    { id: 'create-invoice' as NavTab, label: t('nav.createInvoice'), icon: Receipt },
-    { id: 'quotations' as NavTab, label: t('nav.quotations'), icon: Files },
-    { id: 'invoices' as NavTab, label: t('nav.invoices'), icon: CreditCard },
-    { id: 'workshop' as NavTab, label: 'Workshop & Challans', icon: Wrench },
-    { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
-    { id: 'products-rates' as NavTab, label: t('nav.productsRates'), icon: Tags },
-    { id: 'reports' as NavTab, label: t('nav.reports'), icon: FileSpreadsheet },
-    { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
-    ...(isAdmin
-      ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: ShieldCheck }]
-      : []),
-  ];
+  const navItems =
+    workspaceMode === 'quick'
+      ? [
+          { id: 'dashboard' as NavTab, label: t('nav.dashboard'), icon: LayoutDashboard },
+          { id: 'new-quotation' as NavTab, label: t('nav.quickQuote'), icon: FilePlus },
+          { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
+          { id: 'invoices' as NavTab, label: t('nav.invoicesSimple'), icon: Receipt },
+          { id: 'payments' as NavTab, label: t('nav.payments'), icon: Wallet },
+          { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
+        ]
+      : [
+          { id: 'dashboard' as NavTab, label: t('nav.dashboard'), icon: LayoutDashboard },
+          { id: 'new-quotation' as NavTab, label: t('nav.newQuotation'), icon: FilePlus },
+          { id: 'create-invoice' as NavTab, label: t('nav.createInvoice'), icon: Receipt },
+          { id: 'quotations' as NavTab, label: t('nav.quotations'), icon: Files },
+          { id: 'invoices' as NavTab, label: t('nav.invoices'), icon: CreditCard },
+          { id: 'workshop' as NavTab, label: 'Workshop & Challans', icon: Wrench },
+          { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
+          { id: 'products-rates' as NavTab, label: t('nav.productsRates'), icon: Tags },
+          { id: 'reports' as NavTab, label: t('nav.reports'), icon: FileSpreadsheet },
+          { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
+          ...(isAdmin
+            ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: ShieldCheck }]
+            : []),
+        ];
 
   return (
     <aside
@@ -104,7 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   uPVC Craft Pro
                 </span>
                 <span className="font-mono text-[10.5px] text-emerald-400 font-medium truncate">
-                  Billing &amp; Estimation
+                  {workspaceMode === 'quick' ? 'Quick Shop Mode' : 'Billing & Estimation'}
                 </span>
               </div>
             )}

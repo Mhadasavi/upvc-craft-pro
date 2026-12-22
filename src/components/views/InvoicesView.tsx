@@ -8,6 +8,7 @@ import {
   InvoiceSettings,
   PaymentMode,
   PaymentRecord,
+  WorkspaceMode,
 } from '../../types';
 import { formatINR, isInvoiceEditLocked, roundCurrency } from '../../utils/calculations';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
@@ -65,6 +66,8 @@ interface InvoicesViewProps {
   gstRate?: number;
   hsnCode?: string;
   declaration?: string;
+  workspaceMode?: WorkspaceMode;
+  paymentsMode?: boolean;
 }
 
 export const InvoicesView: React.FC<InvoicesViewProps> = ({
@@ -92,13 +95,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   gstRate = 18,
   hsnCode = '39252000',
   declaration,
+  workspaceMode = 'pro',
+  paymentsMode = false,
 }) => {
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [openInEditMode, setOpenInEditMode] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'draft' | 'pending' | 'partially_paid' | 'paid' | 'cancelled'
-  >('all');
+  >(paymentsMode ? 'pending' : 'all');
+
+  useEffect(() => {
+    setStatusFilter(paymentsMode ? 'pending' : 'all');
+  }, [paymentsMode]);
   const [invoiceToDelete, setInvoiceToDelete] = useState<Invoice | null>(null);
   const [invoiceToCancel, setInvoiceToCancel] = useState<Invoice | null>(null);
   const [cancelReasonText, setCancelReasonText] = useState('');
@@ -207,13 +216,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">Invoices &amp; Payment Ledger</h2>
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+              {paymentsMode ? 'Payments & Collections' : 'Invoices & Payment Ledger'}
+            </h2>
             <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
               {invoices.length} Total
             </span>
           </div>
           <p className="text-xs text-slate-500 font-medium">
-            Manage tax invoices, record milestone payments, view GST schedules, and track client balance receivables
+            {paymentsMode
+              ? 'Record customer UPI / Cash / Bank receipts, allocate multi-invoice payments, and clear pending dues'
+              : 'Manage tax invoices, record milestone payments, view GST schedules, and track client balance receivables'}
           </p>
         </div>
 
@@ -686,6 +699,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           orgId={orgId}
           invoice={activeModalInvoice}
           businessProfile={businessProfile}
+          workspaceMode={workspaceMode}
           onClose={() => {
             setSelectedInvoice(null);
             setOpenInEditMode(false);

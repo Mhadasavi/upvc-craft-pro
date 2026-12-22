@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus } from '../../types';
+import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus, WorkspaceMode } from '../../types';
+import type { NavTab } from '../layout/Sidebar';
 import { computeQuotationTotals, formatINR } from '../../utils/calculations';
 import { getScopedKey } from '../../utils/storage';
 import { CutListModal } from '../modals/CutListModal';
@@ -45,7 +46,7 @@ interface DashboardViewProps {
   onNavigateNewQuote: () => void;
   onViewQuote: (quote: Quotation) => void;
   onSendWhatsApp: (quote: Quotation) => void;
-  onNavigateTab?: (tab: 'dashboard' | 'new-quotation' | 'create-invoice' | 'quotations' | 'invoices' | 'customers' | 'products-rates' | 'settings' | 'admin') => void;
+  onNavigateTab?: (tab: NavTab) => void;
   onOpenShopSettings?: () => void;
   onAddNewCustomer?: (customer: Customer) => void;
   onUpdateCustomer?: (customer: Customer) => void;
@@ -54,6 +55,7 @@ interface DashboardViewProps {
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
   onConvertToInvoice?: (quote: Quotation) => void;
   gstRate?: number;
+  workspaceMode?: WorkspaceMode;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -75,6 +77,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onUpdateQuoteStatus,
   onConvertToInvoice,
   gstRate = 18,
+  workspaceMode = 'pro',
 }) => {
   // Modal states for direct quick actions
   const [cutListQuote, setCutListQuote] = useState<Quotation | null>(null);
@@ -270,16 +273,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       setStatusFilter('pending');
       recentQuotesRef.current?.scrollIntoView({ behavior: 'smooth' });
     } else if (type === 'fabrication') {
-      workflowRef.current?.scrollIntoView({ behavior: 'smooth' });
+      if (workspaceMode === 'quick') {
+        setStatusFilter('confirmed');
+        recentQuotesRef.current?.scrollIntoView({ behavior: 'smooth' });
+      } else {
+        workflowRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
     } else if (type === 'payments') {
       if (invoices.some((i) => i.status !== 'paid' && i.balanceDue > 0)) {
         setIsRecordPaymentOpen(true);
       } else if (onNavigateTab) {
-        onNavigateTab('invoices');
+        onNavigateTab(workspaceMode === 'quick' ? 'payments' : 'invoices');
       }
     } else if (type === 'sales') {
       if (onNavigateTab) {
-        onNavigateTab('quotations');
+        onNavigateTab(workspaceMode === 'quick' ? 'invoices' : 'quotations');
       }
     }
   };
@@ -373,6 +381,103 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="truncate">{step.label}</span>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Shop Mode: 4 Large Touch-Friendly Action Cards */}
+      {workspaceMode === 'quick' && (
+        <div className="bg-white dark:bg-slate-900/90 rounded-2xl p-5 sm:p-6 border border-blue-200 dark:border-blue-900/60 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-blue-600 text-white">
+                {t('dashboard.quickModeBanner')}
+              </span>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">{t('dashboard.quickActions')}</h2>
+            </div>
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('settings')}
+                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                {language === 'hi' ? 'प्रो ERP मोड पर स्विच करें →' : 'Switch to Workshop Pro →'}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={onNavigateNewQuote}
+              className="min-h-[124px] p-5 sm:p-6 rounded-2xl border-2 border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 hover:bg-blue-600 hover:border-blue-600 dark:hover:bg-blue-600 text-left transition-all flex items-center gap-4 group cursor-pointer shadow-xs"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-blue-600 group-hover:bg-white text-white group-hover:text-blue-600 flex items-center justify-center shrink-0 shadow-sm transition-colors">
+                <PlusCircle className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-slate-900 dark:text-white group-hover:text-white">
+                  {t('dashboard.quickCardQuote')}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-blue-100 mt-0.5">
+                  {t('dashboard.quickCardQuoteDesc')}
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsCustomerModalOpen(true)}
+              className="min-h-[124px] p-5 sm:p-6 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-600 hover:border-emerald-600 dark:hover:bg-emerald-600 text-left transition-all flex items-center gap-4 group cursor-pointer shadow-xs"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600 group-hover:bg-white text-white group-hover:text-emerald-600 flex items-center justify-center shrink-0 shadow-sm transition-colors">
+                <UserPlus className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-slate-900 dark:text-white group-hover:text-white">
+                  {t('dashboard.quickCardCustomer')}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-emerald-100 mt-0.5">
+                  {t('dashboard.quickCardCustomerDesc')}
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab?.('create-invoice')}
+              className="min-h-[124px] p-5 sm:p-6 rounded-2xl border-2 border-purple-200 dark:border-purple-800/70 bg-purple-50/70 dark:bg-purple-950/30 hover:bg-purple-600 hover:border-purple-600 dark:hover:bg-purple-600 text-left transition-all flex items-center gap-4 group cursor-pointer shadow-xs"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-purple-600 group-hover:bg-white text-white group-hover:text-purple-600 flex items-center justify-center shrink-0 shadow-sm transition-colors">
+                <Receipt className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-slate-900 dark:text-white group-hover:text-white">
+                  {t('dashboard.quickCardInvoice')}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-purple-100 mt-0.5">
+                  {t('dashboard.quickCardInvoiceDesc')}
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsRecordPaymentOpen(true)}
+              className="min-h-[124px] p-5 sm:p-6 rounded-2xl border-2 border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-600 hover:border-amber-600 dark:hover:bg-amber-600 text-left transition-all flex items-center gap-4 group cursor-pointer shadow-xs"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-amber-600 group-hover:bg-white text-white group-hover:text-amber-600 flex items-center justify-center shrink-0 shadow-sm transition-colors">
+                <CreditCard className="w-6 h-6" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-extrabold text-slate-900 dark:text-white group-hover:text-white">
+                  {t('dashboard.quickCardPayment')}
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 group-hover:text-amber-100 mt-0.5">
+                  {t('dashboard.quickCardPaymentDesc')}
+                </div>
+              </div>
+            </button>
           </div>
         </div>
       )}
@@ -482,7 +587,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* 3. Quick Actions Panel */}
+      {/* 3. Quick Actions Panel (Pro Mode — Quick Mode renders large 4-card hero above) */}
+      {workspaceMode !== 'quick' && (
       <div className="bg-white dark:bg-slate-900/90 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">{t('dashboard.quickActions')}</h2>
@@ -559,8 +665,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
         </div>
       </div>
+      )}
 
-      {/* 4. UPVC Fabrication Workflow Section */}
+      {/* 4. UPVC Fabrication Workflow Section (Pro Mode Only) */}
+      {workspaceMode !== 'quick' && (
       <div ref={workflowRef} className="bg-white dark:bg-slate-900/90 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div>
@@ -834,6 +942,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* 5. Recent Quotations Table with Search & Filters */}
       <div ref={recentQuotesRef} className="bg-white dark:bg-slate-900/90 rounded-xl shadow-xs border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col">
@@ -849,7 +958,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
 
-            {onNavigateTab && (
+            {onNavigateTab && workspaceMode !== 'quick' && (
               <button
                 onClick={() => onNavigateTab('quotations')}
                 className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 flex items-center gap-1 transition-colors"
@@ -1034,7 +1143,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           >
                             <MessageSquare className="w-4 h-4" />
                           </button>
-                          {q.status === 'confirmed' ? (
+                          {workspaceMode !== 'quick' && q.status === 'confirmed' ? (
                             <button
                               onClick={() => setCutListQuote(q)}
                               className="w-7 h-7 flex items-center justify-center text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 rounded-lg transition-colors cursor-pointer"

@@ -22,6 +22,7 @@ import {
   SupplyNature,
   TaxCategory,
   TaxPricingMode,
+  WorkspaceMode,
 } from '../../types';
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
 import {
@@ -50,6 +51,9 @@ import {
   evaluateInvoiceEInvoiceApplicability,
   roundCurrency,
   calculateAreaSqFt,
+  formatInchesAndSoot,
+  SOOT_PER_INCH,
+  toInches,
   numberToIndianCurrencyWords,
   validateRule46InvoiceNumber,
 } from '../../utils/calculations';
@@ -91,26 +95,20 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-type InvoiceDimensionUnit = 'in' | 'mm' | 'cm' | 'ft';
-
-function dimToInches(value: number, unit: InvoiceDimensionUnit): number {
-  if (isNaN(value) || value <= 0) return 0;
-  switch (unit) {
-    case 'in':
-      return value;
-    case 'mm':
-      return Math.round((value / 25.4) * 100) / 100;
-    case 'cm':
-      return Math.round((value / 2.54) * 100) / 100;
-    case 'ft':
-      return Math.round(value * 12 * 100) / 100;
-  }
-}
-
-function formatInvoiceDimensionText(width: number, height: number, unit: InvoiceDimensionUnit): string {
+function formatInvoiceDimensionText(
+  width: number,
+  height: number,
+  unit: MeasurementUnit,
+  widthSoot = 0,
+  heightSoot = 0
+): string {
   switch (unit) {
     case 'in':
       return `${width}" × ${height}"`;
+    case 'in-soot':
+      return `${formatInchesAndSoot(toInches(width, 'in-soot', widthSoot))} × ${formatInchesAndSoot(toInches(height, 'in-soot', heightSoot))}`;
+    case 'soot':
+      return `${width} Soot × ${height} Soot`;
     case 'mm':
       return `${width} × ${height} mm`;
     case 'cm':
@@ -132,6 +130,7 @@ interface CreateInvoiceViewProps {
   onCreateInvoice: (invoice: Invoice) => void;
   onUpdateInvoice?: (invoice: Invoice) => void;
   onNavigateToInvoices: () => void;
+  workspaceMode?: WorkspaceMode;
 }
 
 export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
@@ -146,6 +145,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   onCreateInvoice,
   onUpdateInvoice,
   onNavigateToInvoices,
+  workspaceMode = 'pro',
 }) => {
   const isEditMode = Boolean(initialInvoice);
   const gstRate = invoiceSettings?.defaultGstRate ?? 18;
@@ -414,7 +414,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [selectedProductId, setSelectedProductId] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemHsn, setNewItemHsn] = useState(hsnCode);
-  const [newItemUnit, setNewItemUnit] = useState<InvoiceDimensionUnit>(defaultUnit || 'in');
+  const [newItemUnit, setNewItemUnit] = useState<MeasurementUnit>(defaultUnit || 'in');
   const [newItemPricingMode, setNewItemPricingMode] = useState<import('../../types').PricingMode>('custom_sqft');
   const [newItemGstRate, setNewItemGstRate] = useState<number>(gstRate);
   const [newItemTaxCategory, setNewItemTaxCategory] = useState<TaxCategory>(
@@ -423,6 +423,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [newItemUqc, setNewItemUqc] = useState<string>('SQF');
   const [newItemWidth, setNewItemWidth] = useState('');
   const [newItemHeight, setNewItemHeight] = useState('');
+  const [newItemWidthSoot, setNewItemWidthSoot] = useState('0');
+  const [newItemHeightSoot, setNewItemHeightSoot] = useState('0');
   const [newItemQty, setNewItemQty] = useState('');
   const [newItemArea, setNewItemArea] = useState('');
   const [newItemRate, setNewItemRate] = useState('');
@@ -431,14 +433,20 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const recalcNewItemArea = (
     wStr: string,
     hStr: string,
-    u: InvoiceDimensionUnit,
-    qStr: string
+    u: MeasurementUnit,
+    qStr: string,
+    wSootStr = newItemWidthSoot,
+    hSootStr = newItemHeightSoot
   ) => {
-    const w = parseFloat(wStr);
-    const h = parseFloat(hStr);
-    if (!isNaN(w) && w > 0 && !isNaN(h) && h > 0) {
+    const w = parseFloat(wStr) || 0;
+    const h = parseFloat(hStr) || 0;
+    const ws = parseFloat(wSootStr) || 0;
+    const hs = parseFloat(hSootStr) || 0;
+    const wIn = toInches(w, u, ws);
+    const hIn = toInches(h, u, hs);
+    if (wIn > 0 && hIn > 0) {
       const qty = Math.max(1, parseInt(qStr, 10) || 1);
-      const area = roundCurrency(calculateAreaSqFt(dimToInches(w, u), dimToInches(h, u)) * qty);
+      const area = roundCurrency(calculateAreaSqFt(wIn, hIn) * qty);
       setNewItemArea(String(area));
       setIsManualAreaOverride(false);
     }
@@ -607,10 +615,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     const qty = Math.max(1, parseInt(newItemQty, 10) || 1);
     const wVal = parseFloat(newItemWidth) || 0;
     const hVal = parseFloat(newItemHeight) || 0;
-    const wIn = wVal > 0 ? dimToInches(wVal, newItemUnit) : 48;
-    const hIn = hVal > 0 ? dimToInches(hVal, newItemUnit) : 60;
+    const wSootVal = newItemUnit === 'in-soot' ? Math.max(0, Math.min(SOOT_PER_INCH - 1, parseFloat(newItemWidthSoot) || 0)) : 0;
+    const hSootVal = newItemUnit === 'in-soot' ? Math.max(0, Math.min(SOOT_PER_INCH - 1, parseFloat(newItemHeightSoot) || 0)) : 0;
+    const wInParsed = toInches(wVal, newItemUnit, wSootVal);
+    const hInParsed = toInches(hVal, newItemUnit, hSootVal);
+    const wIn = wInParsed > 0 ? wInParsed : 48;
+    const hIn = hInParsed > 0 ? hInParsed : 60;
     const computedArea =
-      wVal > 0 && hVal > 0 ? roundCurrency(calculateAreaSqFt(wIn, hIn) * qty) : 0;
+      wInParsed > 0 && hInParsed > 0 ? roundCurrency(calculateAreaSqFt(wIn, hIn) * qty) : 0;
     const isFixedUnit = newItemPricingMode === 'fixed_unit';
     const area = isFixedUnit
       ? qty
@@ -621,16 +633,16 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     const itemAmount = isFixedUnit ? roundCurrency(qty * rate) : roundCurrency(area * rate);
     const dimsLabel = isFixedUnit
       ? `${qty} ${newItemUqc || 'NOS'}`
-      : wVal > 0 && hVal > 0
-      ? formatInvoiceDimensionText(wVal, hVal, newItemUnit)
+      : wInParsed > 0 && hInParsed > 0
+      ? formatInvoiceDimensionText(wVal, hVal, newItemUnit, wSootVal, hSootVal)
       : 'Custom';
     const matchedCatalog =
       selectedProductId && selectedProductId !== '__custom__'
         ? rateSheet.find((r) => r.typologyId === selectedProductId)
         : undefined;
-    const itemUnit: MeasurementUnit = newItemUnit === 'cm' ? 'mm' : newItemUnit;
-    const rawW = wVal > 0 ? (newItemUnit === 'cm' ? Math.round(wVal * 10) : wVal) : 48;
-    const rawH = hVal > 0 ? (newItemUnit === 'cm' ? Math.round(hVal * 10) : hVal) : 60;
+    const itemUnit: MeasurementUnit = newItemUnit;
+    const rawW = wInParsed > 0 ? wVal : 48;
+    const rawH = hInParsed > 0 ? hVal : 60;
     const effRate = newItemTaxCategory === 'taxable' ? newItemGstRate : 0;
 
     const builtSource: QuotationItem = {
@@ -643,6 +655,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       unit: itemUnit,
       rawWidth: rawW,
       rawHeight: rawH,
+      rawWidthSoot: newItemUnit === 'in-soot' ? wSootVal : undefined,
+      rawHeightSoot: newItemUnit === 'in-soot' ? hSootVal : undefined,
       widthInInches: wIn,
       heightInInches: hIn,
       quantity: qty,
@@ -711,6 +725,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     setNewItemUqc('SQF');
     setNewItemWidth('');
     setNewItemHeight('');
+    setNewItemWidthSoot('0');
+    setNewItemHeightSoot('0');
     setNewItemQty('');
     setNewItemArea('');
     setNewItemRate('');
@@ -2772,14 +2788,16 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     value={newItemUnit}
                     onChange={(e) => {
-                      const nextUnit = e.target.value as InvoiceDimensionUnit;
+                      const nextUnit = e.target.value as MeasurementUnit;
                       setNewItemUnit(nextUnit);
                       if (!isManualAreaOverride) {
-                        recalcNewItemArea(newItemWidth, newItemHeight, nextUnit, newItemQty);
+                        recalcNewItemArea(newItemWidth, newItemHeight, nextUnit, newItemQty, newItemWidthSoot, newItemHeightSoot);
                       }
                     }}
                   >
                     <option value="in">Inches (in)</option>
+                    <option value="in-soot">Inches + Soot</option>
+                    <option value="soot">Soot (1/8 in)</option>
                     <option value="mm">Millimeters (mm)</option>
                     <option value="cm">Centimeters (cm)</option>
                     <option value="ft">Feet (ft)</option>
@@ -2790,34 +2808,68 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
                     Width × Height ({newItemUnit})
                   </label>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 flex-wrap sm:flex-nowrap">
                     <input
                       type="number"
-                      step={newItemUnit === 'mm' ? '1' : '0.1'}
+                      step={newItemUnit === 'mm' || newItemUnit === 'soot' || newItemUnit === 'in-soot' ? '1' : '0.1'}
                       min="0"
-                      placeholder="Width"
+                      placeholder={newItemUnit === 'in-soot' ? 'W (in)' : 'Width'}
                       className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
                       value={newItemWidth}
                       onChange={(e) => {
                         const val = e.target.value;
                         setNewItemWidth(val);
-                        recalcNewItemArea(val, newItemHeight, newItemUnit, newItemQty);
+                        recalcNewItemArea(val, newItemHeight, newItemUnit, newItemQty, newItemWidthSoot, newItemHeightSoot);
                       }}
                     />
+                    {newItemUnit === 'in-soot' && (
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max={SOOT_PER_INCH - 1}
+                        placeholder="Soot"
+                        title="Width Soot (0-7)"
+                        className="w-16 shrink-0 h-9 px-1.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                        value={newItemWidthSoot}
+                        onChange={(e) => {
+                          const sVal = e.target.value;
+                          setNewItemWidthSoot(sVal);
+                          recalcNewItemArea(newItemWidth, newItemHeight, newItemUnit, newItemQty, sVal, newItemHeightSoot);
+                        }}
+                      />
+                    )}
                     <span className="text-slate-400 font-bold">×</span>
                     <input
                       type="number"
-                      step={newItemUnit === 'mm' ? '1' : '0.1'}
+                      step={newItemUnit === 'mm' || newItemUnit === 'soot' || newItemUnit === 'in-soot' ? '1' : '0.1'}
                       min="0"
-                      placeholder="Height"
+                      placeholder={newItemUnit === 'in-soot' ? 'H (in)' : 'Height'}
                       className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
                       value={newItemHeight}
                       onChange={(e) => {
                         const val = e.target.value;
                         setNewItemHeight(val);
-                        recalcNewItemArea(newItemWidth, val, newItemUnit, newItemQty);
+                        recalcNewItemArea(newItemWidth, val, newItemUnit, newItemQty, newItemWidthSoot, newItemHeightSoot);
                       }}
                     />
+                    {newItemUnit === 'in-soot' && (
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        max={SOOT_PER_INCH - 1}
+                        placeholder="Soot"
+                        title="Height Soot (0-7)"
+                        className="w-16 shrink-0 h-9 px-1.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
+                        value={newItemHeightSoot}
+                        onChange={(e) => {
+                          const sVal = e.target.value;
+                          setNewItemHeightSoot(sVal);
+                          recalcNewItemArea(newItemWidth, newItemHeight, newItemUnit, newItemQty, newItemWidthSoot, sVal);
+                        }}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -3213,8 +3265,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 </div>
               </div>
 
-              {/* SaaS E-Invoicing (IRN / Signed QR / NIC JSON) Card — Always Above the Fold */}
-              {!eInvoiceEnabled &&
+              {/* SaaS E-Invoicing (IRN / Signed QR / NIC JSON) Card — Hidden in Quick Mode */}
+              {workspaceMode !== 'quick' &&
+                !eInvoiceEnabled &&
                 taxSnapshot.documentType === 'tax_invoice' &&
                 (gstinInput.trim().length === 15 ||
                   resolvedCustomerType === 'sez' ||
@@ -3251,7 +3304,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   </div>
                 )}
 
-              {eInvoiceEnabled && !eInvoiceCheck.applicable && (
+              {workspaceMode !== 'quick' && eInvoiceEnabled && !eInvoiceCheck.applicable && (
                 <div className="bg-slate-50 rounded-xl border border-slate-200 px-3.5 py-2.5 text-[11px] text-slate-600 flex items-center justify-between gap-2">
                   <span>
                     <strong className="text-slate-800">E-Invoicing Auto-Skipped:</strong> {eInvoiceCheck.reason}
@@ -3262,7 +3315,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 </div>
               )}
 
-              {eInvoiceCheck.applicable && (
+              {workspaceMode !== 'quick' && eInvoiceCheck.applicable && (
                 <div className="bg-white rounded-2xl shadow-xs border border-blue-200 p-4 text-xs flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">

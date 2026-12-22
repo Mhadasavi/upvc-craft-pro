@@ -3,12 +3,21 @@ import {
   ItemAccessories,
   MeasurementUnit,
   OpeningDirection,
+  OrgRole,
   ProductTypologyId,
   ProfileBrandOption,
   ProfileFoilColor,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
-import { calculateAreaSqFt, fromInches, toInches } from '../../utils/calculations';
+import { canViewCostAndMargins } from '../../core/tenancy';
+import {
+  calculateAreaSqFt,
+  fromInches,
+  inchesToInchesAndSoot,
+  inchesToMm,
+  SOOT_PER_INCH,
+  toInches,
+} from '../../utils/calculations';
 import {
   ChevronDown,
   Plus,
@@ -25,6 +34,8 @@ interface ConfigurationFormProps {
   typologyId: ProductTypologyId;
   rawWidth: number;
   rawHeight: number;
+  rawWidthSoot?: number;
+  rawHeightSoot?: number;
   unit: MeasurementUnit;
   quantity: number;
   locationTag: string;
@@ -39,8 +50,12 @@ interface ConfigurationFormProps {
   panelCount: number;
   openingDirection: OpeningDirection;
   isEditing: boolean;
+  initialAdvancedMode?: boolean;
+  orgRole?: OrgRole;
   onUpdateWidth: (w: number) => void;
   onUpdateHeight: (h: number) => void;
+  onUpdateWidthSoot?: (s: number) => void;
+  onUpdateHeightSoot?: (s: number) => void;
   onUpdateUnit: (u: MeasurementUnit) => void;
   onUpdateQuantity: (q: number) => void;
   onUpdateLocationTag: (tag: string) => void;
@@ -59,6 +74,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   typologyId,
   rawWidth,
   rawHeight,
+  rawWidthSoot = 0,
+  rawHeightSoot = 0,
   unit,
   quantity,
   locationTag,
@@ -73,8 +90,12 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   panelCount,
   openingDirection,
   isEditing,
+  initialAdvancedMode = false,
+  orgRole,
   onUpdateWidth,
   onUpdateHeight,
+  onUpdateWidthSoot,
+  onUpdateHeightSoot,
   onUpdateUnit,
   onUpdateQuantity,
   onUpdateLocationTag,
@@ -89,23 +110,25 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   onSubmitItem,
 }) => {
   // Simple Mode is active by default as requested
-  const [isAdvancedMode, setIsAdvancedMode] = useState(false);
+  const [isAdvancedMode, setIsAdvancedMode] = useState(initialAdvancedMode);
   const [showAddBrandForm, setShowAddBrandForm] = useState(false);
   const [quickBrandName, setQuickBrandName] = useState('');
   const [quickBrandFoil, setQuickBrandFoil] = useState<ProfileFoilColor>('white');
+
+  const showCostRates = canViewCostAndMargins(orgRole);
 
   const availableBrands: ProfileBrandOption[] =
     profileBrands && profileBrands.length > 0 ? profileBrands : DEFAULT_PROFILE_BRANDS;
 
   // Width & height in inches for calculation
-  const widthInInches = toInches(rawWidth, unit);
-  const heightInInches = toInches(rawHeight, unit);
+  const widthInInches = toInches(rawWidth, unit, rawWidthSoot);
+  const heightInInches = toInches(rawHeight, unit, rawHeightSoot);
   const areaPerUnit = calculateAreaSqFt(widthInInches, heightInInches);
   const totalArea = Math.round(areaPerUnit * quantity * 100) / 100;
 
-  // Metric representations for display
-  const wMm = Math.round(widthInInches * 25.4);
-  const hMm = Math.round(heightInInches * 25.4);
+  // Metric representations for display (preserves 3.175mm per soot precision)
+  const wMm = inchesToMm(widthInInches);
+  const hMm = inchesToMm(heightInInches);
 
   // Typology properties to conditionally render standard options
   const isSliding = typologyId.includes('sliding');
@@ -119,10 +142,21 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
   const handleUnitChange = (newUnit: MeasurementUnit) => {
     if (newUnit === unit) return;
-    const currentWInches = toInches(rawWidth, unit);
-    const currentHInches = toInches(rawHeight, unit);
-    onUpdateWidth(fromInches(currentWInches, newUnit));
-    onUpdateHeight(fromInches(currentHInches, newUnit));
+    const currentWInches = toInches(rawWidth, unit, rawWidthSoot);
+    const currentHInches = toInches(rawHeight, unit, rawHeightSoot);
+    if (newUnit === 'in-soot') {
+      const wParts = inchesToInchesAndSoot(currentWInches);
+      const hParts = inchesToInchesAndSoot(currentHInches);
+      onUpdateWidth(wParts.inches);
+      onUpdateHeight(hParts.inches);
+      onUpdateWidthSoot?.(wParts.soot);
+      onUpdateHeightSoot?.(hParts.soot);
+    } else {
+      onUpdateWidth(fromInches(currentWInches, newUnit));
+      onUpdateHeight(fromInches(currentHInches, newUnit));
+      onUpdateWidthSoot?.(0);
+      onUpdateHeightSoot?.(0);
+    }
     onUpdateUnit(newUnit);
   };
 
@@ -246,36 +280,36 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             </svg>
             Measurement Unit
           </span>
-          <div className="inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-xs font-semibold shadow-2xs">
-            <button
-              onClick={() => handleUnitChange('in')}
-              className={`px-3 py-1 rounded transition-all ${
-                unit === 'in' ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-              type="button"
-            >
-              Inches (in)
-            </button>
-            <button
-              onClick={() => handleUnitChange('mm')}
-              className={`px-3 py-1 rounded transition-all ${
-                unit === 'mm' ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-              type="button"
-            >
-              Millimeters (mm)
-            </button>
-            <button
-              onClick={() => handleUnitChange('ft')}
-              className={`px-3 py-1 rounded transition-all ${
-                unit === 'ft' ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-              type="button"
-            >
-              Feet (ft)
-            </button>
+          <div className="inline-flex flex-wrap rounded-lg bg-white p-0.5 border border-slate-200 text-xs font-semibold shadow-2xs">
+            {(
+              [
+                { id: 'in', label: 'Inches (in)' },
+                { id: 'in-soot', label: 'In + Soot' },
+                { id: 'soot', label: 'Soot' },
+                { id: 'mm', label: 'mm' },
+                { id: 'cm', label: 'cm' },
+                { id: 'ft', label: 'Feet (ft)' },
+              ] as { id: MeasurementUnit; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => handleUnitChange(opt.id)}
+                className={`px-2.5 py-1 rounded transition-all cursor-pointer ${
+                  unit === opt.id ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                type="button"
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
+
+        {unit === 'in-soot' && (
+          <div className="text-[11px] text-blue-800 bg-blue-50/70 border border-blue-200/70 rounded-lg px-2.5 py-1.5 font-medium">
+            Indian Soot Scale: <strong>1 Inch = 8 Soot</strong> (1 Soot = 3.175 mm). Example: 48&quot; + 4 Soot = 48.5&quot; (1231.9 mm).
+          </div>
+        )}
 
         {/* Width, Height & Quantity Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
@@ -285,19 +319,55 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               <label className="font-bold text-slate-800">Width (W)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{wMm} mm</span>
             </div>
-            <div className="relative flex items-center">
-              <input
-                className="w-full h-10 pl-3 pr-10 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                type="number"
-                step={unit === 'mm' ? '1' : '0.5'}
-                min="6"
-                value={rawWidth || ''}
-                onChange={(e) => onUpdateWidth(parseFloat(e.target.value) || 0)}
-              />
-              <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
-                {unit}
-              </span>
-            </div>
+            {unit === 'in-soot' ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="relative flex items-center">
+                  <input
+                    className="w-full h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    type="number"
+                    step="1"
+                    min="0"
+                    aria-label="Width Inches"
+                    value={rawWidth || ''}
+                    onChange={(e) => onUpdateWidth(Math.max(0, parseFloat(e.target.value) || 0))}
+                  />
+                  <span className="absolute right-2 font-mono text-[10px] text-slate-500 font-bold select-none">
+                    in
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    className="w-full h-10 pl-2.5 pr-9 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    type="number"
+                    step="1"
+                    min="0"
+                    max={SOOT_PER_INCH - 1}
+                    aria-label="Width Soot"
+                    value={rawWidthSoot}
+                    onChange={(e) =>
+                      onUpdateWidthSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
+                    }
+                  />
+                  <span className="absolute right-1.5 font-mono text-[10px] text-slate-500 font-bold select-none">
+                    soot
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="relative flex items-center">
+                <input
+                  className="w-full h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  type="number"
+                  step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
+                  min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                  value={rawWidth || ''}
+                  onChange={(e) => onUpdateWidth(parseFloat(e.target.value) || 0)}
+                />
+                <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
+                  {unit}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Height Input */}
@@ -306,19 +376,55 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               <label className="font-bold text-slate-800">Height (H)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{hMm} mm</span>
             </div>
-            <div className="relative flex items-center">
-              <input
-                className="w-full h-10 pl-3 pr-10 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                type="number"
-                step={unit === 'mm' ? '1' : '0.5'}
-                min="6"
-                value={rawHeight || ''}
-                onChange={(e) => onUpdateHeight(parseFloat(e.target.value) || 0)}
-              />
-              <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
-                {unit}
-              </span>
-            </div>
+            {unit === 'in-soot' ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="relative flex items-center">
+                  <input
+                    className="w-full h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    type="number"
+                    step="1"
+                    min="0"
+                    aria-label="Height Inches"
+                    value={rawHeight || ''}
+                    onChange={(e) => onUpdateHeight(Math.max(0, parseFloat(e.target.value) || 0))}
+                  />
+                  <span className="absolute right-2 font-mono text-[10px] text-slate-500 font-bold select-none">
+                    in
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    className="w-full h-10 pl-2.5 pr-9 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    type="number"
+                    step="1"
+                    min="0"
+                    max={SOOT_PER_INCH - 1}
+                    aria-label="Height Soot"
+                    value={rawHeightSoot}
+                    onChange={(e) =>
+                      onUpdateHeightSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
+                    }
+                  />
+                  <span className="absolute right-1.5 font-mono text-[10px] text-slate-500 font-bold select-none">
+                    soot
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="relative flex items-center">
+                <input
+                  className="w-full h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  type="number"
+                  step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
+                  min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                  value={rawHeight || ''}
+                  onChange={(e) => onUpdateHeight(parseFloat(e.target.value) || 0)}
+                />
+                <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
+                  {unit}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Quantity Stepper */}
@@ -591,7 +697,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 />
                 <div className="flex flex-col">
                   <span className="font-bold text-slate-800">SS 304 Mosquito Mesh</span>
-                  <span className="text-[11px] text-emerald-700 font-semibold">+₹35/sq.ft (Insect screen)</span>
+                  <span className="text-[11px] text-emerald-700 font-semibold">
+                    {showCostRates ? '+₹35/sq.ft (Insect screen)' : 'Insect screen add-on'}
+                  </span>
                 </div>
               </label>
 
@@ -612,7 +720,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     <div className="flex flex-col">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-slate-800 text-xs">Installation Charges</span>
-                        {accessories.siteFitting && fittingRatePerSqFt === 0 && (
+                        {showCostRates && accessories.siteFitting && fittingRatePerSqFt === 0 && (
                           <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                             Free / Waived
                           </span>
@@ -620,7 +728,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                       </div>
                       <span className="text-[11px] text-slate-500">
                         {accessories.siteFitting
-                          ? fittingRatePerSqFt === 0
+                          ? !showCostRates
+                            ? 'Weather sealing & installation included'
+                            : fittingRatePerSqFt === 0
                             ? 'Included in scope (₹0 installation fee)'
                             : `+₹${fittingRatePerSqFt}/sq.ft weather sealing & installation`
                           : 'Supply Only (No installation)'}
@@ -628,8 +738,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     </div>
                   </label>
 
-                  {/* Free / Standard / Custom Rate Controls */}
-                  {accessories.siteFitting && onUpdateFittingRate && (
+                  {/* Free / Standard / Custom Rate Controls (hidden for staff role) */}
+                  {showCostRates && accessories.siteFitting && onUpdateFittingRate && (
                     <div className="flex items-center gap-1.5 pl-6 sm:pl-0">
                       <button
                         type="button"
@@ -689,7 +799,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 onChange={() => onToggleAccessory('steelReinforcement')}
                 className="rounded text-blue-600 accent-blue-600"
               />
-              <span>1.2mm Galvanized Steel Core (+₹15/sq.ft)</span>
+              <span>
+                {showCostRates
+                  ? '1.2mm Galvanized Steel Core (+₹15/sq.ft)'
+                  : '1.2mm Galvanized Steel Core'}
+              </span>
             </label>
 
             <label className="flex items-center gap-1.5 text-slate-700 font-medium cursor-pointer">
@@ -699,7 +813,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 onChange={() => onToggleAccessory('georgianBars')}
                 className="rounded text-blue-600 accent-blue-600"
               />
-              <span>Internal Georgian Grill Bars (+₹35/sq.ft)</span>
+              <span>
+                {showCostRates
+                  ? 'Internal Georgian Grill Bars (+₹35/sq.ft)'
+                  : 'Internal Georgian Grill Bars'}
+              </span>
             </label>
           </div>
         </div>
@@ -719,7 +837,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         </div>
 
         {/* Validation Error if dimensions <= 0 */}
-        {(!rawWidth || rawWidth <= 0 || !rawHeight || rawHeight <= 0 || !quantity || quantity <= 0) && (
+        {(widthInInches <= 0 || heightInInches <= 0 || !quantity || quantity <= 0) && (
           <span className="text-[11px] text-red-600 font-semibold bg-red-50 p-2 rounded-lg border border-red-200">
             ⚠️ Width, Height, and Quantity must be positive numbers greater than 0.
           </span>
@@ -727,9 +845,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
         <button
           onClick={onSubmitItem}
-          disabled={!rawWidth || rawWidth <= 0 || !rawHeight || rawHeight <= 0 || !quantity || quantity <= 0}
+          disabled={widthInInches <= 0 || heightInInches <= 0 || !quantity || quantity <= 0}
           className={`h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
-            rawWidth > 0 && rawHeight > 0 && quantity > 0
+            widthInInches > 0 && heightInInches > 0 && quantity > 0
               ? 'bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.99] shadow-md shadow-blue-500/20 cursor-pointer'
               : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
           }`}

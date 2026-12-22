@@ -9,6 +9,7 @@ import {
   PaymentRecord,
   PrintOptions,
   QuotationItem,
+  WorkspaceMode,
 } from '../../types';
 import { GenerateEWayBillModal } from './GenerateEWayBillModal';
 import {
@@ -94,6 +95,7 @@ interface InvoiceDetailModalProps {
   hsnCode?: string;
   declaration?: string;
   invoiceSettings?: InvoiceSettings;
+  workspaceMode?: WorkspaceMode;
 }
 
 const INVOICE_TEMPLATES: {
@@ -141,6 +143,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   hsnCode = '39252000',
   declaration = 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
   invoiceSettings,
+  workspaceMode = 'pro',
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const editLockState = isInvoiceEditLocked(invoice, invoiceSettings, businessProfile);
@@ -360,10 +363,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       invoice.customer.customerType === 'sez' ||
       invoice.customer.customerType === 'export');
   const showEInvoiceSection =
-    modalEInvoiceCheck.applicable ||
-    Boolean(invoice.irn) ||
-    Boolean(invoice.signedQrData) ||
-    isB2BOrExportTaxInvoice;
+    workspaceMode !== 'quick' &&
+    (modalEInvoiceCheck.applicable ||
+      Boolean(invoice.irn) ||
+      Boolean(invoice.signedQrData) ||
+      isB2BOrExportTaxInvoice);
   const currentGrandTotal = isEditing
     ? roundCurrency(modalTaxSnap.taxableSubtotal + currentGst + currentRoundOff)
     : invoice.totalAmount;

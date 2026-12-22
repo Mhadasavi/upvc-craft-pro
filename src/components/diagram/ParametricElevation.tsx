@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MeasurementUnit, OpeningDirection, ProductTypologyId, ProfileFoilColor } from '../../types';
+import { formatInchesAndSoot, inchesToMm } from '../../utils/calculations';
 import { CrossCutDetail } from './CrossCutDetail';
 import {
   RotateCcw,
@@ -51,10 +52,14 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
   const [zoomLevel, setZoomLevel] = useState(1);
 
   // Proportional dimensional math
-  const safeW = Math.max(12, widthInInches || 48);
-  const safeH = Math.max(12, heightInInches || 60);
-  const wMm = Math.round(safeW * 25.4);
-  const hMm = Math.round(safeH * 25.4);
+  const actualW = widthInInches > 0 ? widthInInches : 48;
+  const actualH = heightInInches > 0 ? heightInInches : 60;
+  const safeW = Math.max(12, actualW);
+  const safeH = Math.max(12, actualH);
+  const wMm = inchesToMm(actualW);
+  const hMm = inchesToMm(actualH);
+  const widthDimLabel = unit === 'in-soot' ? formatInchesAndSoot(actualW) : `${Number(actualW.toFixed(3))}"`;
+  const heightDimLabel = unit === 'in-soot' ? formatInchesAndSoot(actualH) : `${Number(actualH.toFixed(3))}"`;
 
   // Compute bounding box in SVG coordinate space (Total Viewbox: 560 x 360)
   const maxAvailableW = 390;
@@ -389,7 +394,7 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                   fontWeight="bold"
                   textAnchor="middle"
                 >
-                  W: {safeW}&quot; ({wMm} mm)
+                  W: {widthDimLabel} ({wMm} mm)
                 </text>
               </g>
             )}
@@ -498,7 +503,7 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                   fontWeight="bold"
                   textAnchor="middle"
                 >
-                  H: {safeH}&quot; ({hMm} mm)
+                  H: {heightDimLabel} ({hMm} mm)
                 </text>
               </g>
             )}

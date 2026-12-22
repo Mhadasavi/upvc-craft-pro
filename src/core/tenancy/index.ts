@@ -16,3 +16,7 @@ export function canPerformBillingOperations(role?: string): boolean {
 export function canManageOrgSecrets(role?: string): boolean {
   return role === 'owner' || role === 'admin';
 }
+
+export function canViewCostAndMargins(role?: string): boolean {
+  return role !== 'staff';
+}
