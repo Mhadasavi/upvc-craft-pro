@@ -10,6 +10,9 @@ import {
 } from '../../src/utils/workshopUtils.ts';
 import { parseBankStatementCsv } from '../../src/utils/caReports.ts';
 import { buildIndustryRatePresets, computeQuotationTotals } from '../../src/utils/calculations.ts';
+import { getStoredWorkspaceMode, setStoredWorkspaceMode, sanitizeAppSettingsForStorage } from '../../src/utils/storage.ts';
+import { translate } from '../../src/utils/language.ts';
+import { INITIAL_APP_SETTINGS } from '../../src/data/initialData.ts';
 import { lookupGstDetails } from '../../src/utils/gstLookup.ts';
 import { WOODEN_DOOR_PRESETS } from '../../src/modules/wooden-doors/index.ts';
 import { INTERIORS_SERVICE_PRESETS } from '../../src/modules/interiors-services/index.ts';
@@ -188,4 +191,35 @@ test('Quotation totals include extra charges, discounts & taxpayer scheme, and u
   assert.equal(buildIndustryRatePresets('wooden_doors').length, WOODEN_DOOR_PRESETS.length);
   assert.equal(buildIndustryRatePresets('interiors_services').length, INTERIORS_SERVICE_PRESETS.length);
   assert.ok(buildIndustryRatePresets('architectural_gates').length >= 2);
+});
+
+test('Workspace UI mode persists via storage helpers, preserves settings, and provides EN/HI translations', () => {
+  const mem = new Map<string, string>();
+  const origLS = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+    setItem: (k: string, v: string) => mem.set(k, String(v)),
+    removeItem: (k: string) => mem.delete(k),
+  };
+  try {
+    assert.equal(getStoredWorkspaceMode('u-1'), null);
+    setStoredWorkspaceMode('quick', 'u-1');
+    assert.equal(getStoredWorkspaceMode('u-1'), 'quick');
+    setStoredWorkspaceMode('pro', 'u-1');
+    assert.equal(getStoredWorkspaceMode('u-1'), 'pro');
+
+    const sanitized = sanitizeAppSettingsForStorage({ ...INITIAL_APP_SETTINGS, workspaceMode: 'quick' });
+    assert.equal(sanitized.workspaceMode, 'quick');
+  } finally {
+    if (origLS === undefined) {
+      delete (globalThis as any).localStorage;
+    } else {
+      (globalThis as any).localStorage = origLS;
+    }
+  }
+
+  assert.equal(translate('nav.quickQuote', 'en'), 'Quick Quote');
+  assert.equal(translate('nav.quickQuote', 'hi'), 'त्वरित कोटेशन');
+  assert.equal(translate('dashboard.quickCardPayment', 'en'), 'Record Payment');
+  assert.equal(translate('dashboard.quickCardPayment', 'hi'), 'भुगतान दर्ज करें');
 });

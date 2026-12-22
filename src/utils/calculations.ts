@@ -30,18 +30,77 @@ import {
 import { WOODEN_DOOR_PRESETS } from '../modules/wooden-doors';
 import { INTERIORS_SERVICE_PRESETS } from '../modules/interiors-services';
 
+export const SOOT_PER_INCH = 8;
+export const MM_PER_INCH = 25.4;
+export const MM_PER_SOOT = MM_PER_INCH / SOOT_PER_INCH; // 3.175 mm exact
+
+/**
+ * Convert Inches + Soot (where 1 inch = 8 soot) to decimal inches.
+ */
+export function inchesAndSootToInches(inches: number, soot = 0): number {
+  const safeIn = !isNaN(inches) && inches > 0 ? inches : 0;
+  const safeSoot = !isNaN(soot) && soot > 0 ? soot : 0;
+  return safeIn + safeSoot / SOOT_PER_INCH;
+}
+
+/**
+ * Convert Soot directly to millimeters (1 soot = 3.175 mm).
+ */
+export function sootToMm(soot: number): number {
+  if (isNaN(soot) || soot <= 0) return 0;
+  return Math.round(soot * MM_PER_SOOT * 1000) / 1000;
+}
+
+/**
+ * Convert decimal inches to millimeters preserving sub-mm soot precision (e.g. 48.5" -> 1231.9 mm).
+ */
+export function inchesToMm(inches: number): number {
+  if (isNaN(inches) || inches <= 0) return 0;
+  return Math.round(inches * MM_PER_INCH * 1000) / 1000;
+}
+
+/**
+ * Split decimal inches into normalized whole inches + integer soot (0-7).
+ */
+export function inchesToInchesAndSoot(totalInches: number): { inches: number; soot: number } {
+  if (isNaN(totalInches) || totalInches <= 0) return { inches: 0, soot: 0 };
+  const totalSoot = Math.round(totalInches * SOOT_PER_INCH);
+  return {
+    inches: Math.floor(totalSoot / SOOT_PER_INCH),
+    soot: totalSoot % SOOT_PER_INCH,
+  };
+}
+
+/**
+ * Format decimal inches as human-readable "in + soot" notation (e.g. 48" 4 Soot).
+ */
+export function formatInchesAndSoot(totalInches: number): string {
+  const { inches, soot } = inchesToInchesAndSoot(totalInches);
+  return soot > 0 ? `${inches}" ${soot} Soot` : `${inches}"`;
+}
+
 /**
  * Convert any supported dimension unit to inches
  */
-export function toInches(value: number, unit: MeasurementUnit): number {
-  if (isNaN(value) || value <= 0) return 0;
+export function toInches(value: number, unit: MeasurementUnit, extraSoot = 0): number {
+  const safeVal = !isNaN(value) && value > 0 ? value : 0;
+  const safeSoot = !isNaN(extraSoot) && extraSoot > 0 ? extraSoot : 0;
+  if (unit === 'in-soot') {
+    if (safeVal <= 0 && safeSoot <= 0) return 0;
+    return inchesAndSootToInches(safeVal, safeSoot);
+  }
+  if (safeVal <= 0) return 0;
   switch (unit) {
     case 'in':
-      return value;
+      return safeVal;
     case 'mm':
-      return Math.round((value / 25.4) * 100) / 100;
+      return Math.round((safeVal / 25.4) * 1000) / 1000;
+    case 'cm':
+      return Math.round((safeVal / 2.54) * 1000) / 1000;
     case 'ft':
-      return Math.round(value * 12 * 100) / 100;
+      return Math.round(safeVal * 12 * 1000) / 1000;
+    case 'soot':
+      return safeVal / SOOT_PER_INCH;
   }
 }
 
@@ -52,9 +111,15 @@ export function fromInches(inches: number, targetUnit: MeasurementUnit): number 
   if (isNaN(inches) || inches <= 0) return 0;
   switch (targetUnit) {
     case 'in':
-      return Math.round(inches * 10) / 10;
+      return Math.round(inches * 100) / 100;
+    case 'in-soot':
+      return inchesToInchesAndSoot(inches).inches;
+    case 'soot':
+      return Math.round(inches * SOOT_PER_INCH);
     case 'mm':
-      return Math.round(inches * 25.4);
+      return Math.round(inches * 25.4 * 10) / 10;
+    case 'cm':
+      return Math.round(inches * 2.54 * 100) / 100;
     case 'ft':
       return Math.round((inches / 12) * 100) / 100;
   }
@@ -63,14 +128,24 @@ export function fromInches(inches: number, targetUnit: MeasurementUnit): number 
 /**
  * Format dimension display with mm equivalent
  */
-export function formatDimension(widthInches: number, heightInches: number): {
+export function formatDimension(
+  widthInches: number,
+  heightInches: number,
+  unit?: MeasurementUnit
+): {
   imperial: string;
   metric: string;
 } {
-  const wMm = Math.round(widthInches * 25.4);
-  const hMm = Math.round(heightInches * 25.4);
+  const wMm = inchesToMm(widthInches);
+  const hMm = inchesToMm(heightInches);
+  const imperial =
+    unit === 'in-soot'
+      ? `${formatInchesAndSoot(widthInches)} W × ${formatInchesAndSoot(heightInches)} H`
+      : unit === 'soot'
+      ? `${Math.round(widthInches * SOOT_PER_INCH)} Soot W × ${Math.round(heightInches * SOOT_PER_INCH)} Soot H`
+      : `${widthInches}" W × ${heightInches}" H`;
   return {
-    imperial: `${widthInches}" W × ${heightInches}" H`,
+    imperial,
     metric: `${wMm} × ${hMm} mm`,
   };
 }
@@ -79,17 +154,27 @@ export function formatDimension(widthInches: number, heightInches: number): {
  * Format item dimensions according to selected print dimension display mode
  */
 export function getItemDimensionDisplays(
-  item: Pick<QuotationItem, 'unit' | 'rawWidth' | 'rawHeight' | 'widthInInches' | 'heightInInches'>,
+  item: Pick<
+    QuotationItem,
+    'unit' | 'rawWidth' | 'rawHeight' | 'rawWidthSoot' | 'rawHeightSoot' | 'widthInInches' | 'heightInInches'
+  >,
   mode: DimensionDisplayMode = 'in-mm'
 ): { primary: string; secondary?: string; parts: string[] } {
-  const wIn = item.unit === 'in' ? item.rawWidth : Math.round(item.widthInInches * 100) / 100;
-  const hIn = item.unit === 'in' ? item.rawHeight : Math.round(item.heightInInches * 100) / 100;
-  const wMm = item.unit === 'mm' ? Math.round(item.rawWidth) : Math.round(item.widthInInches * 25.4);
-  const hMm = item.unit === 'mm' ? Math.round(item.rawHeight) : Math.round(item.heightInInches * 25.4);
+  const wIn = item.unit === 'in' ? item.rawWidth : Math.round(item.widthInInches * 1000) / 1000;
+  const hIn = item.unit === 'in' ? item.rawHeight : Math.round(item.heightInInches * 1000) / 1000;
+  const wMm = item.unit === 'mm' ? item.rawWidth : inchesToMm(item.widthInInches);
+  const hMm = item.unit === 'mm' ? item.rawHeight : inchesToMm(item.heightInInches);
   const wFt = item.unit === 'ft' ? item.rawWidth : Math.round((item.widthInInches / 12) * 100) / 100;
   const hFt = item.unit === 'ft' ? item.rawHeight : Math.round((item.heightInInches / 12) * 100) / 100;
 
-  const inStr = `${wIn}" × ${hIn}"`;
+  const inStr =
+    item.unit === 'in-soot'
+      ? `${formatInchesAndSoot(item.widthInInches)} × ${formatInchesAndSoot(item.heightInInches)}`
+      : item.unit === 'soot'
+      ? `${Math.round(item.widthInInches * SOOT_PER_INCH)} Soot × ${Math.round(item.heightInInches * SOOT_PER_INCH)} Soot`
+      : item.unit === 'cm'
+      ? `${item.rawWidth} cm × ${item.rawHeight} cm (${wIn}" × ${hIn}")`
+      : `${wIn}" × ${hIn}"`;
   const mmStr = `${wMm} × ${hMm} mm`;
   const ftStr = `${wFt} ft × ${hFt} ft`;
 
@@ -402,8 +487,8 @@ export function formatINR(amount: number): string {
  * Generate Workshop Fabrication Cut-List for an item
  */
 export function generateWorkshopCutList(item: QuotationItem): WorkshopCutItem[] {
-  const wMm = Math.round(item.widthInInches * 25.4);
-  const hMm = Math.round(item.heightInInches * 25.4);
+  const wMm = Math.round(item.widthInInches * 25.4 * 10) / 10;
+  const hMm = Math.round(item.heightInInches * 25.4 * 10) / 10;
   const weldAllowance = 6; // 3mm per side
   const outerFrameWidthCut = wMm + weldAllowance;
   const outerFrameHeightCut = hMm + weldAllowance;

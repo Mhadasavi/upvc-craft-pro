@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-22]
+
+### Added
+- **Beginner-Friendly Step-by-Step PDF User Guide**:
+  - Created [`docs/uPVC_Craft_Pro_User_Guide.pdf`](docs/uPVC_Craft_Pro_User_Guide.pdf) — a plain-English, step-by-step operational manual covering Quick vs. Pro mode, bilingual EN/हिंदी usage, Shop Setup, Products & Rates, Customers, Quotations with Indian Soot (`1 in = 8 soot`), Workshop & 6m Bar Optimizer, GST Invoices, E-Way Bill / E-Invoicing, CA Reports & Bank Reco, Staff Role protections, Weekly Backups, and FAQ.
+- **Indian Soot Measurement Support (`in`, `in-soot`, `soot`, `mm`, `cm`, `ft`)**:
+  - Extended `MeasurementUnit` and `QuotationItem` (`rawWidthSoot`, `rawHeightSoot`) in [`src/types/index.ts`](src/types/index.ts) and added exact soot helpers (`SOOT_PER_INCH = 8`, `MM_PER_SOOT = 3.175`, `inchesAndSootToInches`, `sootToMm`, `inchesToMm`, `inchesToInchesAndSoot`, `formatInchesAndSoot`) in [`calculations.ts`](src/utils/calculations.ts).
+  - Enabled paired `In + Soot` (0–7 soot) and standalone `Soot` / `cm` inputs inside [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx), [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), and [`SettingsView.tsx`](src/components/views/SettingsView.tsx), preserving sub-millimeter precision across [`ParametricElevation.tsx`](src/components/diagram/ParametricElevation.tsx), [`QuotationTable.tsx`](src/components/quotation/QuotationTable.tsx), cut-lists, and `sq.ft` billing.
+  - Added unit test suite [`tests/unit/sootDimensions.test.ts`](tests/unit/sootDimensions.test.ts) covering soot-to-mm, `"in + soot"`, cut-lists, and `sq.ft` billing math.
+- **Staff Role (`orgRole === 'staff'`) Cost & Margin Redaction**:
+  - Added `canViewCostAndMargins` RBAC helper in [`src/core/tenancy/index.ts`](src/core/tenancy/index.ts) and threaded `user.orgRole` from [`App.tsx`](src/App.tsx) into [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), [`ProductsRatesView.tsx`](src/components/views/ProductsRatesView.tsx), and [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx).
+  - Hid internal profile/hardware/installation cost breakdowns and custom cost overrides in [`LivePricingCard.tsx`](src/components/quotation/LivePricingCard.tsx), internal add-on surcharge rates in [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx) and [`SettingsView.tsx`](src/components/views/SettingsView.tsx), job cost & profit margin %/₹ and raw material avg costs in [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx), and master base rates in [`ProductsRatesView.tsx`](src/components/views/ProductsRatesView.tsx) while preserving staff quote creation and customer-facing PDF generation.
+  - Added SSR security/RBAC test suite [`tests/security/staffRoleRedaction.test.ts`](tests/security/staffRoleRedaction.test.ts) verifying redacted HTML output for `"staff"` vs privileged roles.
+- **Workspace UI Mode (`Quick Shop Mode` vs. `Workshop Pro Mode`)**:
+  - Added `WorkspaceMode` (`'quick' | 'pro'`) to [`src/types/index.ts`](src/types/index.ts) and [`initialData.ts`](src/data/initialData.ts), persisted per user in [`storage.ts`](src/utils/storage.ts) (`STORAGE_KEYS.WORKSPACE_MODE`, `getStoredWorkspaceMode`, `setStoredWorkspaceMode`) as well as organization `app_settings`.
+  - Created first-launch bilingual chooser [`WorkspaceModeModal.tsx`](src/components/modals/WorkspaceModeModal.tsx) and added a **Workspace UI Mode** switcher inside [`SettingsView.tsx`](src/components/views/SettingsView.tsx) so shops can toggle modes cleanly with zero data loss.
+  - Updated [`Sidebar.tsx`](src/components/layout/Sidebar.tsx) and [`Header.tsx`](src/components/layout/Header.tsx) in `'quick'` mode to show only **Dashboard**, **Quick Quote**, **Customers**, **Invoices**, **Payments**, and **Settings**, while hiding Workshop & Challans, 1D Optimizer, CA Reports, and E-Invoicing controls across [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), [`InvoiceDetailModal.tsx`](src/components/modals/InvoiceDetailModal.tsx), and [`SettingsView.tsx`](src/components/views/SettingsView.tsx).
+  - Updated [`DashboardView.tsx`](src/components/views/DashboardView.tsx) and [`language.ts`](src/utils/language.ts) so `'quick'` mode displays 4 large touch-friendly action cards (**New Quote**, **Add Customer**, **Create Invoice**, **Record Payment**) with full **English / हिंदी** labels, added persistence/translation tests in [`tests/unit/workshopAndAccounting.test.ts`](tests/unit/workshopAndAccounting.test.ts), and wired a dedicated **Payments & Collections** tab view in [`InvoicesView.tsx`](src/components/views/InvoicesView.tsx) and [`App.tsx`](src/App.tsx).
+
+### Changed
+- **Elevation Precision & Configurator Initialization**: Updated [`ParametricElevation.tsx`](src/components/diagram/ParametricElevation.tsx) to label true soot/inch dimensions in exact millimeters (`inchesToMm`) while clamping small SVG proportions cleanly, and added `initialAdvancedMode` support to [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx).
+
+---
+
 ## [2026-12-19]
 
 ### Added

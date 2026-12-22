@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   IndustryType,
+  OrgRole,
   PricingMode,
   ProductCategory,
   ProfileBrandOption,
@@ -11,11 +12,13 @@ import {
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS, INITIAL_RATE_SHEET } from '../../data/initialData';
 import { buildIndustryRatePresets, hydrateRateSheetCatalog } from '../../utils/calculations';
+import { canViewCostAndMargins } from '../../core/tenancy';
 import { COMMON_HSN_CODES } from '../../utils/gstLookup';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus } from 'lucide-react';
 
 interface ProductsRatesViewProps {
+  orgRole?: OrgRole;
   rateSheet: RateSheetItem[];
   onUpdateRateSheet: (rates: RateSheetItem[]) => void;
   profileBrands?: ProfileBrandOption[];
@@ -24,6 +27,7 @@ interface ProductsRatesViewProps {
 }
 
 export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
+  orgRole,
   rateSheet,
   onUpdateRateSheet,
   profileBrands,
@@ -31,6 +35,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   industryType = 'upvc_fenestration',
 }) => {
   const [rates, setRates] = useState<RateSheetItem[]>(rateSheet);
+  const showCostRates = canViewCostAndMargins(orgRole);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
@@ -232,15 +237,17 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             <span>{showAddCatalogItem ? 'Close New Item Form' : '+ Add Product / Service'}</span>
           </button>
 
-          <button
-            onClick={handleResetDefaults}
-            className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-            type="button"
-            title="Reset all rates to factory recommended baseline"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset to Standard</span>
-          </button>
+          {showCostRates && (
+            <button
+              onClick={handleResetDefaults}
+              className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+              type="button"
+              title="Reset all rates to factory recommended baseline"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset to Standard</span>
+            </button>
+          )}
 
           <button
             onClick={handleSave}
@@ -397,19 +404,21 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                 <option value="auto">Auto Engineering</option>
               </select>
             </div>
-            <div className="sm:col-span-2">
-              <label className="font-bold text-slate-700 block mb-1">
-                Base Rate (₹/{newItemPricingMode === 'fixed_unit' ? 'unit' : 'sq.ft'})
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                value={newItemRate}
-                onChange={(e) => setNewItemRate(e.target.value)}
-                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
-              />
-            </div>
+            {showCostRates && (
+              <div className="sm:col-span-2">
+                <label className="font-bold text-slate-700 block mb-1">
+                  Base Rate (₹/{newItemPricingMode === 'fixed_unit' ? 'unit' : 'sq.ft'})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={newItemRate}
+                  onChange={(e) => setNewItemRate(e.target.value)}
+                  className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono font-bold text-slate-900"
+                />
+              </div>
+            )}
             <div className="sm:col-span-2">
               <button
                 type="submit"
@@ -461,8 +470,17 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             <span className="font-bold text-base text-slate-900">{rates.length} Typologies</span>
           </div>
           <div className="text-right">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Avg Base Rate</span>
-            <span className="font-mono font-bold text-base text-emerald-700">₹{avgRate}/sq.ft</span>
+            {showCostRates ? (
+              <>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Avg Base Rate</span>
+                <span className="font-mono font-bold text-base text-emerald-700">₹{avgRate}/sq.ft</span>
+              </>
+            ) : (
+              <>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block font-mono">Role Access</span>
+                <span className="font-mono font-bold text-xs text-amber-700">Cost Rates Hidden (Staff)</span>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -629,14 +647,14 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
               <th className="py-3 px-2">Default HSN / SAC</th>
               <th className="py-3 px-2">GST % / Tax</th>
               <th className="py-3 px-2">Pricing Mode</th>
-              <th className="py-3 px-3 text-right">Base Rate (₹)</th>
+              {showCostRates && <th className="py-3 px-3 text-right">Base Rate (₹)</th>}
               <th className="py-3 px-2 text-center">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredRates.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-slate-400">
+                <td colSpan={showCostRates ? 9 : 8} className="py-12 text-center text-slate-400">
                   <p className="font-semibold text-sm">No catalog items found</p>
                   <p className="text-xs mt-1">Try clearing your search query or selecting a different category filter.</p>
                 </td>
@@ -745,26 +763,28 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                         <option value="fixed_unit">Fixed / Unit</option>
                       </select>
                     </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <div className="inline-flex items-center gap-1 justify-end">
-                        <span className="text-slate-500 font-mono font-bold">₹</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="10"
-                          className={`w-24 h-8 px-2 rounded-lg border font-mono text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-600 ${
-                            isModified
-                              ? 'border-blue-400 bg-blue-50/30 text-blue-700'
-                              : 'border-slate-300 bg-slate-50 focus:bg-white text-slate-800'
-                          }`}
-                          value={item.baseRatePerSqFt}
-                          onChange={(e) => handleRateChange(item.id, parseFloat(e.target.value) || 0)}
-                        />
-                        <span className="text-slate-500 text-[10.5px] font-mono">
-                          /{itemPricing === 'fixed_unit' ? (item.uqc || 'unit') : 'sq.ft'}
-                        </span>
-                      </div>
-                    </td>
+                    {showCostRates && (
+                      <td className="py-2.5 px-3 text-right">
+                        <div className="inline-flex items-center gap-1 justify-end">
+                          <span className="text-slate-500 font-mono font-bold">₹</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="10"
+                            className={`w-24 h-8 px-2 rounded-lg border font-mono text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                              isModified
+                                ? 'border-blue-400 bg-blue-50/30 text-blue-700'
+                                : 'border-slate-300 bg-slate-50 focus:bg-white text-slate-800'
+                            }`}
+                            value={item.baseRatePerSqFt}
+                            onChange={(e) => handleRateChange(item.id, parseFloat(e.target.value) || 0)}
+                          />
+                          <span className="text-slate-500 text-[10.5px] font-mono">
+                            /{itemPricing === 'fixed_unit' ? (item.uqc || 'unit') : 'sq.ft'}
+                          </span>
+                        </div>
+                      </td>
+                    )}
                     <td className="py-2.5 px-2 text-center">
                       {item.isCustom ? (
                         <button

@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   EXPENSES: 'upvc_craft_expenses',
   BANK_TXNS: 'upvc_craft_bank_txns',
   SIDEBAR: 'upvc_sidebar_collapsed',
+  WORKSPACE_MODE: 'upvc_workspace_mode',
 } as const;
 
 let activeStorageUserId: string | null = null;
@@ -45,7 +46,7 @@ export function getScopedKey(baseKey: string, userId?: string | null): string {
   return `${baseKey}__${effectiveUser}`;
 }
 
-import type { AppSettings } from '../types';
+import type { AppSettings, WorkspaceMode } from '../types';
 
 /**
  * Removes sensitive GST/GSP/NIC credential fields so secrets are never persisted
@@ -152,6 +153,34 @@ export function restoreDatabaseBackup(
     return { success: true, restoredKeys };
   } catch (err: any) {
     return { success: false, restoredKeys: [], error: err?.message || 'Failed to parse backup JSON file.' };
+  }
+}
+
+export function getStoredWorkspaceMode(userId?: string | null): WorkspaceMode | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(getScopedKey(STORAGE_KEYS.WORKSPACE_MODE, userId));
+    if (!raw) return null;
+    let val: unknown = raw;
+    if (raw.startsWith('"')) {
+      try {
+        val = JSON.parse(raw);
+      } catch {
+        val = raw;
+      }
+    }
+    return val === 'quick' || val === 'pro' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredWorkspaceMode(mode: WorkspaceMode, userId?: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(getScopedKey(STORAGE_KEYS.WORKSPACE_MODE, userId), JSON.stringify(mode));
+  } catch (err) {
+    console.error('[uPVC Storage] Failed to persist workspace mode:', err);
   }
 }
 

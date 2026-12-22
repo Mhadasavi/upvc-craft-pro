@@ -26,7 +26,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { NavTab } from './Sidebar';
-import { Customer, Invoice, Quotation } from '../../types';
+import { Customer, Invoice, Quotation, WorkspaceMode } from '../../types';
 import { computeGstTotals, formatINR } from '../../utils/calculations';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
@@ -58,6 +58,7 @@ interface HeaderProps {
   userRole?: 'super_admin' | 'user';
   onSignOut?: () => void;
   gstRate?: number;
+  workspaceMode?: WorkspaceMode;
 }
 
 interface NotificationItem {
@@ -98,6 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
   userRole,
   onSignOut,
   gstRate = 18,
+  workspaceMode = 'pro',
 }) => {
   const [showRateInfoModal, setShowRateInfoModal] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
@@ -119,12 +121,13 @@ export const Header: React.FC<HeaderProps> = ({
 
   const tabTitles: Record<NavTab, string> = {
     dashboard: t('nav.dashboard'),
-    'new-quotation': t('nav.newQuotation'),
+    'new-quotation': workspaceMode === 'quick' ? t('nav.quickQuote') : t('nav.newQuotation'),
     'create-invoice': t('nav.createInvoice'),
     quotations: t('nav.quotations'),
     customers: t('nav.customers'),
     'products-rates': t('nav.productsRates'),
-    invoices: t('nav.invoices'),
+    invoices: workspaceMode === 'quick' ? t('nav.invoicesSimple') : t('nav.invoices'),
+    payments: t('nav.payments'),
     workshop: 'Workshop & Challans',
     reports: t('nav.reports'),
     settings: t('nav.settings'),
@@ -259,7 +262,7 @@ export const Header: React.FC<HeaderProps> = ({
       if (onOpenQuote) {
         onOpenQuote(item.quote);
       } else if (onSelectTab) {
-        onSelectTab('quotations');
+        onSelectTab(workspaceMode === 'quick' ? 'new-quotation' : 'quotations');
       }
     } else if (item.invoice) {
       if (onOpenInvoice) {

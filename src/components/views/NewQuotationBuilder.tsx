@@ -7,6 +7,7 @@ import {
   ItemAccessories,
   MeasurementUnit,
   OpeningDirection,
+  OrgRole,
   PricingMode,
   ProductTypologyId,
   ProductTypologyMeta,
@@ -89,6 +90,7 @@ interface NewQuotationBuilderProps {
   defaultPrintTemplate?: import('../../types').QuotationPrintTemplate;
   gstRate?: number;
   hsnCode?: string;
+  orgRole?: OrgRole;
   onAddProfileBrand?: (brand: ProfileBrandOption) => void;
   initialStep?: 1 | 2 | 3;
   initialExtraCharges?: ExtraCharge[];
@@ -135,6 +137,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   defaultPrintTemplate,
   gstRate = 18,
   hsnCode = '39252000',
+  orgRole,
   onAddProfileBrand,
   initialStep = 1,
   initialExtraCharges = [],
@@ -459,6 +462,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [unit, setUnit] = useState<MeasurementUnit>('in');
   const [rawWidth, setRawWidth] = useState<number>(48);
   const [rawHeight, setRawHeight] = useState<number>(60);
+  const [rawWidthSoot, setRawWidthSoot] = useState<number>(0);
+  const [rawHeightSoot, setRawHeightSoot] = useState<number>(0);
   const [quantity, setQuantity] = useState<number>(2);
 
   const [glassPackage, setGlassPackage] = useState<string>('5mm Clear Float (Toughened)');
@@ -488,8 +493,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const baseRatePerSqFt = pricingMode === 'custom_sqft' ? customRatePerSqFt : sheetRatePerSqFt;
 
   // Real-time dimensional calculations
-  const widthInInches = toInches(rawWidth, unit);
-  const heightInInches = toInches(rawHeight, unit);
+  const widthInInches = toInches(rawWidth, unit, rawWidthSoot);
+  const heightInInches = toInches(rawHeight, unit, rawHeightSoot);
   const areaPerUnitSqFt = calculateAreaSqFt(widthInInches, heightInInches);
   const totalAreaSqFt = Math.round(areaPerUnitSqFt * quantity * 100) / 100;
 
@@ -533,6 +538,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     locationTag,
     rawWidth,
     rawHeight,
+    rawWidthSoot,
+    rawHeightSoot,
     unit,
     quantity,
     glassPackage,
@@ -573,27 +580,15 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
     // Default dimensions based on category
     if (typ.isDoor) {
-      if (unit === 'in') {
-        setRawWidth(60);
-        setRawHeight(84);
-      } else if (unit === 'mm') {
-        setRawWidth(1524);
-        setRawHeight(2134);
-      } else {
-        setRawWidth(5);
-        setRawHeight(7);
-      }
+      setRawWidth(fromInches(60, unit));
+      setRawHeight(fromInches(84, unit));
+      setRawWidthSoot(0);
+      setRawHeightSoot(0);
     } else if (typ.isVentilator) {
-      if (unit === 'in') {
-        setRawWidth(24);
-        setRawHeight(24);
-      } else if (unit === 'mm') {
-        setRawWidth(610);
-        setRawHeight(610);
-      } else {
-        setRawWidth(2);
-        setRawHeight(2);
-      }
+      setRawWidth(fromInches(24, unit));
+      setRawHeight(fromInches(24, unit));
+      setRawWidthSoot(0);
+      setRawHeightSoot(0);
     }
   };
 
@@ -602,7 +597,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   };
 
   const handleAddOrUpdateItem = () => {
-    if (rawWidth <= 0 || rawHeight <= 0 || quantity <= 0) return;
+    if (widthInInches <= 0 || heightInInches <= 0 || quantity <= 0) return;
 
     const currentTypology = PRODUCT_TYPOLOGIES.find((t) => t.id === typologyId);
     const catalogDefault = selectedCatalogMeta || rateSheet.find((r) => r.typologyId === typologyId);
@@ -635,6 +630,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       unit,
       rawWidth,
       rawHeight,
+      rawWidthSoot: unit === 'in-soot' ? rawWidthSoot : undefined,
+      rawHeightSoot: unit === 'in-soot' ? rawHeightSoot : undefined,
       widthInInches,
       heightInInches,
       quantity,
@@ -759,6 +756,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     setUnit(item.unit);
     setRawWidth(item.rawWidth);
     setRawHeight(item.rawHeight);
+    setRawWidthSoot(item.rawWidthSoot ?? 0);
+    setRawHeightSoot(item.rawHeightSoot ?? 0);
     setQuantity(item.quantity);
     setGlassPackage(item.glassPackage);
     setProfileBrand(item.profileBrand);
@@ -1680,6 +1679,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 typologyId={typologyId}
                 rawWidth={rawWidth}
                 rawHeight={rawHeight}
+                rawWidthSoot={rawWidthSoot}
+                rawHeightSoot={rawHeightSoot}
                 unit={unit}
                 quantity={quantity}
                 locationTag={locationTag}
@@ -1693,8 +1694,11 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 panelCount={panelCount}
                 openingDirection={openingDirection}
                 isEditing={Boolean(editingItemId)}
+                orgRole={orgRole}
                 onUpdateWidth={setRawWidth}
                 onUpdateHeight={setRawHeight}
+                onUpdateWidthSoot={setRawWidthSoot}
+                onUpdateHeightSoot={setRawHeightSoot}
                 onUpdateUnit={setUnit}
                 onUpdateQuantity={setQuantity}
                 onUpdateLocationTag={setLocationTag}
@@ -1749,6 +1753,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 subtotal={costBreakdown.subtotal}
                 gstAmount={costBreakdown.gstAmount}
                 totalWithGst={costBreakdown.totalWithGst}
+                orgRole={orgRole}
               />
             </div>
           </div>

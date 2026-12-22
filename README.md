@@ -43,13 +43,14 @@ The application is built using a modern web stack supporting both **Supabase Pos
 
 | Feature | Description |
 | :--- | :--- |
-| **Multi-Tenant Organizations & RBAC** | Multi-organization membership (`owner`, `admin`, `accountant`, `staff`), active workspace & multi-GSTIN branch switcher, Super Admin Console (`AdminPanelView`), and server-side encrypted GST/GSP Credential Vault (`gstVaultService.ts`). |
+| **Workspace UI Mode (`Quick` / `Pro`)** | First-launch & Settings mode switcher ([`WorkspaceModeModal.tsx`](src/components/modals/WorkspaceModeModal.tsx), `storage.ts`, `app_settings`): **Quick Shop Mode (Simple)** streamlines Sidebar to 6 essentials (*Dashboard, Quick Quote, Customers, Invoices, Payments, Settings*) with 4 large bilingual (EN/HI) touch action cards and hides ERP/1D Optimizer/CA Reports/E-Invoicing without losing any data; **Workshop Pro Mode** unlocks the full ERP suite. |
+| **Multi-Tenant Organizations & RBAC** | Multi-organization membership (`owner`, `admin`, `accountant`, `staff`) where **`staff`** role hides purchase cost rates, profile cost breakdowns, add-on surcharges, and profit margin %/₹ across Quotation Builder, LivePricingCard, WorkshopView, and Rate Settings while still creating customer-facing selling-price quotes and PDFs; active workspace & multi-GSTIN branch switcher, Super Admin Console (`AdminPanelView`), and server-side encrypted GST/GSP Credential Vault (`gstVaultService.ts`). |
 | **Quotation Builder, Revisions & Client Portal** | Sequential 3-step quotation workflow (`Customer -> CAD Studio -> Review`), saved Revision Snapshots (`R1`, `R2`...), custom uPVC Profile Brands manager, hardware/accessory toggles, duplicate-safe Extra Charges, **Round Off (Nearest ₹1)**, and token-gated `?quoteToken=` **Customer 1-Click Approval Portal** (`PublicQuoteView.tsx`). |
 | **Workshop Ops, Rule 55 Challans & 1D 6m Optimizer** | Dedicated **Workshop & Challans** module (`WorkshopView.tsx`, `workshopUtils.ts`) tracking 8-stage fabrication job cards & margins, CGST Rule 55 Delivery Challans + same-customer consolidated invoicing, raw material stock movements, 1D First-Fit Decreasing 6000mm bar cut optimization, and 10Y/1Y warranty service tickets. |
 | **Custom uPVC Profile Brands & Multi-Industry Modules** | Supplier profile brands with CAD foil mapping (`White`, `Wooden Foil`, `Anthracite Grey`) plus switchable vertical catalog presets for **Wooden Doors**, **Architectural Gates**, and **Interior Contracting Services** (`src/modules/`). |
-| **Parametric CAD Elevation & Cut-Lists** | Real-time SVG window/door elevations with frame miters, sashes, sliding arrows, openable swing lines, foil colors, zoom/pan controls, and 45° miter saw cut-lists with welding burn-off, steel reinforcement, and glass daylight sizes. |
+| **Parametric CAD Elevation & Cut-Lists** | Real-time SVG window/door elevations with frame miters, sashes, sliding arrows, openable swing lines, foil colors, zoom/pan controls, **6-unit measurement entry** (`in`, `in-soot`, `soot`, `mm`, `cm`, `ft` where `1 in = 8 soot = 25.4 mm`), and 45° miter saw cut-lists with welding burn-off, steel reinforcement, and glass daylight sizes. |
 | **GSTIN Validation & Customer Registry** | Pan-India GSTIN format + Mod-36 checksum & PAN entity-type decoder (never fabricating unverified party names), persistent custom GST directory, and separate Shipping / Site Address + multi-site support. |
-| **GST Rule 46 Invoice Wizard & Payment Ledger** | Full-screen 3-step Create & Edit Invoice workflow with `Regular` / `Composition` / `Unregistered` schemes (*Tax Invoice*, *Bill of Supply*, *Commercial Bill*), Product Catalog dropdown, 4-unit dimension entry (`in`, `mm`, `cm`, `ft`), per-item **HSN / SAC** & mixed GST slabs, Tax-Exclusive/Inclusive pricing, item & bill-level discounts, **Place of Supply**, **12-digit E-Way Bill** & **Vehicle No.** checks, Reverse Charge, Amount in Words, **Round Off**, and multi-invoice payment receipts. |
+| **GST Rule 46 Invoice Wizard & Payment Ledger** | Full-screen 3-step Create & Edit Invoice workflow with `Regular` / `Composition` / `Unregistered` schemes (*Tax Invoice*, *Bill of Supply*, *Commercial Bill*), Product Catalog dropdown, **6-unit dimension entry** (`in`, `in-soot`, `soot`, `mm`, `cm`, `ft`), per-item **HSN / SAC** & mixed GST slabs, Tax-Exclusive/Inclusive pricing, item & bill-level discounts, **Place of Supply**, **12-digit E-Way Bill** & **Vehicle No.** checks, Reverse Charge, Amount in Words, **Round Off**, and multi-invoice payment receipts. |
 | **E-Invoicing (IRN/QR) & E-Way Bill Lifecycle** | Per-shop E-Invoicing (`Disabled`, `Voluntary < ₹5 Cr`, `Mandatory ≥ ₹5 Cr`), NIC e-Invoice JSON (`v1.1`), pure-TS ISO 18004 QR rendering (`qrSvg.ts`), authenticated GSP proxy hooks for EWB generation / Part-B updates / cancellation, and transparent `501` guards when live GSP/IRP onboarding is pending. |
 | **CA Reports, Expenses Day Book & Bank Reconciliation** | Purchase ITC Ledger, GSTR-3B net liability, Rate-Wise GST, HSN Table 12, GSTR-1 & E-Invoice Register CSV exports, Non-GST Expenses Day Book, and Bank Statement CSV Reconciliation (`ReportsView.tsx`, `caReports.ts`). |
 | **Print Templates, WhatsApp PDF & Cloud API** | 4 quotation layouts & 3 invoice layouts, Rule 55 Delivery Challan PDFs, client-side PDF sharing + authenticated Meta WhatsApp Cloud API Edge Function dispatch (`whatsapp-dispatch`). |
@@ -63,7 +64,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 ├── .github/workflows/ci.yml           # Typecheck, unit/security tests & production build CI
 ├── architecture.md                    # System architecture, formulas & schemas
 ├── CHANGELOG.md                       # Chronological release & change log
-├── docs/                              # PM/BA/CA scope & GST compliance review docs
+├── docs/                              # Beginner PDF User Guide & PM/BA/CA GST compliance docs
 ├── index.html                         # Application HTML shell
 ├── package.json                       # Dependencies & scripts
 ├── supabase_schema.sql                # Base PostgreSQL schema, triggers, RPCs & RLS policies
@@ -72,8 +73,8 @@ The application is built using a modern web stack supporting both **Supabase Pos
 │   ├── functions/                     # `gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`, `whatsapp-dispatch`
 │   └── migrations/                    # Incremental SQL migrations (`0001`, `0002`, `0003`)
 ├── tests/
-│   ├── security/                      # Edge Function auth, SSRF, vault & RLS static tests
-│   └── unit/                          # GST, E-Invoice/EWB, uPVC CAD/PDF & Workshop/Accounting tests
+│   ├── security/                      # Edge Function auth, SSRF, vault, RLS & Staff redaction tests
+│   └── unit/                          # GST, E-Invoice/EWB, Soot units, uPVC CAD/PDF & Workshop tests
 ├── tsconfig.json                      # TypeScript settings
 ├── vite.config.ts                     # Vite 8 configuration (port 3000 & manualChunks)
 └── src/
@@ -113,7 +114,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
         ├── auth/                      # Login/Signup (`AuthScreen`) & Pending/Suspended gate
         ├── diagram/                   # Parametric SVG CAD elevations & thumbnails
         ├── layout/                    # Persistent Header & Sidebar navigation
-        ├── modals/                    # Customer, Cut-List, EWB, Notes, Invoice Detail & Print modals
+        ├── modals/                    # Customer, Cut-List, EWB, Notes, Invoice Detail, Print & Workspace Mode modals
         ├── quotation/                 # Configurator, LivePricingCard, ProductSelector & SummaryBar
         └── views/                     # Dashboard, Builder, Workshop, Public Portal, Invoices, CRM, Rates, Reports, Settings & Admin
 ```
@@ -160,11 +161,12 @@ The application is built using a modern web stack supporting both **Supabase Pos
 * `npm run build` — Compiles TypeScript and creates an optimized production bundle in `dist/`.
 * `npm run preview` — Locally previews the production build.
 * `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
-* `npm test` — Runs unit and security test suites (`tests/unit/*.test.ts` and `tests/security/*.test.ts`).
+* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 35 tests).
 
 ---
 
 ## 📄 Documentation
 
+* Beginner-friendly, step-by-step operations manual (PDF): [uPVC_Craft_Pro_User_Guide.pdf](docs/uPVC_Craft_Pro_User_Guide.pdf)
 * Detailed technical architecture, cut-list math, GST rules, and SVG geometry: [architecture.md](architecture.md)
 * Release history and detailed fix log: [CHANGELOG.md](CHANGELOG.md)

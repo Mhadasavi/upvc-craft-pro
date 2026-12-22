@@ -26,6 +26,7 @@ import {
   StockMovement,
   SupplyNature,
   Vendor,
+  WorkspaceMode,
 } from './types';
 import {
   DEFAULT_PROFILE_BRANDS,
@@ -54,11 +55,13 @@ import { resolvePlaceOfSupply } from './utils/gstLookup';
 import { sharePdfDocumentViaWhatsApp } from './utils/pdfShare';
 import {
   getScopedKey,
+  getStoredWorkspaceMode,
   loadFromStorage,
   restoreDatabaseBackup,
   sanitizeAppSettingsForStorage,
   saveToStorage,
   setActiveStorageUser,
+  setStoredWorkspaceMode,
   STORAGE_KEYS,
 } from './utils/storage';
 import { isSupabaseConfigured } from './utils/supabaseClient';
@@ -113,6 +116,7 @@ import {
 } from './services/supabaseService';
 import { WorkshopView } from './components/views/WorkshopView';
 import { PublicQuoteView } from './components/views/PublicQuoteView';
+import { WorkspaceModeModal } from './components/modals/WorkspaceModeModal';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { NewQuotationBuilder } from './components/views/NewQuotationBuilder';
@@ -230,9 +234,16 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [businessProfile, setBusinessProfile] = useState<BusinessProfile>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), createInitialProfileForUser(user))
   );
-  const [appSettings, setAppSettings] = useState<AppSettings>(() =>
-    loadFromStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), INITIAL_APP_SETTINGS)
+  const [appSettings, setAppSettings] = useState<AppSettings>(() => {
+    const loaded = loadFromStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), INITIAL_APP_SETTINGS);
+    const storedMode = getStoredWorkspaceMode(user.id);
+    return storedMode ? { ...loaded, workspaceMode: storedMode } : loaded;
+  });
+  const [showModeChooser, setShowModeChooser] = useState<boolean>(
+    () => getStoredWorkspaceMode(user.id) === null
   );
+  const workspaceMode: WorkspaceMode =
+    getStoredWorkspaceMode(user.id) || appSettings.workspaceMode || 'pro';
   const [customers, setCustomers] = useState<Customer[]>(() =>
     loadFromStorage(
       getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id),
@@ -396,7 +407,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       }
 
       if (cloudSettings) {
-        setAppSettings(cloudSettings);
+        const storedMode = getStoredWorkspaceMode(user.id);
+        const resolvedMode: WorkspaceMode | undefined =
+          storedMode || cloudSettings.workspaceMode;
+        if (resolvedMode) {
+          setStoredWorkspaceMode(resolvedMode, user.id);
+          setShowModeChooser(false);
+        }
+        setAppSettings(resolvedMode ? { ...cloudSettings, workspaceMode: resolvedMode } : cloudSettings);
         if (
           cloudSettings.invoice?.taxpayerScheme ||
           cloudSettings.invoice?.eInvoiceEnabled !== undefined ||
@@ -614,6 +632,32 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       setActiveQuoteNumber(nextNumber);
     }
     showToast('Application Settings saved & database updated!');
+  };
+
+  const handleSelectWorkspaceMode = (mode: WorkspaceMode) => {
+    setStoredWorkspaceMode(mode, user.id);
+    setShowModeChooser(false);
+    const nextSettings: AppSettings = { ...appSettings, workspaceMode: mode };
+    setAppSettings(nextSettings);
+    saveToStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), nextSettings);
+    if (useCloud) dbSaveAppSettings(user.id, nextSettings, user.orgId);
+
+    const quickAllowedTabs: NavTab[] = [
+      'dashboard',
+      'new-quotation',
+      'customers',
+      'invoices',
+      'payments',
+      'settings',
+    ];
+    if (mode === 'quick' && !quickAllowedTabs.includes(activeTab)) {
+      setActiveTab('dashboard');
+    }
+    showToast(
+      mode === 'quick'
+        ? 'Switched to Quick Shop Mode (Simple)'
+        : 'Switched to Workshop Pro Mode (Full ERP)'
+    );
   };
 
   const handleUpdateProfileBrands = (brands: ProfileBrandOption[]) => {
@@ -1515,6 +1559,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         theme={theme}
         onToggleTheme={handleToggleTheme}
         isAdmin={user.role === 'super_admin'}
+        workspaceMode={workspaceMode}
       />
 
       {/* Main Workspace Frame (offset dynamic for collapsed vs expanded sidebar) */}
@@ -1548,6 +1593,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           userEmail={user.email}
           userRole={user.role}
           onSignOut={onSignOut}
+          workspaceMode={workspaceMode}
         />
 
         {/* View Routing */}
@@ -1598,6 +1644,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               defaultPrintTemplate={appSettings.quotation.defaultTemplate}
               gstRate={appSettings.invoice.defaultGstRate}
               hsnCode={appSettings.invoice.hsnCode}
+              orgRole={user.orgRole}
               onAddProfileBrand={(brand) => {
                 const currentBrands =
                   appSettings.product.profileBrands && appSettings.product.profileBrands.length > 0
@@ -1638,6 +1685,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               defaultUnit={appSettings.product.defaultUnit}
               businessProfile={businessProfile}
               invoiceSettings={appSettings.invoice}
+              workspaceMode={workspaceMode}
               onCreateInvoice={handleCreateInvoice}
               onUpdateInvoice={handleUpdateInvoice}
               onNavigateToInvoices={() => {
@@ -1650,7 +1698,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'dashboard' && (
             <DashboardView
               quotations={quotations}
-          gstRate={appSettings.invoice.defaultGstRate}
+              gstRate={appSettings.invoice.defaultGstRate}
+              workspaceMode={workspaceMode}
               customers={customers}
               invoices={invoices}
               searchQuery={searchQuery}
@@ -1757,6 +1806,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'products-rates' && (
             <ProductsRatesView
+              orgRole={user.orgRole}
               rateSheet={rateSheet}
               industryType={appSettings.industryType}
               onUpdateRateSheet={(newRates) => {
@@ -1769,7 +1819,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             />
           )}
 
-          {activeTab === 'invoices' && (
+          {(activeTab === 'invoices' || activeTab === 'payments') && (
             <InvoicesView
               orgId={user.orgId}
               invoices={invoices}
@@ -1798,11 +1848,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               hsnCode={appSettings.invoice.hsnCode}
               declaration={appSettings.invoice.declaration}
               invoiceSettings={appSettings.invoice}
+              workspaceMode={workspaceMode}
+              paymentsMode={activeTab === 'payments'}
             />
           )}
 
           {activeTab === 'workshop' && (
             <WorkshopView
+              orgRole={user.orgRole}
               profile={businessProfile}
               customers={customers}
               quotations={quotations}
@@ -1999,6 +2052,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               orgRole={user.orgRole}
               profile={businessProfile}
               appSettings={appSettings}
+              workspaceMode={workspaceMode}
+              onChangeWorkspaceMode={handleSelectWorkspaceMode}
               quotations={quotations}
               invoices={invoices}
               customers={customers}
@@ -2079,6 +2134,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           initialAutoRoundOff={Boolean(quoteToPrint.autoRoundOff)}
         />
       )}
+
+      {/* First-Launch Workspace Mode Chooser */}
+      <WorkspaceModeModal
+        isOpen={showModeChooser}
+        currentMode={appSettings.workspaceMode}
+        onSelectMode={handleSelectWorkspaceMode}
+      />
     </div>
   );
 };

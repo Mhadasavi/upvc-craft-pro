@@ -19,7 +19,7 @@ export type ProductTypologyId =
   | 'fixed-glass-partition'
   | 'custom-upvc-product';
 
-export type MeasurementUnit = 'in' | 'mm' | 'ft';
+export type MeasurementUnit = 'in' | 'mm' | 'cm' | 'ft' | 'soot' | 'in-soot';
 
 export type OpeningDirection =
   | 'slide-left'
@@ -115,6 +115,8 @@ export interface QuotationItem {
   unit: MeasurementUnit;
   rawWidth: number;
   rawHeight: number;
+  rawWidthSoot?: number;
+  rawHeightSoot?: number;
   widthInInches: number;
   heightInInches: number;
   quantity: number;
@@ -849,10 +851,13 @@ export interface BankTransaction {
   matchedEntityLabel?: string;
 }
 
+export type WorkspaceMode = 'quick' | 'pro';
+
 export interface AppSettings {
   quotation: QuotationSettings;
   invoice: InvoiceSettings;
   product: ProductSettings;
   customer: CustomerSettings;
   industryType?: IndustryType;
+  workspaceMode?: WorkspaceMode;
 }
