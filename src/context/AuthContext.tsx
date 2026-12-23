@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { AdminUserAccount, AuthUser, OrgRole } from '../types';
+import { AdminUserAccount, AuthUser, OrgRole, SubscriptionStatus, SubscriptionTier } from '../types';
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { getScopedKey, setActiveStorageUser, STORAGE_KEYS } from '../utils/storage';
 
@@ -31,6 +31,8 @@ export interface AuthOrgMembership {
   orgId: string;
   orgName: string;
   role: OrgRole;
+  subscriptionTier?: SubscriptionTier;
+  subscriptionStatus?: SubscriptionStatus;
 }
 
 interface AuthContextValue {
@@ -59,6 +61,8 @@ const DEMO_USER: AuthUser = {
   shopName: 'Apex uPVC & Aluminium Fabrications',
   role: 'super_admin',
   status: 'active',
+  subscriptionTier: 'business',
+  subscriptionStatus: 'active',
   isLocalMode: true,
 };
 
@@ -203,6 +207,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let shopName = meta.shop_name || 'My uPVC Workshop';
     let orgId: string | undefined;
     let orgRole: OrgRole | undefined;
+    let subscriptionTier: SubscriptionTier | undefined;
+    let subscriptionStatus: SubscriptionStatus | undefined;
 
     try {
       const { data: profileRow, error: profileErr } = await supabase
@@ -236,18 +242,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
 
-      // Resolve all active organization memberships (added in Migration 0001)
-      const { data: orgMems } = await supabase
+      // Resolve all active organization memberships (added in Migration 0001; subscription columns added in 0005)
+      let orgMemQuery = await supabase
         .from('organization_members')
-        .select('org_id, role, org:organizations(id, name)')
+        .select('org_id, role, org:organizations(id, name, subscription_tier, subscription_status)')
         .eq('user_id', supaUser.id)
         .eq('status', 'active')
         .order('created_at', { ascending: true });
+      if (orgMemQuery.error && String(orgMemQuery.error.code || '') === '42703') {
+        orgMemQuery = (await supabase
+          .from('organization_members')
+          .select('org_id, role, org:organizations(id, name)')
+          .eq('user_id', supaUser.id)
+          .eq('status', 'active')
+          .order('created_at', { ascending: true })) as typeof orgMemQuery;
+      }
+      const orgMems = orgMemQuery.data;
       if (Array.isArray(orgMems) && orgMems.length > 0) {
         const mappedOrgs: AuthOrgMembership[] = orgMems.map((row: any) => ({
           orgId: row.org_id,
           orgName: row.org?.name || 'Organization Workspace',
           role: (row.role as OrgRole) || 'staff',
+          subscriptionTier: (row.org?.subscription_tier as SubscriptionTier) || 'free',
+          subscriptionStatus: (row.org?.subscription_status as SubscriptionStatus) || 'active',
         }));
         setOrganizations(mappedOrgs);
         const preferredOrgId = (() => {
@@ -260,6 +277,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const chosen = mappedOrgs.find((o) => o.orgId === preferredOrgId) || mappedOrgs[0];
         orgId = chosen.orgId;
         orgRole = chosen.role;
+        subscriptionTier = chosen.subscriptionTier;
+        subscriptionStatus = chosen.subscriptionStatus;
       } else {
         setOrganizations([]);
       }
@@ -277,6 +296,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       status,
       orgId,
       orgRole: orgRole || 'owner',
+      subscriptionTier,
+      subscriptionStatus,
       isLocalMode: false,
     };
   }, []);

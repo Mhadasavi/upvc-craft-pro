@@ -285,6 +285,17 @@ CREATE TABLE IF NOT EXISTS public.crm_leads (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Ensure org_id exists even if supabase_schema.sql created crm_leads beforehand
+ALTER TABLE public.crm_leads ADD COLUMN IF NOT EXISTS org_id UUID REFERENCES public.organizations(id) ON DELETE CASCADE;
+
+UPDATE public.crm_leads l
+SET org_id = (
+  SELECT om.org_id FROM public.organization_members om
+  WHERE om.user_id = l.user_id AND om.status = 'active'
+  ORDER BY om.created_at ASC LIMIT 1
+)
+WHERE l.org_id IS NULL;
+
 CREATE INDEX IF NOT EXISTS idx_crm_leads_org_id ON public.crm_leads(org_id);
 CREATE INDEX IF NOT EXISTS idx_crm_leads_follow_up ON public.crm_leads(next_follow_up_date);
 

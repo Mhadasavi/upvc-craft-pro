@@ -25,10 +25,12 @@ import {
   RawMaterialStockItem,
   ServiceTicket,
   StockMovement,
+  SubscriptionTier,
   SupplyNature,
   Vendor,
   WorkspaceMode,
 } from './types';
+import { canCreateQuotation } from './utils/subscription';
 import {
   DEFAULT_PROFILE_BRANDS,
   INITIAL_APP_SETTINGS,
@@ -129,6 +131,7 @@ import {
 import { WorkshopView } from './components/views/WorkshopView';
 import { PublicQuoteView } from './components/views/PublicQuoteView';
 import { WorkspaceModeModal } from './components/modals/WorkspaceModeModal';
+import { BillingUpgradeModal } from './components/modals/BillingUpgradeModal';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
@@ -267,6 +270,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   );
   const workspaceMode: WorkspaceMode =
     getStoredWorkspaceMode(user.id) || appSettings.workspaceMode || 'pro';
+  const effectiveSubscriptionTier: SubscriptionTier =
+    appSettings.subscriptionTier || user.subscriptionTier || (isDemoUser ? 'business' : 'free');
+  const [billingModalOpen, setBillingModalOpen] = useState(false);
+  const [billingLockedFeature, setBillingLockedFeature] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>(() =>
     loadFromStorage(
       getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id),
@@ -835,6 +842,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           hsnCode: appSettings.invoice.hsnCode,
           applyRoundOff,
           roundOff: targetRoundOff,
+          subscriptionTier: effectiveSubscriptionTier,
           ...(approvalMeta || {}),
         },
         targetNotes
@@ -1523,6 +1531,17 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     );
 
     const existingIndex = quotations.findIndex((q) => q.quoteNumber === activeQuoteNumber);
+    if (existingIndex < 0) {
+      const quota = canCreateQuotation(effectiveSubscriptionTier, quotations);
+      if (!quota.allowed) {
+        setBillingLockedFeature(
+          `Unlimited Quotations (Free plan limit: ${quota.usedThisMonth}/${quota.limit} this month)`
+        );
+        setBillingModalOpen(true);
+        showToast(`Free plan monthly limit reached (${quota.limit} quotes/mo). Upgrade to Starter (₹799/mo).`);
+        return;
+      }
+    }
     let updatedQuotes: Quotation[];
     if (existingIndex >= 0) {
       // Update existing quotation
@@ -1701,6 +1720,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         onToggleTheme={handleToggleTheme}
         isAdmin={user.role === 'super_admin'}
         workspaceMode={workspaceMode}
+        subscriptionTier={effectiveSubscriptionTier}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -1792,6 +1812,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               defaultPrintTemplate={appSettings.quotation.defaultTemplate}
               gstRate={appSettings.invoice.defaultGstRate}
               hsnCode={appSettings.invoice.hsnCode}
+              orgId={user.orgId}
               orgRole={user.orgRole}
               onAddProfileBrand={(brand) => {
                 const currentBrands =
@@ -1977,6 +1998,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'products-rates' && (
             <ProductsRatesView
+              orgId={user.orgId}
               orgRole={user.orgRole}
               rateSheet={rateSheet}
               industryType={appSettings.industryType}
@@ -2027,6 +2049,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'workshop' && (
             <WorkshopView
               orgRole={user.orgRole}
+              subscriptionTier={effectiveSubscriptionTier}
+              onOpenUpgradeModal={(feat) => {
+                setBillingLockedFeature(feat);
+                setBillingModalOpen(true);
+              }}
               profile={businessProfile}
               customers={customers}
               quotations={quotations}
@@ -2176,6 +2203,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
           {activeTab === 'reports' && (
             <ReportsView
+              subscriptionTier={effectiveSubscriptionTier}
+              onOpenUpgradeModal={(feat) => {
+                setBillingLockedFeature(feat);
+                setBillingModalOpen(true);
+              }}
               invoices={invoices}
               purchases={purchases}
               vendors={vendors}
@@ -2225,6 +2257,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               appSettings={appSettings}
               workspaceMode={workspaceMode}
               onChangeWorkspaceMode={handleSelectWorkspaceMode}
+              subscriptionTier={effectiveSubscriptionTier}
+              quotesUsedThisMonth={canCreateQuotation(effectiveSubscriptionTier, quotations).usedThisMonth}
+              onOpenBillingModal={() => {
+                setBillingLockedFeature(null);
+                setBillingModalOpen(true);
+              }}
               quotations={quotations}
               invoices={invoices}
               customers={customers}
@@ -2312,6 +2350,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           approvedByName={quoteToPrint.approvedByName}
           customerSignatureUrl={quoteToPrint.customerSignatureUrl}
           sitePhotos={quoteToPrint.sitePhotos}
+          subscriptionTier={effectiveSubscriptionTier}
         />
       )}
 
@@ -2320,6 +2359,23 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         isOpen={showModeChooser}
         currentMode={appSettings.workspaceMode}
         onSelectMode={handleSelectWorkspaceMode}
+      />
+
+      {/* Subscription Plan & Razorpay Billing Modal */}
+      <BillingUpgradeModal
+        isOpen={billingModalOpen}
+        onClose={() => {
+          setBillingModalOpen(false);
+          setBillingLockedFeature(null);
+        }}
+        currentTier={effectiveSubscriptionTier}
+        quotesUsedThisMonth={canCreateQuotation(effectiveSubscriptionTier, quotations).usedThisMonth}
+        isLocalOrDemo={Boolean(user.isLocalMode)}
+        lockedFeatureLabel={billingLockedFeature}
+        onSelectPlanPreview={(tier) => {
+          const nextSettings: AppSettings = { ...appSettings, subscriptionTier: tier };
+          handleUpdateAppSettings(nextSettings);
+        }}
       />
     </div>
   );

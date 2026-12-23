@@ -20,10 +20,12 @@ import {
   MeasurementUnit,
   ProfileBrandOption,
   ProfileFoilColor,
+  SubscriptionTier,
   TaxpayerScheme,
   WorkspaceMode,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
+import { canAccessFeature, FREE_TIER_QUOTATION_MONTHLY_LIMIT } from '../../utils/subscription';
 import {
   Settings,
   Save,
@@ -57,6 +59,7 @@ import {
   QrCode,
   Zap,
   Wrench,
+  Crown,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
@@ -108,6 +111,9 @@ interface SettingsViewProps {
   onSelectTheme?: (t: ThemeMode) => void;
   workspaceMode?: WorkspaceMode;
   onChangeWorkspaceMode?: (mode: WorkspaceMode) => void;
+  subscriptionTier?: SubscriptionTier;
+  quotesUsedThisMonth?: number;
+  onOpenBillingModal?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -128,6 +134,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSelectTheme,
   workspaceMode = 'pro',
   onChangeWorkspaceMode,
+  subscriptionTier = 'business',
+  quotesUsedThisMonth = 0,
+  onOpenBillingModal,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [profileData, setProfileData] = useState<BusinessProfile>(profile);
@@ -1198,8 +1207,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </a>
                     </div>
                     <select
-                      disabled={activeScheme !== 'regular'}
-                      value={activeScheme !== 'regular' ? 'disabled' : activeEInvoiceConfig.mode}
+                      disabled={activeScheme !== 'regular' || !canAccessFeature(subscriptionTier, 'e_invoicing')}
+                      value={
+                        activeScheme !== 'regular' || !canAccessFeature(subscriptionTier, 'e_invoicing')
+                          ? 'disabled'
+                          : activeEInvoiceConfig.mode
+                      }
                       onChange={(e) =>
                         handleUpdateEInvoiceConfig({
                           mode: e.target.value as EInvoiceApplicabilityMode,
@@ -1211,6 +1224,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="voluntary">Voluntary Enabled (AATO &lt; ₹5 Cr on IRP)</option>
                       <option value="mandatory">Mandatory (AATO ≥ ₹5 Cr Statutory IRN)</option>
                     </select>
+                    {!canAccessFeature(subscriptionTier, 'e_invoicing') && onOpenBillingModal && (
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-purple-50 border border-purple-200 px-2.5 py-1.5 text-[11px] text-purple-900">
+                        <span>E-Invoicing (IRN/QR) requires Business Plan (₹2,499/mo).</span>
+                        <button
+                          type="button"
+                          onClick={onOpenBillingModal}
+                          className="font-bold text-purple-700 underline cursor-pointer shrink-0"
+                        >
+                          Upgrade
+                        </button>
+                      </div>
+                    )}
                   </div>
                   )}
                 </div>
@@ -2574,6 +2599,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </button>
               </div>
+            </div>
+
+            {/* Subscription Plan & Razorpay Billing */}
+            <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 lg:col-span-2">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">Subscription Plan &amp; Billing</h3>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono text-[10.5px] font-extrabold uppercase">
+                      {subscriptionTier}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {subscriptionTier === 'free'
+                      ? `Free Plan (${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} quotations used this month). Upgrade for unlimited quotes, Workshop Pro, and CA/GST Compliance.`
+                      : 'Manage monthly/annual Razorpay plan, Workshop Pro, Rule 55 Challans, and CA/E-Invoicing modules.'}
+                  </p>
+                </div>
+              </div>
+              {onOpenBillingModal && (
+                <button
+                  type="button"
+                  onClick={onOpenBillingModal}
+                  className="h-10 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Crown className="w-4 h-4 text-amber-300" />
+                  <span>View Plans / Upgrade (₹799 – ₹2,499)</span>
+                </button>
+              )}
             </div>
 
             {/* Workspace UI Mode (Quick Shop vs Workshop Pro ERP) */}

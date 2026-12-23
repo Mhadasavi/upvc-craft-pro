@@ -20,7 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
-import { WorkspaceMode } from '../../types';
+import { SubscriptionTier, WorkspaceMode } from '../../types';
+import { canAccessFeature } from '../../utils/subscription';
 import { useLanguage } from '../../context/LanguageContext';
 
 export type NavTab =
@@ -48,6 +49,7 @@ interface SidebarProps {
   onToggleTheme?: () => void;
   isAdmin?: boolean;
   workspaceMode?: WorkspaceMode;
+  subscriptionTier?: SubscriptionTier;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -63,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleTheme,
   isAdmin = false,
   workspaceMode = 'pro',
+  subscriptionTier = 'business',
   mobileOpen = false,
   onCloseMobile,
 }) => {
@@ -192,6 +195,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
                     )}
                   </>
+                )}
+                {item.id === 'workshop' && !canAccessFeature(subscriptionTier, 'workshop_optimizer') && !isCollapsed && (
+                  <span className="ml-auto font-mono text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0">
+                    PRO
+                  </span>
+                )}
+                {item.id === 'reports' && !canAccessFeature(subscriptionTier, 'ca_reports') && !isCollapsed && (
+                  <span className="ml-auto font-mono text-[9px] bg-purple-500/20 text-purple-300 px-1.5 py-0.2 rounded font-bold shrink-0">
+                    BIZ
+                  </span>
                 )}
                 {item.id === 'admin' && (
                   <>

@@ -27,6 +27,12 @@ import {
 import { generateElevationSvgString } from './elevationSvg';
 import { parseGstinStructure, resolvePlaceOfSupply } from './gstLookup';
 import { generateQrSvgString } from './qrSvg';
+import { FREE_TIER_PDF_FOOTER_NOTE } from './subscription';
+
+function renderFreeTierPdfFooterHtml(options?: PrintOptions): string {
+  if (options?.subscriptionTier !== 'free') return '';
+  return `<div style="margin-top: 12px; padding-top: 6px; border-top: 1px dashed #cbd5e1; text-align: center; font-size: 9px; color: #64748b;">${FREE_TIER_PDF_FOOTER_NOTE}</div>`;
+}
 
 function formatShopFullAddress(profile: BusinessProfile): string {
   const cityState = [profile.city, profile.state]
@@ -663,6 +669,7 @@ export function generateInvoicePrintHtml(
         <div>Customer Signature: __________________</div>
         <div class="text-right">For <strong>${profile.shopName}</strong>: Authorized Signatory</div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
     `;
@@ -889,6 +896,7 @@ export function generateInvoicePrintHtml(
           <div style="margin-top: 26px; font-weight: 600;">Proprietor / Authorized Partner</div>
         </div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
     `;
@@ -1104,6 +1112,7 @@ export function generateInvoicePrintHtml(
           <div style="margin-top: 30px; font-weight: 600;">Proprietor / Authorized Partner</div>
         </div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
   `;
@@ -1649,6 +1658,7 @@ export function generateQuotationPrintHtml(
         ${renderCustomerApprovalBlockHtml(options, 'Customer Approval / Signature')}
         <div class="text-right">For <strong>${profile.shopName}</strong>: Authorized Signatory</div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
     `;
@@ -1899,6 +1909,7 @@ export function generateQuotationPrintHtml(
           <div style="margin-top: 26px; font-weight: 600;">Authorized Partner</div>
         </div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
     `;
@@ -2155,6 +2166,7 @@ export function generateQuotationPrintHtml(
           <div style="margin-top: 26px; font-weight: 600;">Proprietor / Authorized Partner</div>
         </div>
       </div>
+      ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
   `;
