@@ -13,6 +13,18 @@ import type { FetchLike, ProviderEnvironment, SupportedGspProvider } from './ssr
 
 export type OrgRole = 'owner' | 'admin' | 'accountant' | 'staff';
 
+export class BackendDatabaseError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status = 502, code = 'BACKEND_DB_ERROR') {
+    super(message);
+    this.name = 'BackendDatabaseError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export interface AuthenticatedUser {
   id: string;
   email: string;
@@ -141,6 +153,7 @@ export class SupabaseAdminRestGateway implements BackendGateway {
   private readonly serviceKey: string;
   private readonly env: EnvReader;
   private readonly fetchImpl: FetchLike;
+  private readonly verifiedTokenByUserId = new Map<string, string>();
 
   constructor(env: EnvReader, fetchImpl: FetchLike = fetch) {
     const url = (env.get('SUPABASE_URL') || '').trim().replace(/\/+$/, '');
@@ -157,10 +170,16 @@ export class SupabaseAdminRestGateway implements BackendGateway {
   }
 
   private serviceHeaders(extra: Record<string, string> = {}): Record<string, string> {
-    return {
+    const headers: Record<string, string> = {
       apikey: this.serviceKey,
-      Authorization: `Bearer ${this.serviceKey}`,
       'Content-Type': 'application/json',
+    };
+    // New Supabase `sb_secret_...` keys use `apikey` only; legacy JWT service keys also accept Bearer auth
+    if (!this.serviceKey.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${this.serviceKey}`;
+    }
+    return {
+      ...headers,
       ...extra,
     };
   }
@@ -174,8 +193,50 @@ export class SupabaseAdminRestGateway implements BackendGateway {
       },
     });
     const text = await resp.text();
-    const data = text ? (JSON.parse(text) as T) : (null as T);
+    let data: T = null as T;
+    if (text) {
+      try {
+        data = JSON.parse(text) as T;
+      } catch {
+        data = { message: text.slice(0, 200) } as unknown as T;
+      }
+    }
     return { ok: resp.ok, status: resp.status, data };
+  }
+
+  private async restAsUser<T>(path: string, userJwt: string): Promise<{ ok: boolean; status: number; data: T }> {
+    const resp = await this.fetchImpl(`${this.baseUrl}/rest/v1/${path}`, {
+      method: 'GET',
+      headers: {
+        apikey: this.anonKey,
+        Authorization: `Bearer ${userJwt}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    const text = await resp.text();
+    let data: T = null as T;
+    if (text) {
+      try {
+        data = JSON.parse(text) as T;
+      } catch {
+        data = { message: text.slice(0, 200) } as unknown as T;
+      }
+    }
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  private extractPostgrestError(status: number, data: unknown): string {
+    if (data && typeof data === 'object') {
+      const obj = data as Record<string, unknown>;
+      const pgCode = typeof obj.code === 'string' ? obj.code : '';
+      const msg = typeof obj.message === 'string' ? obj.message : '';
+      if (pgCode || msg) {
+        return `Database query failed (HTTP ${status}${pgCode ? ` / ${pgCode}` : ''}): ${String(
+          redactSecrets(msg || 'PostgREST error')
+        ).slice(0, 180)}`;
+      }
+    }
+    return `Database query failed (HTTP ${status}). Verify latest SQL migrations and service_role table grants.`;
   }
 
   async verifyUser(authHeader: string | null): Promise<AuthenticatedUser | null> {
@@ -195,22 +256,45 @@ export class SupabaseAdminRestGateway implements BackendGateway {
     if (!resp.ok) return null;
     const userJson = (await resp.json().catch(() => null)) as { id?: string; email?: string } | null;
     if (!userJson?.id) return null;
+    this.verifiedTokenByUserId.set(userJson.id, jwt);
     return { id: userJson.id, email: userJson.email || '' };
   }
 
   async getMembership(orgId: string, userId: string): Promise<{ role: OrgRole; status: string } | null> {
-    const res = await this.rest<Array<{ role: OrgRole; status: string }>>(
-      `organization_members?org_id=eq.${encodeURIComponent(orgId)}&user_id=eq.${encodeURIComponent(userId)}&status=eq.active&select=role,status&limit=1`
-    );
-    if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) return null;
+    const queryPath = `organization_members?org_id=eq.${encodeURIComponent(orgId)}&user_id=eq.${encodeURIComponent(userId)}&status=eq.active&select=role,status&limit=1`;
+    let res = await this.rest<Array<{ role: OrgRole; status: string }>>(queryPath);
+    if (!res.ok) {
+      const userJwt = this.verifiedTokenByUserId.get(userId);
+      if (userJwt) {
+        const userRes = await this.restAsUser<Array<{ role: OrgRole; status: string }>>(queryPath, userJwt);
+        if (userRes.ok) {
+          res = userRes;
+        }
+      }
+    }
+    if (!res.ok) {
+      throw new BackendDatabaseError(this.extractPostgrestError(res.status, res.data), 502, 'BACKEND_DB_ERROR');
+    }
+    if (!Array.isArray(res.data) || res.data.length === 0) return null;
     return res.data[0];
   }
 
   async getDefaultOrgForUser(userId: string): Promise<{ orgId: string; role: OrgRole } | null> {
-    const res = await this.rest<Array<{ org_id: string; role: OrgRole }>>(
-      `organization_members?user_id=eq.${encodeURIComponent(userId)}&status=eq.active&select=org_id,role&order=created_at.asc&limit=1`
-    );
-    if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) return null;
+    const queryPath = `organization_members?user_id=eq.${encodeURIComponent(userId)}&status=eq.active&select=org_id,role&order=created_at.asc&limit=1`;
+    let res = await this.rest<Array<{ org_id: string; role: OrgRole }>>(queryPath);
+    if (!res.ok) {
+      const userJwt = this.verifiedTokenByUserId.get(userId);
+      if (userJwt) {
+        const userRes = await this.restAsUser<Array<{ org_id: string; role: OrgRole }>>(queryPath, userJwt);
+        if (userRes.ok) {
+          res = userRes;
+        }
+      }
+    }
+    if (!res.ok) {
+      throw new BackendDatabaseError(this.extractPostgrestError(res.status, res.data), 502, 'BACKEND_DB_ERROR');
+    }
+    if (!Array.isArray(res.data) || res.data.length === 0) return null;
     return { orgId: res.data[0].org_id, role: res.data[0].role };
   }
 

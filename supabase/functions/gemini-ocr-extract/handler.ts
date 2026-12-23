@@ -9,6 +9,7 @@ import {
 } from '../_shared/security.ts';
 import type { FetchLike } from '../_shared/ssrfAndProviders.ts';
 import {
+  BackendDatabaseError,
   SupabaseAdminRestGateway,
   type BackendGateway,
   type OrgRole,
@@ -199,19 +200,26 @@ export function createGeminiOcrExtractHandler(deps: GeminiOcrDeps) {
     const requestedOrgId = typeof body.orgId === 'string' ? body.orgId.trim() : '';
     let orgId = requestedOrgId;
     let role: OrgRole | null = null;
-    if (orgId) {
-      const mem = await gateway.getMembership(orgId, user.id);
-      if (!mem) {
-        return errorResponse('FORBIDDEN_ORG', 'You do not belong to the specified organization.', 403, cors.headers);
+    try {
+      if (orgId) {
+        const mem = await gateway.getMembership(orgId, user.id);
+        if (!mem) {
+          return errorResponse('FORBIDDEN_ORG', 'You do not belong to the specified organization.', 403, cors.headers);
+        }
+        role = mem.role;
+      } else {
+        const def = await gateway.getDefaultOrgForUser(user.id);
+        if (!def) {
+          return errorResponse('FORBIDDEN_NO_ORG', 'No active organization membership found.', 403, cors.headers);
+        }
+        orgId = def.orgId;
+        role = def.role;
       }
-      role = mem.role;
-    } else {
-      const def = await gateway.getDefaultOrgForUser(user.id);
-      if (!def) {
-        return errorResponse('FORBIDDEN_NO_ORG', 'No active organization membership found.', 403, cors.headers);
+    } catch (err) {
+      if (err instanceof BackendDatabaseError) {
+        return errorResponse(err.code, err.message, err.status, cors.headers);
       }
-      orgId = def.orgId;
-      role = def.role;
+      return errorResponse('BACKEND_DB_ERROR', 'Unable to verify organization membership.', 502, cors.headers);
     }
 
     if (!role || !ALLOWED_ROLES.includes(role)) {
