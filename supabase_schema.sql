@@ -765,6 +765,9 @@ ALTER TABLE public.subscription_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.subscription_events FROM PUBLIC, anon, authenticated;
 
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO service_role;
 GRANT EXECUTE ON FUNCTION public.is_super_admin(), public.admin_get_user_stats() TO authenticated;

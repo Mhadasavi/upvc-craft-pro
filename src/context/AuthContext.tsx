@@ -257,6 +257,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .eq('status', 'active')
           .order('created_at', { ascending: true })) as typeof orgMemQuery;
       }
+      if (orgMemQuery.error) {
+        console.warn('[Auth] Failed querying organization_members:', orgMemQuery.error.message);
+        setProfileSyncWarning(`Organization lookup error (${orgMemQuery.error.code || 'RLS'}): ${orgMemQuery.error.message}`);
+      }
       const orgMems = orgMemQuery.data;
       if (Array.isArray(orgMems) && orgMems.length > 0) {
         const mappedOrgs: AuthOrgMembership[] = orgMems.map((row: any) => ({
