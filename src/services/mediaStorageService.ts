@@ -3,8 +3,8 @@ import { isSupabaseConfigured, supabase } from '../utils/supabaseClient';
 
 export const MAX_QUOTE_SITE_PHOTOS = 3;
 
-export async function compressImageToDataUrl(
-  file: File,
+export async function compressDataUrl(
+  rawResult: string,
   options?: {
     maxDimension?: number;
     mimeType?: 'image/png' | 'image/jpeg';
@@ -15,34 +15,47 @@ export async function compressImageToDataUrl(
   const mimeType = options?.mimeType ?? 'image/png';
   const quality = options?.quality ?? 0.9;
 
+  if (typeof Image === 'undefined' || typeof document === 'undefined' || !rawResult) {
+    return rawResult;
+  }
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(rawResult);
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return resolve(rawResult);
+      if (mimeType === 'image/jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL(mimeType, quality));
+    };
+    img.src = rawResult;
+  });
+}
+
+export async function compressImageToDataUrl(
+  file: File,
+  options?: {
+    maxDimension?: number;
+    mimeType?: 'image/png' | 'image/jpeg';
+    quality?: number;
+  }
+): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Failed reading image file.'));
     reader.onload = () => {
       const rawResult = String(reader.result || '');
-      if (typeof Image === 'undefined' || typeof document === 'undefined') {
-        resolve(rawResult);
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => resolve(rawResult);
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(rawResult);
-        if (mimeType === 'image/jpeg') {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL(mimeType, quality));
-      };
-      img.src = rawResult;
+      void compressDataUrl(rawResult, options).then(resolve);
     };
     reader.readAsDataURL(file);
   });

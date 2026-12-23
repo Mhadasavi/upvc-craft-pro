@@ -1,0 +1,66 @@
+name: Deploy Supabase Edge Functions
+
+on:
+  workflow_dispatch:
+    inputs:
+      function_name:
+        description: 'Edge Function to deploy (or "all")'
+        required: true
+        default: 'gemini-ocr-extract'
+        type: choice
+        options:
+          - gemini-ocr-extract
+          - all
+          - razorpay-webhook
+          - eway-bill-proxy
+          - e-invoice-proxy
+          - gst-integration-config
+          - whatsapp-dispatch
+      project_ref:
+        description: 'Supabase Project Ref (optional if SUPABASE_PROJECT_REF secret is set)'
+        required: false
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Verify deployment secrets & project ref
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SECRET_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          INPUT_PROJECT_REF: ${{ github.event.inputs.project_ref }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "ERROR: Missing SUPABASE_ACCESS_TOKEN in GitHub Actions Secrets."
+            exit 1
+          fi
+          TARGET_REF="${INPUT_PROJECT_REF:-$SECRET_PROJECT_REF}"
+          if [ -z "$TARGET_REF" ]; then
+            echo "ERROR: Provide project_ref input or set SUPABASE_PROJECT_REF in GitHub Actions Secrets."
+            exit 1
+          fi
+          echo "TARGET_REF=$TARGET_REF" >> "$GITHUB_ENV"
+
+      - name: Deploy Edge Function(s)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FN_CHOICE: ${{ github.event.inputs.function_name }}
+        run: |
+          if [ "$FN_CHOICE" = "all" ]; then
+            for fn in gemini-ocr-extract razorpay-webhook eway-bill-proxy e-invoice-proxy gst-integration-config whatsapp-dispatch; do
+              echo "Deploying $fn..."
+              supabase functions deploy "$fn" --project-ref "$TARGET_REF"
+            done
+          else
+            echo "Deploying $FN_CHOICE..."
+            supabase functions deploy "$FN_CHOICE" --project-ref "$TARGET_REF"
+          fi

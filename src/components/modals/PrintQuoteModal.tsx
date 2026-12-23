@@ -9,6 +9,7 @@ import {
   QuotationPrintTemplate,
   PrintOptions,
   QuotationSitePhoto,
+  SubscriptionTier,
   SupplyNature,
 } from '../../types';
 import {
@@ -76,6 +77,7 @@ interface PrintQuoteModalProps {
   approvedByName?: string;
   customerSignatureUrl?: string;
   sitePhotos?: QuotationSitePhoto[];
+  subscriptionTier?: SubscriptionTier;
   onConvertToInvoice?: () => void;
 }
 
@@ -134,6 +136,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   approvedByName,
   customerSignatureUrl,
   sitePhotos,
+  subscriptionTier,
   onConvertToInvoice,
 }) => {
   const [selectedTemplate, setSelectedTemplate] = useState<QuotationPrintTemplate>(defaultTemplate);
@@ -239,6 +242,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     approvedByName,
     customerSignatureUrl,
     sitePhotos,
+    subscriptionTier,
   });
 
   const handlePrint = () => {

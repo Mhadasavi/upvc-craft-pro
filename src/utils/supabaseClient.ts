@@ -2,7 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 // Retrieve Supabase credentials from Vite environment variables (guarded for Node test execution)
 const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-const supabaseUrl = viteEnv?.VITE_SUPABASE_URL;
+export const supabaseUrl = viteEnv?.VITE_SUPABASE_URL;
 const supabaseAnonKey = viteEnv?.VITE_SUPABASE_ANON_KEY;
 
 /**

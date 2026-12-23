@@ -12,6 +12,8 @@ test('Edge Functions strictly enforce verify_jwt = true and zero --no-verify-jwt
   assert.match(configToml, /\[functions\.gst-integration-config\][\s\S]*verify_jwt = true/);
   assert.match(configToml, /\[functions\.e-invoice-proxy\][\s\S]*verify_jwt = true/);
   assert.match(configToml, /\[functions\.whatsapp-dispatch\][\s\S]*verify_jwt = true/);
+  assert.match(configToml, /\[functions\.gemini-ocr-extract\][\s\S]*verify_jwt = true/);
+  assert.match(configToml, /\[functions\.razorpay-webhook\][\s\S]*verify_jwt = true/);
 
   const walk = (dir: string): string[] =>
     fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
@@ -91,4 +93,13 @@ test('SQL migrations enforce RLS on all tenant/vault tables and revoke client ac
   assert.match(m4, /REVOKE ALL ON public\.crm_leads FROM PUBLIC, anon/);
   assert.match(m4, /jsonb_array_length\(p_site_photos\) > 3/);
   assert.match(m4, /length\(trim\(p_token\)\) < 24/);
+
+  const m5 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612230005_subscription_tiers_razorpay_and_ocr.sql'),
+    'utf8'
+  );
+  assert.match(m5, /subscription_tier/);
+  assert.match(m5, /subscription_status/);
+  assert.match(m5, /CREATE TABLE IF NOT EXISTS public\.subscription_events/);
+  assert.match(m5, /REVOKE ALL ON public\.subscription_events FROM PUBLIC, anon, authenticated/);
 });

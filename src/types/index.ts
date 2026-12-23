@@ -585,6 +585,9 @@ export type QuotationPrintTemplate = 'architectural' | 'compact' | 'premium' | '
 export type InvoicePrintTemplate = 'standard' | 'compact' | 'premium';
 export type DimensionDisplayMode = 'all' | 'in-mm' | 'in' | 'mm' | 'ft';
 
+export type SubscriptionTier = 'free' | 'starter' | 'pro' | 'business';
+export type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'cancelled';
+
 export interface PrintOptions {
   template?: QuotationPrintTemplate | InvoicePrintTemplate;
   showCadDiagrams?: boolean;
@@ -605,6 +608,7 @@ export interface PrintOptions {
   approvedByName?: string;
   customerSignatureUrl?: string;
   sitePhotos?: QuotationSitePhoto[];
+  subscriptionTier?: SubscriptionTier;
 }
 
 export interface QuotationSettings {
@@ -680,6 +684,8 @@ export interface AuthUser {
   status: 'active' | 'pending' | 'suspended';
   orgId?: string;
   orgRole?: OrgRole;
+  subscriptionTier?: SubscriptionTier;
+  subscriptionStatus?: SubscriptionStatus;
   isLocalMode?: boolean;
 }
 
@@ -905,4 +911,6 @@ export interface AppSettings {
   customer: CustomerSettings;
   industryType?: IndustryType;
   workspaceMode?: WorkspaceMode;
+  subscriptionTier?: SubscriptionTier;
+  subscriptionStatus?: SubscriptionStatus;
 }

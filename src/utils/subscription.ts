@@ -1,0 +1,152 @@
+import { Quotation, SubscriptionTier } from '../types';
+
+export type SubscriptionFeature =
+  | 'unlimited_quotes'
+  | 'clean_pdf_footer'
+  | 'workshop_optimizer'
+  | 'rule55_challans'
+  | 'ca_reports'
+  | 'e_invoicing';
+
+export interface SubscriptionPlanMeta {
+  tier: SubscriptionTier;
+  name: string;
+  tagline: string;
+  monthlyPriceInr: number;
+  annualPriceInr: number;
+  badge?: string;
+  highlights: string[];
+}
+
+export const FREE_TIER_QUOTATION_MONTHLY_LIMIT = 10;
+export const FREE_TIER_PDF_FOOTER_NOTE =
+  'Generated with uPVC Craft Pro (Free Plan) — Upgrade at Settings → Plan & Billing to remove this footer';
+
+export const TIER_RANK: Record<SubscriptionTier, number> = {
+  free: 0,
+  starter: 1,
+  pro: 2,
+  business: 3,
+};
+
+export const SUBSCRIPTION_PLANS: SubscriptionPlanMeta[] = [
+  {
+    tier: 'free',
+    name: 'Free Trial / Micro',
+    tagline: 'Try CAD quotes & CRM pipeline with small shops',
+    monthlyPriceInr: 0,
+    annualPriceInr: 0,
+    highlights: [
+      'Up to 10 quotations / month',
+      'Parametric CAD elevations & Soot units',
+      'CRM Lead Pipeline & WhatsApp reminders',
+      'Includes uPVC Craft Pro footer note on PDFs',
+    ],
+  },
+  {
+    tier: 'starter',
+    name: 'Starter Shop',
+    tagline: 'Unlimited quotes, invoices & branded PDFs',
+    monthlyPriceInr: 799,
+    annualPriceInr: 7990,
+    highlights: [
+      'Unlimited quotations & GST invoices',
+      'Clean branded PDFs (no free-plan footer)',
+      'Digital E-Signature & 3 site photos per quote',
+      'Multi-invoice receipts & WhatsApp PDF sharing',
+    ],
+  },
+  {
+    tier: 'pro',
+    name: 'Workshop Pro',
+    tagline: 'Full shopfloor fabrication, cut-list & stock ERP',
+    monthlyPriceInr: 1499,
+    annualPriceInr: 14990,
+    badge: 'MOST POPULAR',
+    highlights: [
+      'Everything in Starter Shop',
+      'Workshop Job Cards & 8-stage tracker',
+      '1D 6m Bar Nesting Optimizer & Scrap Saver',
+      'Raw Material Stock & Service Warranty Tickets',
+    ],
+  },
+  {
+    tier: 'business',
+    name: 'Business GST & CA',
+    tagline: 'Complete GST compliance, Challans & CA exports',
+    monthlyPriceInr: 2499,
+    annualPriceInr: 24990,
+    badge: 'FULL SUITE',
+    highlights: [
+      'Everything in Workshop Pro',
+      'CGST Rule 55 Delivery Challans & Batch Billing',
+      'CA Reports (GSTR-1/3B, HSN Table 12, Bank Reco)',
+      'NIC E-Invoicing (IRN/QR) & E-Way Bill Proxy',
+    ],
+  },
+];
+
+const FEATURE_REQUIRED_TIER: Record<SubscriptionFeature, SubscriptionTier> = {
+  unlimited_quotes: 'starter',
+  clean_pdf_footer: 'starter',
+  workshop_optimizer: 'pro',
+  rule55_challans: 'business',
+  ca_reports: 'business',
+  e_invoicing: 'business',
+};
+
+export function requiredTierForFeature(feature: SubscriptionFeature): SubscriptionTier {
+  return FEATURE_REQUIRED_TIER[feature];
+}
+
+export function canAccessFeature(
+  tier: SubscriptionTier | undefined,
+  feature: SubscriptionFeature
+): boolean {
+  const effective: SubscriptionTier = tier || 'business';
+  return TIER_RANK[effective] >= TIER_RANK[FEATURE_REQUIRED_TIER[feature]];
+}
+
+function parseQuotationDate(q: Quotation): Date | null {
+  if (q.createdAt) {
+    const dt = new Date(q.createdAt);
+    if (!Number.isNaN(dt.getTime())) return dt;
+  }
+  if (q.date) {
+    const dt = new Date(q.date);
+    if (!Number.isNaN(dt.getTime())) return dt;
+  }
+  return null;
+}
+
+export function countQuotationsInMonth(
+  quotations: Quotation[],
+  referenceDate: Date = new Date()
+): number {
+  const targetYear = referenceDate.getFullYear();
+  const targetMonth = referenceDate.getMonth();
+  return quotations.filter((q) => {
+    const dt = parseQuotationDate(q);
+    if (!dt) return false;
+    return dt.getFullYear() === targetYear && dt.getMonth() === targetMonth;
+  }).length;
+}
+
+export function canCreateQuotation(
+  tier: SubscriptionTier | undefined,
+  quotations: Quotation[],
+  referenceDate: Date = new Date()
+): { allowed: boolean; usedThisMonth: number; limit: number | null; remaining: number | null } {
+  const effective: SubscriptionTier = tier || 'business';
+  const usedThisMonth = countQuotationsInMonth(quotations, referenceDate);
+  if (canAccessFeature(effective, 'unlimited_quotes')) {
+    return { allowed: true, usedThisMonth, limit: null, remaining: null };
+  }
+  const remaining = Math.max(0, FREE_TIER_QUOTATION_MONTHLY_LIMIT - usedThisMonth);
+  return {
+    allowed: usedThisMonth < FREE_TIER_QUOTATION_MONTHLY_LIMIT,
+    usedThisMonth,
+    limit: FREE_TIER_QUOTATION_MONTHLY_LIMIT,
+    remaining,
+  };
+}

@@ -12,3 +12,9 @@ verify_jwt = true
 
 [functions.whatsapp-dispatch]
 verify_jwt = true
+
+[functions.gemini-ocr-extract]
+verify_jwt = true
+
+[functions.razorpay-webhook]
+verify_jwt = true

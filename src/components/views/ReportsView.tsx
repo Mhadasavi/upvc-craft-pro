@@ -13,10 +13,12 @@ import {
   PurchaseCategory,
   PurchaseEntry,
   PurchaseLineItem,
+  SubscriptionTier,
   Vendor,
   VendorPaymentRecord,
 } from '../../types';
 import { formatINR, roundCurrency } from '../../utils/calculations';
+import { canAccessFeature } from '../../utils/subscription';
 import { COMMON_HSN_CODES, parseGstinStructure, PLACE_OF_SUPPLY_OPTIONS, resolvePlaceOfSupply } from '../../utils/gstLookup';
 import {
   buildGstr1SalesRows,
@@ -62,9 +64,12 @@ import {
   Loader2,
   CheckCircle2,
   Calendar,
+  Crown,
 } from 'lucide-react';
 
 interface ReportsViewProps {
+  subscriptionTier?: SubscriptionTier;
+  onOpenUpgradeModal?: (featureLabel: string) => void;
   invoices: Invoice[];
   purchases: PurchaseEntry[];
   vendors?: Vendor[];
@@ -100,6 +105,8 @@ const PURCHASE_CATEGORIES: PurchaseCategory[] = [
 ];
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
+  subscriptionTier = 'business',
+  onOpenUpgradeModal,
   invoices,
   purchases,
   vendors = [],
@@ -496,6 +503,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       setIsExportingPdf(false);
     }
   };
+
+  if (!canAccessFeature(subscriptionTier, 'ca_reports')) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="bg-white rounded-2xl border border-purple-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-purple-100 text-purple-700 flex items-center justify-center mx-auto">
+            <Crown className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-bold text-slate-900">CA Reports &amp; GSTR Exports require Business Plan</h2>
+          <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+            Upgrade to <strong>Business GST &amp; CA (₹2,499/mo)</strong> to unlock GSTR-1, GSTR-3B Purchase ITC Ledger, HSN Table 12 exports, Non-GST Expenses Day Book, and Bank Reconciliation.
+          </p>
+          {onOpenUpgradeModal && (
+            <button
+              type="button"
+              onClick={() => onOpenUpgradeModal('CA Reports & GSTR Exports')}
+              className="h-10 px-6 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              <span>Upgrade to Business Plan</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">

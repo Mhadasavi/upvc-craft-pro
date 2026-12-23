@@ -12,9 +12,11 @@ import {
   RawMaterialType,
   ServiceTicket,
   StockMovement,
+  SubscriptionTier,
 } from '../../types';
 import { formatINR, isoToDisplayDate, dateStringToIso, roundCurrency } from '../../utils/calculations';
 import { canViewCostAndMargins } from '../../core/tenancy';
+import { canAccessFeature } from '../../utils/subscription';
 import {
   computeJobProfitability,
   computeWarrantyStatus,
@@ -37,6 +39,7 @@ import {
   Scissors,
   ArrowRight,
   Trash2,
+  Crown,
 } from 'lucide-react';
 
 type WorkshopTab = 'jobs' | 'challans' | 'stock_nesting' | 'warranty';
@@ -54,6 +57,8 @@ const JOB_STAGES: { id: JobStage; label: string }[] = [
 
 interface WorkshopViewProps {
   orgRole?: OrgRole;
+  subscriptionTier?: SubscriptionTier;
+  onOpenUpgradeModal?: (featureLabel: string) => void;
   profile: BusinessProfile;
   customers: Customer[];
   quotations: Quotation[];
@@ -74,6 +79,8 @@ interface WorkshopViewProps {
 
 export const WorkshopView: React.FC<WorkshopViewProps> = ({
   orgRole,
+  subscriptionTier = 'business',
+  onOpenUpgradeModal,
   profile,
   customers,
   quotations,
@@ -256,6 +263,32 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   };
 
   const lowStockCount = stockItems.filter((s) => s.currentQty <= s.minAlertQty).length;
+
+  if (!canAccessFeature(subscriptionTier, 'workshop_optimizer')) {
+    return (
+      <div className="max-w-3xl mx-auto p-6">
+        <div className="bg-white rounded-2xl border border-amber-200 shadow-sm p-8 text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+            <Crown className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-bold text-slate-900">Workshop &amp; 1D 6m Optimizer requires Pro Plan</h2>
+          <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+            Upgrade to <strong>Workshop Pro (₹1,499/mo)</strong> to unlock fabrication job cards, raw material stock tracking, and 6m bar cut optimization.
+          </p>
+          {onOpenUpgradeModal && (
+            <button
+              type="button"
+              onClick={() => onOpenUpgradeModal('Workshop & 6m Bar Optimizer')}
+              className="h-10 px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              <span>View Plans &amp; Upgrade</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
@@ -525,6 +558,25 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
 
       {/* TAB 2: DELIVERY CHALLANS (CGST RULE 55) */}
       {activeTab === 'challans' && (
+        !canAccessFeature(subscriptionTier, 'rule55_challans') ? (
+          <div className="bg-white rounded-2xl border border-purple-200 p-8 text-center space-y-3">
+            <Crown className="w-10 h-10 text-purple-600 mx-auto" />
+            <h3 className="text-base font-bold text-slate-900">CGST Rule 55 Delivery Challans require Business Plan</h3>
+            <p className="text-xs text-slate-600 max-w-md mx-auto">
+              Upgrade to <strong>Business GST &amp; CA (₹2,499/mo)</strong> to issue Rule 55 Delivery Challans and convert batches into consolidated GST tax invoices.
+            </p>
+            {onOpenUpgradeModal && (
+              <button
+                type="button"
+                onClick={() => onOpenUpgradeModal('CGST Rule 55 Delivery Challans')}
+                className="h-9 px-5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                <span>Upgrade to Business Plan</span>
+              </button>
+            )}
+          </div>
+        ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
@@ -694,6 +746,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
             </table>
           </div>
         </div>
+        )
       )}
 
       {/* TAB 3: RAW MATERIAL STOCK & 1D 6M BAR NESTING OPTIMIZER */}

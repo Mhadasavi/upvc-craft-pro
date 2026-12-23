@@ -15,9 +15,12 @@ import { buildIndustryRatePresets, hydrateRateSheetCatalog } from '../../utils/c
 import { canViewCostAndMargins } from '../../core/tenancy';
 import { COMMON_HSN_CODES } from '../../utils/gstLookup';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
-import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus } from 'lucide-react';
+import { OcrImportModal } from '../modals/OcrImportModal';
+import { OcrExtractedRow } from '../../services/geminiOcrService';
+import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus, Camera } from 'lucide-react';
 
 interface ProductsRatesViewProps {
+  orgId?: string;
   orgRole?: OrgRole;
   rateSheet: RateSheetItem[];
   onUpdateRateSheet: (rates: RateSheetItem[]) => void;
@@ -27,6 +30,7 @@ interface ProductsRatesViewProps {
 }
 
 export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
+  orgId,
   orgRole,
   rateSheet,
   onUpdateRateSheet,
@@ -37,6 +41,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   const [rates, setRates] = useState<RateSheetItem[]>(rateSheet);
   const showCostRates = canViewCostAndMargins(orgRole);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [isOcrOpen, setIsOcrOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
   const [showAddCatalogItem, setShowAddCatalogItem] = useState(false);
@@ -236,6 +241,17 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             <PackagePlus className="w-4 h-4" />
             <span>{showAddCatalogItem ? 'Close New Item Form' : '+ Add Product / Service'}</span>
           </button>
+
+          {showCostRates && (
+            <button
+              onClick={() => setIsOcrOpen(true)}
+              className="h-10 px-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold text-xs flex items-center gap-1.5 hover:bg-indigo-100 transition-colors cursor-pointer"
+              type="button"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Scan Paper / Photo</span>
+            </button>
+          )}
 
           {showCostRates && (
             <button
@@ -806,6 +822,58 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
           </tbody>
         </table>
       </div>
+
+      <OcrImportModal
+        isOpen={isOcrOpen}
+        onClose={() => setIsOcrOpen(false)}
+        documentKind="rate_card"
+        orgId={orgId}
+        hideRates={!showCostRates}
+        onConfirmRows={(rows: OcrExtractedRow[]) => {
+          const nextRates = [...rates];
+          for (const row of rows) {
+            if (row.rate <= 0) continue;
+            const norm = row.typology.trim().toLowerCase();
+            const matchIdx = nextRates.findIndex(
+              (r) =>
+                r.name.toLowerCase() === norm ||
+                r.name.toLowerCase().includes(norm) ||
+                norm.includes(r.name.toLowerCase())
+            );
+            if (matchIdx >= 0) {
+              nextRates[matchIdx] = {
+                ...nextRates[matchIdx],
+                baseRatePerSqFt: row.rate,
+              };
+            } else {
+              const slug = row.typology
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '')
+                .slice(0, 24);
+              nextRates.push({
+                id: `ocr-rate-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                typologyId: `custom-${slug || 'item'}-${Date.now().toString(36)}`,
+                name: row.typology.trim(),
+                itemType: 'finished_goods',
+                category: 'custom',
+                uqc: row.unit === 'in' || row.unit === 'ft' ? 'SQF' : 'NOS',
+                defaultHsnSac: '39252000',
+                defaultGstRate: 18,
+                defaultTaxCategory: 'taxable',
+                defaultPricingMode: 'custom_sqft',
+                baseRatePerSqFt: row.rate,
+                isCustom: true,
+              });
+            }
+          }
+          setRates(nextRates);
+          onUpdateRateSheet(nextRates);
+          setSavedSuccess(true);
+          setTimeout(() => setSavedSuccess(false), 2500);
+        }}
+      />
     </div>
   );
 };

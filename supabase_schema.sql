@@ -747,6 +747,23 @@ DROP POLICY IF EXISTS "Tenant isolation crm_leads" ON public.crm_leads;
 CREATE POLICY "Tenant isolation crm_leads" ON public.crm_leads FOR ALL
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
+-- 16. SaaS Subscription Tiers & Razorpay Webhook Events (Sprint 4)
+CREATE TABLE IF NOT EXISTS public.subscription_events (
+  id TEXT PRIMARY KEY,
+  org_id UUID,
+  provider TEXT NOT NULL DEFAULT 'razorpay',
+  event_type TEXT NOT NULL,
+  razorpay_event_id TEXT,
+  plan_id TEXT,
+  resolved_tier TEXT CHECK (resolved_tier IN ('free', 'starter', 'pro', 'business')),
+  subscription_status TEXT,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.subscription_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.subscription_events FROM PUBLIC, anon, authenticated;
+
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
