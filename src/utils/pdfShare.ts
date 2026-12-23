@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { buildDocumentBaseTitle } from './printDocument';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
 
@@ -219,11 +220,65 @@ export function downloadPdfFile(file: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode PDF for native share.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shareFileWithCapacitor(
+  pdfFile: File,
+  shareText?: string
+): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  if (!Capacitor.isNativePlatform()) return 'unsupported';
+  try {
+    const [{ Directory, Filesystem }, { Share }] = await Promise.all([
+      import('@capacitor/filesystem'),
+      import('@capacitor/share'),
+    ]);
+    const base64Data = await blobToBase64(pdfFile);
+    const cleanName = pdfFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const cachePath = `share/${Date.now()}-${cleanName}`;
+    const written = await Filesystem.writeFile({
+      path: cachePath,
+      data: base64Data,
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    await Share.share({
+      title: pdfFile.name.replace(/\.pdf$/i, ''),
+      text: shareText,
+      files: [written.uri],
+      dialogTitle: 'Share PDF via WhatsApp or Apps',
+    });
+    return 'shared';
+  } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (err?.name === 'AbortError' || msg.includes('cancel')) {
+      return 'cancelled';
+    }
+    console.warn('[Capacitor Share] Native PDF share failed, falling back:', err);
+    return 'unsupported';
+  }
+}
+
 /**
- * Synchronously invokes navigator.share({ files }) directly inside a user tap handler
- * so mobile browsers never reject due to expired transient activation.
+ * Synchronously invokes native Capacitor share on Android/iOS or navigator.share({ files })
+ * directly inside a user tap handler so mobile browsers never reject due to expired transient activation.
  */
 export async function invokeNativePdfShare(pdfFile: File): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  if (Capacitor.isNativePlatform()) {
+    const nativeRes = await shareFileWithCapacitor(pdfFile);
+    if (nativeRes !== 'unsupported') return nativeRes;
+  }
+
   const canShareFiles =
     typeof navigator !== 'undefined' &&
     typeof navigator.share === 'function' &&
@@ -246,15 +301,41 @@ export async function invokeNativePdfShare(pdfFile: File): Promise<'shared' | 'c
 
 /**
  * Generates a real PDF File for the document and shares it via:
- * 1. Native OS Share Sheet (`navigator.share({ files })`) on HTTPS mobile / supported browsers so WhatsApp receives the PDF attachment directly.
- * 2. If the browser's user-gesture timer expired during async PDF rendering (`NotAllowedError`), returns `needs_gesture` with `pdfFile` so the UI can show a 1-tap instant Share button.
- * 3. On HTTP LAN origins or desktop browsers without file-sharing support, downloads `{DocNo}_{Customer}.pdf` and opens WhatsApp chat (`wa.me`).
+ * 1. Native Android/iOS Share Sheet (`@capacitor/share` + `@capacitor/filesystem` cache URI) when inside Capacitor.
+ * 2. Web Share Sheet (`navigator.share({ files })`) on HTTPS mobile / supported browsers so WhatsApp receives the PDF attachment directly.
+ * 3. If the browser's user-gesture timer expired during async PDF rendering (`NotAllowedError`), returns `needs_gesture` with `pdfFile` so the UI can show a 1-tap instant Share button.
+ * 4. On HTTP LAN origins or desktop browsers without file-sharing support, downloads `{DocNo}_{Customer}.pdf` and opens WhatsApp chat (`wa.me`).
  */
 export async function sharePdfDocumentViaWhatsApp(
   params: SharePdfWhatsAppParams
 ): Promise<SharePdfWhatsAppResult> {
   const { htmlContent, customerName, docNumber, customerPhone, encodedWhatsappMessage } = params;
   const pdfFile = await generatePdfFileFromHtml(htmlContent, customerName, docNumber);
+
+  if (Capacitor.isNativePlatform()) {
+    let decodedMsg: string | undefined;
+    try {
+      decodedMsg = encodedWhatsappMessage ? decodeURIComponent(encodedWhatsappMessage) : undefined;
+    } catch {
+      decodedMsg = undefined;
+    }
+    const nativeStatus = await shareFileWithCapacitor(pdfFile, decodedMsg);
+    if (nativeStatus === 'shared') {
+      return {
+        status: 'shared',
+        filename: pdfFile.name,
+        pdfFile,
+        message: `Shared ${pdfFile.name} via native share sheet.`,
+      };
+    }
+    if (nativeStatus === 'cancelled') {
+      return {
+        status: 'cancelled',
+        filename: pdfFile.name,
+        message: 'Share cancelled.',
+      };
+    }
+  }
 
   const canShareFiles =
     typeof navigator !== 'undefined' &&

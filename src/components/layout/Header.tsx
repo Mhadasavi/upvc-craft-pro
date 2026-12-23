@@ -24,13 +24,23 @@ import {
   Languages,
   LogOut,
   ShieldCheck,
+  Menu,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  Image as ImageIcon,
+  Trash2,
+  Settings,
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { NavTab } from './Sidebar';
 import { Customer, Invoice, Quotation, WorkspaceMode } from '../../types';
 import { computeGstTotals, formatINR } from '../../utils/calculations';
 import { ThemeMode } from '../../utils/theme';
 import { useLanguage } from '../../context/LanguageContext';
 import { getScopedKey } from '../../utils/storage';
+import { pickGalleryPhotoDataUrl, takePhotoDataUrl } from '../../utils/nativeMedia';
+import { describeSyncStatus, PendingSyncMutation } from '../../utils/syncQueue';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -59,6 +69,11 @@ interface HeaderProps {
   onSignOut?: () => void;
   gstRate?: number;
   workspaceMode?: WorkspaceMode;
+  isOnline?: boolean;
+  pendingSyncQueue?: PendingSyncMutation[];
+  isSyncing?: boolean;
+  onRetrySync?: () => void;
+  onOpenMobileMenu?: () => void;
 }
 
 interface NotificationItem {
@@ -100,12 +115,20 @@ export const Header: React.FC<HeaderProps> = ({
   onSignOut,
   gstRate = 18,
   workspaceMode = 'pro',
+  isOnline = true,
+  pendingSyncQueue = [],
+  isSyncing = false,
+  onRetrySync,
+  onOpenMobileMenu,
 }) => {
   const [showRateInfoModal, setShowRateInfoModal] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [isPhotoSheetOpen, setIsPhotoSheetOpen] = useState(false);
   const [notificationFilter, setNotificationFilter] = useState<'all' | 'unread' | 'orders' | 'payments'>('all');
   const { language, toggleLanguage, t } = useLanguage();
+  const syncBadge = describeSyncStatus(isOnline, pendingSyncQueue, isSyncing, language);
   const [readNotificationIds, setReadNotificationIds] = useState<string[]>(() => {
     try {
       const saved = localStorage.getItem(getScopedKey('upvc_read_notifications'));
@@ -118,6 +141,8 @@ export const Header: React.FC<HeaderProps> = ({
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const notificationContainerRef = useRef<HTMLDivElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
+  const avatarCameraInputRef = useRef<HTMLInputElement>(null);
+  const photoSheetHistoryPushedRef = useRef(false);
 
   const tabTitles: Record<NavTab, string> = {
     dashboard: t('nav.dashboard'),
@@ -147,6 +172,46 @@ export const Header: React.FC<HeaderProps> = ({
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
+
+  const closePhotoSheet = () => {
+    setIsPhotoSheetOpen(false);
+    if (typeof window !== 'undefined' && photoSheetHistoryPushedRef.current) {
+      photoSheetHistoryPushedRef.current = false;
+      if (window.history.state?.upvcPhotoSheet) {
+        window.history.back();
+      }
+    }
+  };
+
+  // Support Android hardware Back button (via Capacitor WebView history popstate) and Escape key while photo sheet is open
+  useEffect(() => {
+    if (!isPhotoSheetOpen || typeof window === 'undefined') return;
+
+    try {
+      window.history.pushState({ ...(window.history.state || {}), upvcPhotoSheet: true }, '');
+      photoSheetHistoryPushedRef.current = true;
+    } catch {
+      photoSheetHistoryPushedRef.current = false;
+    }
+
+    const handlePopState = () => {
+      photoSheetHistoryPushedRef.current = false;
+      setIsPhotoSheetOpen(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closePhotoSheet();
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPhotoSheetOpen]);
 
   // Notifications calculation based on live store data
   const notifications = useMemo<NotificationItem[]>(() => {
@@ -280,6 +345,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleAvatarFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
         alert('Image must be under 5MB.');
@@ -293,6 +359,39 @@ export const Header: React.FC<HeaderProps> = ({
         }
       };
       reader.readAsDataURL(file);
+    }
+  };
+
+  const handleTakePhotoOption = async () => {
+    closePhotoSheet();
+    if (Capacitor.isNativePlatform()) {
+      const nativeDataUrl = await takePhotoDataUrl();
+      if (nativeDataUrl && updateAvatar) {
+        updateAvatar(nativeDataUrl);
+      }
+      return;
+    }
+    avatarCameraInputRef.current?.click();
+  };
+
+  const handlePickGalleryOption = async () => {
+    closePhotoSheet();
+    if (Capacitor.isNativePlatform()) {
+      const nativeDataUrl = await pickGalleryPhotoDataUrl();
+      if (nativeDataUrl && updateAvatar) {
+        updateAvatar(nativeDataUrl);
+      }
+      return;
+    }
+    avatarFileInputRef.current?.click();
+  };
+
+  const handleRemoveAvatarOption = () => {
+    closePhotoSheet();
+    if (onUpdateAvatar) {
+      onUpdateAvatar('');
+    } else if (onUpdateLogo) {
+      onUpdateLogo('');
     }
   };
 
@@ -337,16 +436,27 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <>
       <header
-        className={`fixed top-0 right-0 h-16 bg-white/95 backdrop-blur-md z-40 flex items-center justify-between px-4 sm:px-6 border-b border-slate-200 shadow-2xs transition-all duration-300 ease-in-out ${
-          isSidebarCollapsed ? 'left-16' : 'left-64'
-        }`}
+        className={`fixed top-0 right-0 left-0 ${
+          isSidebarCollapsed ? 'md:left-16' : 'md:left-64'
+        } min-h-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pt-[var(--safe-area-inset-top,env(safe-area-inset-top,0px))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md z-40 flex items-center justify-between px-3 sm:px-6 border-b border-slate-200 dark:border-slate-800 shadow-2xs transition-all duration-300 ease-in-out`}
       >
-        {/* Left: Sidebar Toggle Button & Breadcrumb */}
-        <div className="flex items-center gap-3 min-w-0">
+        {/* Left: Mobile Drawer Button / Sidebar Toggle & Breadcrumb */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          {onOpenMobileMenu && (
+            <button
+              onClick={onOpenMobileMenu}
+              className="md:hidden p-2 -ml-1 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              title="Open menu"
+              aria-label="Open menu"
+              type="button"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
           {onToggleSidebar && (
             <button
               onClick={onToggleSidebar}
-              className="p-1.5 -ml-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="hidden md:inline-flex p-1.5 -ml-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
               title={isSidebarCollapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
               type="button"
             >
@@ -358,7 +468,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium truncate">
+          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium min-w-0 truncate">
             <span
               onClick={() => onSelectTab && onSelectTab('dashboard')}
               className="hover:text-blue-700 transition-colors cursor-pointer hidden sm:inline"
@@ -366,22 +476,78 @@ export const Header: React.FC<HeaderProps> = ({
               Shop
             </span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
-            <span className="text-slate-900 font-bold">{tabTitles[activeTab]}</span>
+            <span className="text-slate-900 dark:text-white font-bold truncate max-w-[115px] min-[390px]:max-w-[150px] sm:max-w-none">
+              {tabTitles[activeTab]}
+            </span>
             {activeTab === 'new-quotation' && (
-              <span className="font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200/50 text-[11px]">
+              <span className="hidden sm:inline-block font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200/50 text-[11px]">
                 {quoteNumber}
               </span>
             )}
           </div>
         </div>
 
-        {/* Right: Global Search, Interactive Rate Sheet Status & User */}
-        <div className="flex items-center gap-3 sm:gap-4">
-          {/* Interactive Global Search Input */}
-          <div ref={searchContainerRef} className="relative flex items-center">
+        {/* Right: Sync Badge, Global Search, Language, Theme, Notifications & User */}
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          {/* Offline / Cloud Sync Status Badge */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!syncBadge.isOffline && syncBadge.pendingCount > 0 && onRetrySync) {
+                onRetrySync();
+              }
+            }}
+            title={
+              syncBadge.isOffline
+                ? syncBadge.label
+                : syncBadge.pendingCount > 0
+                ? 'Click to retry cloud sync now'
+                : 'All changes synced'
+            }
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-all whitespace-nowrap ${
+              syncBadge.isOffline
+                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                : syncBadge.pendingCount > 0
+                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700 cursor-pointer'
+                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+            }`}
+          >
+            {syncBadge.isSyncing ? (
+              <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+            ) : syncBadge.isOffline ? (
+              <WifiOff className="w-3 h-3 shrink-0" />
+            ) : (
+              <Wifi className="w-3 h-3 shrink-0" />
+            )}
+            <span>{syncBadge.label}</span>
+          </button>
+
+          {/* Mobile Search Toggle (< sm) */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsMobileSearchOpen((v) => !v);
+              setIsSearchFocused(true);
+            }}
+            className="sm:hidden p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label="Search quotes, invoices, or customers"
+            title="Search"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {/* Interactive Global Search Input (Inline on sm+, Drop-down drawer on < sm) */}
+          <div
+            ref={searchContainerRef}
+            className={`${
+              isMobileSearchOpen
+                ? 'flex fixed left-3 right-3 top-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] mt-1.5 z-50 bg-white dark:bg-slate-900 p-2 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 sm:static sm:p-0 sm:bg-transparent sm:shadow-none sm:border-0 sm:mt-0'
+                : 'hidden sm:flex relative'
+            } items-center`}
+          >
             <Search className="w-4 h-4 absolute left-3 text-slate-400 pointer-events-none" />
             <input
-              className="w-48 sm:w-72 pl-9 pr-8 py-1.5 rounded-lg bg-slate-100 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600/30 border border-transparent focus:border-blue-600 transition-all"
+              className="w-full sm:w-56 md:w-72 pl-9 pr-8 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-blue-600/30 border border-transparent focus:border-blue-600 transition-all"
               placeholder={t('header.searchPlaceholder')}
               type="text"
               value={searchQuery}
@@ -393,18 +559,20 @@ export const Header: React.FC<HeaderProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   setIsSearchFocused(false);
+                  setIsMobileSearchOpen(false);
                 }
               }}
             />
 
             {/* Clear Button */}
-            {searchQuery && (
+            {(searchQuery || isMobileSearchOpen) && (
               <button
                 onClick={() => {
                   onSearchChange('');
                   setIsSearchFocused(false);
+                  setIsMobileSearchOpen(false);
                 }}
-                className="absolute right-2 p-1 text-slate-400 hover:text-slate-700 rounded-full transition-colors"
+                className="absolute right-3 sm:right-2 p-1 text-slate-400 hover:text-slate-700 rounded-full transition-colors"
                 title="Clear search"
                 type="button"
               >
@@ -579,13 +747,13 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Hindi / English Language Switch Toggle Button */}
           <button
             onClick={toggleLanguage}
-            className="h-8 px-2.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs group select-none"
+            className="h-8 px-2 sm:px-2.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-800/90 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs group select-none"
             type="button"
             title={language === 'hi' ? 'Switch to English' : 'हिंदी भाषा में बदलें (Switch to Hindi)'}
             aria-label="Toggle language between English and Hindi"
           >
             <Languages className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 group-hover:scale-110 transition-transform" />
-            <span className="font-semibold">{language === 'hi' ? 'हिंदी' : 'English'}</span>
+            <span className="hidden sm:inline font-semibold">{language === 'hi' ? 'हिंदी' : 'English'}</span>
             <span className="text-[10px] bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-mono font-bold px-1.5 py-0.2 rounded border border-slate-200 dark:border-slate-600">
               {language === 'hi' ? 'हि' : 'EN'}
             </span>
@@ -780,11 +948,14 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* User Profile & Shop Avatar */}
-          <div className="flex items-center gap-2.5 pl-3 border-l border-slate-200 dark:border-slate-800">
-            <div
-              onClick={() => avatarFileInputRef.current?.click()}
+          <div className="flex items-center gap-2 sm:gap-2.5 pl-1.5 sm:pl-3 border-l border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setIsPhotoSheetOpen(true)}
+              aria-label="Open profile photo options"
+              aria-expanded={isPhotoSheetOpen}
               className="relative w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs shadow-2xs overflow-hidden cursor-pointer group shrink-0 border border-slate-200 dark:border-slate-700 hover:ring-2 hover:ring-blue-500 transition-all"
-              title="Click to upload/change user profile photo (in-app only)"
+              title="Click to update profile photo or view profile options"
             >
               {activeAvatar ? (
                 <img
@@ -805,14 +976,22 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-full">
                 <Camera className="w-3.5 h-3.5 text-white" />
               </div>
-              <input
-                ref={avatarFileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleAvatarFileSelect}
-              />
-            </div>
+            </button>
+            <input
+              ref={avatarFileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleAvatarFileSelect}
+            />
+            <input
+              ref={avatarCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handleAvatarFileSelect}
+            />
             <div
               className="hidden sm:flex flex-col cursor-pointer"
               onClick={() => onSelectTab && onSelectTab('settings')}
@@ -850,6 +1029,105 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
       </header>
+
+      {/* Dismissible Profile & Photo Action Sheet (replaces un-cancellable Android Camera Prompt) */}
+      {isPhotoSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Profile Photo Options"
+          onClick={closePhotoSheet}
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-0 sm:p-4 animate-in fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-sm overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
+                  {activeAvatar ? (
+                    <img src={activeAvatar} alt={ownerName} className="w-full h-full object-cover" />
+                  ) : (
+                    <span>
+                      {ownerName
+                        .split(' ')
+                        .map((n) => n[0])
+                        .join('')
+                        .toUpperCase() || 'SB'}
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">{ownerName}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{userEmail || ownerRole}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePhotoSheet}
+                aria-label="Close photo menu"
+                className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                onClick={() => void handleTakePhotoOption()}
+                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-slate-800 dark:text-slate-100 font-semibold text-sm transition-colors cursor-pointer"
+              >
+                <Camera className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>Take Photo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handlePickGalleryOption()}
+                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-blue-50 dark:hover:bg-blue-900/30 text-slate-800 dark:text-slate-100 font-semibold text-sm transition-colors cursor-pointer"
+              >
+                <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Choose from Gallery</span>
+              </button>
+
+              {onUpdateAvatar && avatarUrl && avatarUrl !== logoUrl && (
+                <button
+                  type="button"
+                  onClick={handleRemoveAvatarOption}
+                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-red-50/70 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/35 text-red-700 dark:text-red-300 font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>Remove Profile Photo</span>
+                </button>
+              )}
+
+              {onSelectTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closePhotoSheet();
+                    onSelectTab('settings');
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-sm transition-colors cursor-pointer"
+                >
+                  <Settings className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <span>Shop &amp; Profile Settings</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={closePhotoSheet}
+                className="w-full py-3 mt-1 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Educational Explanation Popover Modal for Rate Sheet */}
       {showRateInfoModal && (

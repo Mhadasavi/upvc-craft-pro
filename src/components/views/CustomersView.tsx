@@ -1,8 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { Customer, CustomerType, Invoice, Quotation } from '../../types';
+import { CrmLead, Customer, CustomerType, Invoice, LEAD_STAGES, LeadStage, Quotation } from '../../types';
 import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { formatINR } from '../../utils/calculations';
 import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
+import {
+  buildLeadWhatsAppUrl,
+  getLeadStageCounts,
+  isLeadFollowUpDue,
+  todayIsoDate,
+} from '../../utils/leadPipeline';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   Search,
   UserPlus,
@@ -17,16 +24,26 @@ import {
   FileText,
   CreditCard,
   AlertCircle,
+  MessageSquare,
+  CalendarClock,
+  Users,
+  Target,
 } from 'lucide-react';
 
 interface CustomersViewProps {
   customers: Customer[];
+  leads?: CrmLead[];
+  shopName?: string;
   searchQuery?: string;
   quotations?: Quotation[];
   invoices?: Invoice[];
   onAddNewCustomer: (customer: Customer) => void;
   onUpdateCustomer?: (customer: Customer) => void;
   onDeleteCustomer?: (customerId: string) => void;
+  onAddLead?: (lead: CrmLead) => void;
+  onUpdateLead?: (lead: CrmLead) => void;
+  onDeleteLead?: (leadId: string) => void;
+  onStartQuoteForLead?: (lead: CrmLead) => void;
   onSelectCustomerForQuote: (customer: Customer) => void;
   onOpenQuote?: (quote: Quotation) => void;
   onOpenInvoice?: (invoice: Invoice) => void;
@@ -35,19 +52,39 @@ interface CustomersViewProps {
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
   customers,
+  leads = [],
+  shopName = 'uPVC Craft Pro',
   searchQuery,
   quotations = [],
   invoices = [],
   onAddNewCustomer,
   onUpdateCustomer,
   onDeleteCustomer,
+  onAddLead,
+  onUpdateLead,
+  onDeleteLead,
+  onStartQuoteForLead,
   onSelectCustomerForQuote,
   onOpenQuote,
   onOpenInvoice,
   gstRate = 18,
 }) => {
+  const { language } = useLanguage();
+  const [activeSubTab, setActiveSubTab] = useState<'customers' | 'leads'>('customers');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [isAdding, setIsAdding] = useState(false);
+
+  // Lead Pipeline state
+  const [leadStageFilter, setLeadStageFilter] = useState<'all' | LeadStage>('all');
+  const [isAddingLead, setIsAddingLead] = useState(false);
+  const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
+  const [leadName, setLeadName] = useState('');
+  const [leadPhone, setLeadPhone] = useState('');
+  const [leadSiteArea, setLeadSiteArea] = useState('');
+  const [leadSqFt, setLeadSqFt] = useState('');
+  const [leadStage, setLeadStage] = useState<LeadStage>('New Enquiry');
+  const [leadFollowUpDate, setLeadFollowUpDate] = useState(() => todayIsoDate());
+  const [leadNotes, setLeadNotes] = useState('');
 
   // Modals state
   const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
@@ -133,26 +170,439 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     }
   };
 
+  const resetLeadForm = () => {
+    setEditingLeadId(null);
+    setLeadName('');
+    setLeadPhone('');
+    setLeadSiteArea('');
+    setLeadSqFt('');
+    setLeadStage('New Enquiry');
+    setLeadFollowUpDate(todayIsoDate());
+    setLeadNotes('');
+    setIsAddingLead(false);
+  };
+
+  const handleSaveLead = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leadName.trim() || !leadPhone.trim()) return;
+    const existing = editingLeadId ? leads.find((l) => l.id === editingLeadId) : undefined;
+    const payload: CrmLead = {
+      id: editingLeadId || `lead-${Date.now()}`,
+      customerName: leadName.trim(),
+      phone: leadPhone.trim(),
+      siteArea: leadSiteArea.trim() || 'Local Site',
+      estimatedSqFt: parseFloat(leadSqFt) || 0,
+      stage: leadStage,
+      nextFollowUpDate: leadFollowUpDate || todayIsoDate(),
+      notes: leadNotes.trim() || undefined,
+      linkedCustomerId: existing?.linkedCustomerId,
+      linkedQuoteId: existing?.linkedQuoteId,
+      lastContactedAt: existing?.lastContactedAt,
+      createdAt: existing?.createdAt || new Date().toISOString(),
+    };
+    if (editingLeadId && onUpdateLead) {
+      onUpdateLead(payload);
+    } else if (onAddLead) {
+      onAddLead(payload);
+    }
+    resetLeadForm();
+  };
+
+  const handleEditLeadClick = (lead: CrmLead) => {
+    setEditingLeadId(lead.id);
+    setLeadName(lead.customerName);
+    setLeadPhone(lead.phone);
+    setLeadSiteArea(lead.siteArea);
+    setLeadSqFt(lead.estimatedSqFt ? String(lead.estimatedSqFt) : '');
+    setLeadStage(lead.stage);
+    setLeadFollowUpDate(lead.nextFollowUpDate || todayIsoDate());
+    setLeadNotes(lead.notes || '');
+    setIsAddingLead(true);
+  };
+
+  const dueLeadsCount = leads.filter((l) => isLeadFollowUpDue(l)).length;
+  const stageCounts = getLeadStageCounts(leads);
+  const filteredLeads = leads.filter((lead) => {
+    if (leadStageFilter !== 'all' && lead.stage !== leadStageFilter) return false;
+    const term = searchTerm.toLowerCase().trim();
+    if (!term) return true;
+    return (
+      lead.customerName.toLowerCase().includes(term) ||
+      lead.phone.toLowerCase().includes(term) ||
+      lead.siteArea.toLowerCase().includes(term) ||
+      (lead.notes && lead.notes.toLowerCase().includes(term))
+    );
+  });
+
+  const stageBadgeClass: Record<LeadStage, string> = {
+    'New Enquiry': 'bg-slate-100 text-slate-700 border-slate-300',
+    'Site Measured': 'bg-blue-50 text-blue-700 border-blue-200',
+    'Quote Sent': 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    'Follow-Up Due': 'bg-amber-50 text-amber-800 border-amber-300',
+    Won: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    Lost: 'bg-rose-50 text-rose-700 border-rose-200',
+  };
+
   return (
-    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
-      {/* Header */}
+    <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
+      {/* Header & Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">Customer Accounts &amp; Sites</h2>
+          <h2 className="text-xl font-bold text-slate-900 tracking-tight">Customer Accounts &amp; Lead CRM</h2>
           <p className="text-xs text-slate-500 font-medium">
-            Manage builders, architects, homeowners, full contact records, and quotation/invoice histories
+            Manage builders, homeowners, quotation/invoice histories, and enquiry follow-up pipeline
           </p>
         </div>
 
-        <button
-          onClick={() => setIsAdding(!isAdding)}
-          className="h-10 px-4 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-md cursor-pointer"
-          type="button"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>{isAdding ? 'Close Form' : '+ New Customer'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSubTab('customers');
+                setIsAddingLead(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                activeSubTab === 'customers'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Customers ({customers.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSubTab('leads');
+                setIsAdding(false);
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+                activeSubTab === 'leads'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Target className="w-3.5 h-3.5" />
+              <span>Lead Pipeline ({leads.length})</span>
+              {dueLeadsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-mono leading-none">
+                  {dueLeadsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {activeSubTab === 'customers' ? (
+            <button
+              onClick={() => setIsAdding(!isAdding)}
+              className="h-10 px-4 rounded-xl bg-blue-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-md cursor-pointer"
+              type="button"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{isAdding ? 'Close Form' : '+ New Customer'}</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => (isAddingLead ? resetLeadForm() : setIsAddingLead(true))}
+              className="h-10 px-4 rounded-xl bg-emerald-600 text-white font-bold text-xs flex items-center gap-1.5 hover:bg-emerald-700 transition-colors shadow-md cursor-pointer"
+              type="button"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>{isAddingLead ? 'Close Lead Form' : '+ New Lead'}</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {activeSubTab === 'leads' ? (
+        <div className="flex flex-col gap-4">
+          {isAddingLead && (
+            <form onSubmit={handleSaveLead} className="bg-white rounded-xl p-5 border border-emerald-200 shadow-md flex flex-col gap-4">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-emerald-900">
+                  {editingLeadId ? 'Update Lead Details' : 'Add New Enquiry / Site Lead'}
+                </h3>
+                <span className="text-xs text-slate-500 font-mono">* Required fields</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Customer Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Rajesh Verma"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900"
+                    value={leadName}
+                    onChange={(e) => setLeadName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Phone / WhatsApp *</label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    required
+                    placeholder="+91 98765 43210"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    value={leadPhone}
+                    onChange={(e) => setLeadPhone(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Site Area / Locality</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Indirapuram, Ghaziabad"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900"
+                    value={leadSiteArea}
+                    onChange={(e) => setLeadSiteArea(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Estimated Sq.Ft</label>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.1"
+                    placeholder="e.g. 350"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    value={leadSqFt}
+                    onChange={(e) => setLeadSqFt(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Pipeline Stage</label>
+                  <select
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
+                    value={leadStage}
+                    onChange={(e) => setLeadStage(e.target.value as LeadStage)}
+                  >
+                    {LEAD_STAGES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-slate-800 block mb-1">Next Follow-Up Date</label>
+                  <input
+                    type="date"
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900"
+                    value={leadFollowUpDate}
+                    onChange={(e) => setLeadFollowUpDate(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="text-xs">
+                <label className="font-bold text-slate-800 block mb-1">Requirement / Notes</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 4 balcony sliding doors + bathroom ventilators, wants walnut finish"
+                  className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900"
+                  value={leadNotes}
+                  onChange={(e) => setLeadNotes(e.target.value)}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={resetLeadForm}
+                  className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {editingLeadId ? 'Update Lead' : 'Save Lead'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Stage Filter Strip + Search */}
+          <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-2xs flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative w-full max-w-md">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search leads by name, phone, site area, or notes..."
+                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-600"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                />
+              </div>
+              <div className="text-xs font-mono text-slate-500 font-semibold">
+                {dueLeadsCount > 0 ? `${dueLeadsCount} Follow-Up Due` : 'All follow-ups on track'}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLeadStageFilter('all')}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                  leadStageFilter === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                All ({leads.length})
+              </button>
+              {LEAD_STAGES.map((stage) => (
+                <button
+                  key={stage}
+                  type="button"
+                  onClick={() => setLeadStageFilter(stage)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${
+                    leadStageFilter === stage
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : `${stageBadgeClass[stage]} hover:opacity-80`
+                  }`}
+                >
+                  {stage} ({stageCounts[stage]})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredLeads.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+              No leads match the selected filter. Click <strong>+ New Lead</strong> to track an enquiry &amp; follow-up reminder.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredLeads.map((lead) => {
+                const isDue = isLeadFollowUpDue(lead);
+                return (
+                  <div
+                    key={lead.id}
+                    className={`bg-white rounded-xl p-4 border shadow-xs flex flex-col justify-between gap-3 ${
+                      isDue ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-slate-200'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-slate-900 truncate">{lead.customerName}</h4>
+                          <a
+                            href={`tel:${lead.phone.replace(/\s+/g, '')}`}
+                            className="inline-flex items-center gap-1 text-xs font-mono text-blue-700 hover:underline mt-0.5"
+                          >
+                            <Phone className="w-3 h-3" />
+                            <span>{lead.phone}</span>
+                          </a>
+                        </div>
+                        <select
+                          aria-label={`Stage for ${lead.customerName}`}
+                          value={lead.stage}
+                          onChange={(e) =>
+                            onUpdateLead?.({ ...lead, stage: e.target.value as LeadStage })
+                          }
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                            stageBadgeClass[lead.stage]
+                          }`}
+                        >
+                          {LEAD_STAGES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-400">Site Area</div>
+                          <div className="font-semibold text-slate-800 truncate">{lead.siteArea || '—'}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-400">Est. Sq.Ft</div>
+                          <div className="font-mono font-bold text-slate-900">
+                            {lead.estimatedSqFt > 0 ? `${lead.estimatedSqFt} Sq.Ft` : '—'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1 font-mono text-slate-600">
+                          <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Follow-up: {lead.nextFollowUpDate || 'Not set'}</span>
+                        </span>
+                        {isDue && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] border border-amber-300">
+                            Follow-Up Due
+                          </span>
+                        )}
+                      </div>
+
+                      {lead.notes && <p className="text-[11px] text-slate-600 line-clamp-2">{lead.notes}</p>}
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      <a
+                        href={buildLeadWhatsAppUrl(lead, shopName, language)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() =>
+                          onUpdateLead?.({ ...lead, lastContactedAt: new Date().toISOString() })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>Message on WhatsApp</span>
+                      </a>
+
+                      <div className="flex items-center gap-1">
+                        {onStartQuoteForLead && (
+                          <button
+                            type="button"
+                            onClick={() => onStartQuoteForLead(lead)}
+                            className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold cursor-pointer"
+                            title="Create Quotation for this Lead"
+                          >
+                            Quote
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleEditLeadClick(lead)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
+                          title="Edit Lead"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        {onDeleteLead && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteLead(lead.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                            title="Delete Lead"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Quick Add Form Drawer */}
       {isAdding && (
@@ -546,6 +996,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

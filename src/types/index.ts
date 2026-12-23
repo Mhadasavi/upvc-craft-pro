@@ -210,6 +210,13 @@ export interface QuotationRevision {
   notes?: string;
 }
 
+export interface QuotationSitePhoto {
+  id: string;
+  url: string;
+  caption?: string;
+  uploadedAt: string;
+}
+
 export interface Quotation {
   id: string;
   quoteNumber: string;
@@ -235,6 +242,8 @@ export interface Quotation {
   revisions?: QuotationRevision[];
   approvedAt?: string;
   approvedByName?: string;
+  customerSignatureUrl?: string;
+  sitePhotos?: QuotationSitePhoto[];
 }
 
 export interface PaymentRecord {
@@ -592,6 +601,10 @@ export interface PrintOptions {
   discountType?: DiscountType;
   discountValue?: number;
   supplyNature?: SupplyNature;
+  approvedAt?: string;
+  approvedByName?: string;
+  customerSignatureUrl?: string;
+  sitePhotos?: QuotationSitePhoto[];
 }
 
 export interface QuotationSettings {
@@ -849,6 +862,38 @@ export interface BankTransaction {
   reconciliationStatus: 'unmatched' | 'matched_receipt' | 'matched_vendor' | 'matched_expense' | 'ignored';
   matchedEntityId?: string;
   matchedEntityLabel?: string;
+}
+
+export type LeadStage =
+  | 'New Enquiry'
+  | 'Site Measured'
+  | 'Quote Sent'
+  | 'Follow-Up Due'
+  | 'Won'
+  | 'Lost';
+
+export const LEAD_STAGES: LeadStage[] = [
+  'New Enquiry',
+  'Site Measured',
+  'Quote Sent',
+  'Follow-Up Due',
+  'Won',
+  'Lost',
+];
+
+export interface CrmLead {
+  id: string;
+  customerName: string;
+  phone: string;
+  siteArea: string;
+  estimatedSqFt: number;
+  stage: LeadStage;
+  nextFollowUpDate: string;
+  notes?: string;
+  linkedCustomerId?: string;
+  linkedQuoteId?: string;
+  lastContactedAt?: string;
+  createdAt?: string;
 }
 
 export type WorkspaceMode = 'quick' | 'pro';

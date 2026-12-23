@@ -1,6 +1,7 @@
 import {
   AppSettings,
   BusinessProfile,
+  CrmLead,
   Customer,
   Invoice,
   ProductTypologyMeta,
@@ -709,3 +710,28 @@ export const INITIAL_APP_SETTINGS: AppSettings = {
   },
   workspaceMode: 'pro',
 };
+
+export const INITIAL_CRM_LEADS: CrmLead[] = [
+  {
+    id: 'lead-demo-1',
+    customerName: 'Vikram Deshmukh',
+    phone: '+91 98230 11245',
+    siteArea: 'Baner Road, Pune',
+    estimatedSqFt: 420,
+    stage: 'Follow-Up Due',
+    nextFollowUpDate: '2026-12-23',
+    notes: '3BHK sliding balcony doors + 3-track mesh windows enquiry',
+    createdAt: '2026-12-20T09:30:00.000Z',
+  },
+  {
+    id: 'lead-demo-2',
+    customerName: 'Meera Kulkarni',
+    phone: '+91 97654 88120',
+    siteArea: 'Wakad, Pune',
+    estimatedSqFt: 280,
+    stage: 'Site Measured',
+    nextFollowUpDate: '2026-12-25',
+    notes: 'Site measurement done; prefers Walnut Woodgrain finish',
+    createdAt: '2026-12-21T11:15:00.000Z',
+  },
+];

@@ -24,12 +24,13 @@ The application is built using a modern web stack supporting both **Supabase Pos
 * **[Motion](https://motion.dev/) (`v12.23.24`)**: UI elevation animations and layout transitions.
 
 ### **Build Tooling & Bundling**
-* **[Vite 8](https://vite.dev/) (`v8.3.0`)**: Frontend build tool with instant Hot Module Replacement (HMR) and Rollup/ESM production bundles.
+* **[Vite 8](https://vite.dev/) (`v8.3.0`)**: Frontend build tool with instant Hot Module Replacement (HMR) and Rollup/ESM production bundles outputting to `dist/` for both **Cloudflare Pages** (`wrangler.jsonc`) and **Capacitor Android**.
+* **[Capacitor Android](https://capacitorjs.com/) (`v9.2.1`)**: Native Android wrapper (`capacitor.config.ts`, `android/`) sharing 100% of the React/Vite codebase with `@capacitor/share`, `@capacitor/filesystem`, `@capacitor/network`, and `@capacitor/camera`.
 * **[@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) (`v6.1.1`)**: React Fast Refresh and compiler optimizations.
 * **[esbuild](https://esbuild.github.io/) (`v0.25.0`)**: Fast TypeScript transpilation.
 
 ### **Backend, Auth & Multi-Tenant Cloud Sync**
-* **[Supabase](https://supabase.com/) (`@supabase/supabase-js` `v2.118.0`)**: Cloud authentication, Storage buckets (`company-logos`, `user-avatars`), Edge Functions (`gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`, `whatsapp-dispatch`), and PostgreSQL persistence with organization-scoped Row Level Security (RLS), `is_org_member`/`has_org_role`, encrypted AES-256-GCM GST credential vault, operation idempotency, and audit logs via [`supabase_schema.sql`](supabase_schema.sql) and [`supabase/migrations/`](supabase/migrations/).
+* **[Supabase](https://supabase.com/) (`@supabase/supabase-js` `v2.118.0`)**: Cloud authentication, Storage buckets (`company-logos`, `user-avatars`, `quote-site-photos`, `quote-signatures`), Edge Functions (`gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`, `whatsapp-dispatch`), and PostgreSQL persistence with organization-scoped Row Level Security (RLS), `is_org_member`/`has_org_role`, encrypted AES-256-GCM GST credential vault, operation idempotency, and audit logs via [`supabase_schema.sql`](supabase_schema.sql) and [`supabase/migrations/`](supabase/migrations/).
 * **Local Multi-Account Mode & Offline Sync Queue**: Built-in `localStorage` fallback allowing independent local accounts, Demo Shop workspace, and automatic offline mutation queuing ([`syncQueue.ts`](src/utils/syncQueue.ts)) that flushes pending saves upon reconnecting.
 * **[Express](https://expressjs.com/) (`v4.21.2`)**, **[@google/genai](https://www.npmjs.com/package/@google/genai) (`v2.4.0`)**, **[dotenv](https://github.com/motdotla/dotenv) (`v17.2.3`)**: Server runtime and environment utilities.
 
@@ -45,7 +46,8 @@ The application is built using a modern web stack supporting both **Supabase Pos
 | :--- | :--- |
 | **Workspace UI Mode (`Quick` / `Pro`)** | First-launch & Settings mode switcher ([`WorkspaceModeModal.tsx`](src/components/modals/WorkspaceModeModal.tsx), `storage.ts`, `app_settings`): **Quick Shop Mode (Simple)** streamlines Sidebar to 6 essentials (*Dashboard, Quick Quote, Customers, Invoices, Payments, Settings*) with 4 large bilingual (EN/HI) touch action cards and hides ERP/1D Optimizer/CA Reports/E-Invoicing without losing any data; **Workshop Pro Mode** unlocks the full ERP suite. |
 | **Multi-Tenant Organizations & RBAC** | Multi-organization membership (`owner`, `admin`, `accountant`, `staff`) where **`staff`** role hides purchase cost rates, profile cost breakdowns, add-on surcharges, and profit margin %/₹ across Quotation Builder, LivePricingCard, WorkshopView, and Rate Settings while still creating customer-facing selling-price quotes and PDFs; active workspace & multi-GSTIN branch switcher, Super Admin Console (`AdminPanelView`), and server-side encrypted GST/GSP Credential Vault (`gstVaultService.ts`). |
-| **Quotation Builder, Revisions & Client Portal** | Sequential 3-step quotation workflow (`Customer -> CAD Studio -> Review`), saved Revision Snapshots (`R1`, `R2`...), custom uPVC Profile Brands manager, hardware/accessory toggles, duplicate-safe Extra Charges, **Round Off (Nearest ₹1)**, and token-gated `?quoteToken=` **Customer 1-Click Approval Portal** (`PublicQuoteView.tsx`). |
+| **Quotation Builder, E-Signature & Client Portal** | Sequential 3-step quotation workflow (`Customer -> CAD Studio -> Review`), saved Revision Snapshots (`R1`, `R2`...), custom uPVC Profile Brands manager, hardware/accessory toggles, duplicate-safe Extra Charges, **Round Off (Nearest ₹1)**, and token-gated `?quoteToken=` **Customer Approval Portal** ([`PublicQuoteView.tsx`](src/components/views/PublicQuoteView.tsx)) with a touch-friendly HTML5 Canvas **E-Signature Pad** ([`SignaturePadCanvas.tsx`](src/components/quotation/SignaturePadCanvas.tsx)), up to **3 compressed Site-Reference Photos** uploaded via [`mediaStorageService.ts`](src/services/mediaStorageService.ts), and embedded customer signature thumbnail + approval timestamp on approved PDFs ([`printDocument.ts`](src/utils/printDocument.ts)). |
+| **Customer CRM & Lead Pipeline** | Full customer registry plus a lightweight **Lead Pipeline & Follow-Up** tab (`New Enquiry`, `Site Measured`, `Quote Sent`, `Follow-Up Due`, `Won`, `Lost`) in [`CustomersView.tsx`](src/components/views/CustomersView.tsx) tracking customer name, phone, site area, estimated sq.ft, next follow-up date, cloud/local sync ([`supabaseService.ts`](src/services/supabaseService.ts), [`storage.ts`](src/utils/storage.ts)), and **1-click WhatsApp** bilingual (EN/HI) reminder messages ([`leadPipeline.ts`](src/utils/leadPipeline.ts)). |
 | **Workshop Ops, Rule 55 Challans & 1D 6m Optimizer** | Dedicated **Workshop & Challans** module (`WorkshopView.tsx`, `workshopUtils.ts`) tracking 8-stage fabrication job cards & margins, CGST Rule 55 Delivery Challans + same-customer consolidated invoicing, raw material stock movements, 1D First-Fit Decreasing 6000mm bar cut optimization, and 10Y/1Y warranty service tickets. |
 | **Custom uPVC Profile Brands & Multi-Industry Modules** | Supplier profile brands with CAD foil mapping (`White`, `Wooden Foil`, `Anthracite Grey`) plus switchable vertical catalog presets for **Wooden Doors**, **Architectural Gates**, and **Interior Contracting Services** (`src/modules/`). |
 | **Parametric CAD Elevation & Cut-Lists** | Real-time SVG window/door elevations with frame miters, sashes, sliding arrows, openable swing lines, foil colors, zoom/pan controls, **6-unit measurement entry** (`in`, `in-soot`, `soot`, `mm`, `cm`, `ft` where `1 in = 8 soot = 25.4 mm`), and 45° miter saw cut-lists with welding burn-off, steel reinforcement, and glass daylight sizes. |
@@ -54,7 +56,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 | **E-Invoicing (IRN/QR) & E-Way Bill Lifecycle** | Per-shop E-Invoicing (`Disabled`, `Voluntary < ₹5 Cr`, `Mandatory ≥ ₹5 Cr`), NIC e-Invoice JSON (`v1.1`), pure-TS ISO 18004 QR rendering (`qrSvg.ts`), authenticated GSP proxy hooks for EWB generation / Part-B updates / cancellation, and transparent `501` guards when live GSP/IRP onboarding is pending. |
 | **CA Reports, Expenses Day Book & Bank Reconciliation** | Purchase ITC Ledger, GSTR-3B net liability, Rate-Wise GST, HSN Table 12, GSTR-1 & E-Invoice Register CSV exports, Non-GST Expenses Day Book, and Bank Statement CSV Reconciliation (`ReportsView.tsx`, `caReports.ts`). |
 | **Print Templates, WhatsApp PDF & Cloud API** | 4 quotation layouts & 3 invoice layouts, Rule 55 Delivery Challan PDFs, client-side PDF sharing + authenticated Meta WhatsApp Cloud API Edge Function dispatch (`whatsapp-dispatch`). |
-| **Bilingual UI & Theme Engine** | Instant **English / हिंदी (Hindi)** switching across Dashboard, Header, Sidebar, and Settings, plus persistent **Light / Dark Mode**. |
+| **Bilingual UI, Mobile Field UX & Theme Engine** | Instant **English / हिंदी (Hindi)** switching across Dashboard, Header, Sidebar, Bottom Bar, and Settings, persistent **Light / Dark Mode**, responsive `360px–412px` mobile layout with a compact **4-action Mobile Bottom Navigation Bar** ([`MobileBottomNav.tsx`](src/components/layout/MobileBottomNav.tsx)), slide-over menu drawer, `inputMode="decimal"` mobile keypads on dimension/rate inputs, and a live Header offline sync badge (`Offline — N quotes queued` / `Synced`). |
 
 ---
 
@@ -62,7 +64,9 @@ The application is built using a modern web stack supporting both **Supabase Pos
 
 ```
 ├── .github/workflows/ci.yml           # Typecheck, unit/security tests & production build CI
+├── android/                           # Capacitor native Android wrapper project (Gradle & AndroidManifest)
 ├── architecture.md                    # System architecture, formulas & schemas
+├── capacitor.config.ts                # Capacitor config (`webDir: "dist"` shared with Cloudflare Pages)
 ├── CHANGELOG.md                       # Chronological release & change log
 ├── docs/                              # Beginner PDF User Guide & PM/BA/CA GST compliance docs
 ├── index.html                         # Application HTML shell
@@ -161,7 +165,9 @@ The application is built using a modern web stack supporting both **Supabase Pos
 * `npm run build` — Compiles TypeScript and creates an optimized production bundle in `dist/`.
 * `npm run preview` — Locally previews the production build.
 * `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
-* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 35 tests).
+* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 40 tests).
+* `npm run cap:sync` — Builds `dist/`, syncs assets/plugins to `android/`, and pins AGP `9.0.0` via [`scripts/patch-android-agp.mjs`](scripts/patch-android-agp.mjs).
+* `npm run cap:open` — Opens the native Android project in Android Studio (`npx cap open android`).
 
 ---
 

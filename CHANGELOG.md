@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-23]
+
+### Added
+- **Digital E-Signature & Site Photos in Client Approval Portal (`?quoteToken=`)**:
+  - Created [`SignaturePadCanvas.tsx`](src/components/quotation/SignaturePadCanvas.tsx) using HTML5 `<canvas>` with Pointer Events (`touch-action: none`) so customers can sign smoothly on mobile phones or via WhatsApp links.
+  - Added client-side image compression and Supabase Storage upload helpers (`uploadOrEncodeQuotationSitePhoto`, `uploadOrEncodeSignatureDataUrl`, `MAX_QUOTE_SITE_PHOTOS = 3`) in [`mediaStorageService.ts`](src/services/mediaStorageService.ts) for up to 3 site-reference photos per quotation (with compressed Data URL offline fallback).
+  - Updated [`PublicQuoteView.tsx`](src/components/views/PublicQuoteView.tsx), [`QuotationsView.tsx`](src/components/views/QuotationsView.tsx) (1-tap in-app **Open Approval Portal** action), [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx), [`App.tsx`](src/App.tsx), [`supabaseService.ts`](src/services/supabaseService.ts), [`supabase_schema.sql`](supabase_schema.sql), and migration [`202612230004_quote_signatures_photos_and_crm_leads.sql`](supabase/migrations/202612230004_quote_signatures_photos_and_crm_leads.sql) (`get_public_quote_by_token`, `approve_public_quote_by_token`, `attach_public_quote_photos_by_token`, and Storage buckets `quote-site-photos` / `quote-signatures`).
+  - Updated [`printDocument.ts`](src/utils/printDocument.ts) (`generateQuotationPrintHtml` across `architectural`, `compact`, and `premium` templates) to embed the **Digitally Approved** badge, customer signature thumbnail, signer name, approval timestamp, and attached site reference photos.
+- **Lightweight CRM Lead Pipeline & Follow-Up Reminders**:
+  - Added `LeadStage` (`New Enquiry`, `Site Measured`, `Quote Sent`, `Follow-Up Due`, `Won`, `Lost`) and `CrmLead` types in [`src/types/index.ts`](src/types/index.ts), pure pipeline & bilingual EN/HI WhatsApp reminder helpers in [`leadPipeline.ts`](src/utils/leadPipeline.ts), local persistence (`STORAGE_KEYS.LEADS`) in [`storage.ts`](src/utils/storage.ts), demo leads in [`initialData.ts`](src/data/initialData.ts), and multi-tenant RLS-protected `crm_leads` persistence (`dbFetchLeads`, `dbSaveLead`, `dbDeleteLead`) in [`supabaseService.ts`](src/services/supabaseService.ts) & [`App.tsx`](src/App.tsx).
+  - Enhanced [`CustomersView.tsx`](src/components/views/CustomersView.tsx) with a **Lead Pipeline** sub-tab supporting stage filters, inline stage progression, follow-up due badges, 1-click **Message on WhatsApp** reminders, and direct **Quote** conversion.
+  - Added [`tests/unit/sprint3PortalAndLeads.test.ts`](tests/unit/sprint3PortalAndLeads.test.ts) and updated [`tests/security/schemaAndStaticSecurity.test.ts`](tests/security/schemaAndStaticSecurity.test.ts).
+
+### Fixed
+- **Profile Photo Sheet Cancellation (Android Back Button & Outside Tap)**:
+  - Replaced `@capacitor/camera` `CameraSource.Prompt` (whose native `CameraBottomSheetDialogFragment` could ignore Android Back and outside touches) with explicit `takePhotoDataUrl()` (`CameraSource.Camera`) and `pickGalleryPhotoDataUrl()` (`CameraSource.Photos`) helpers in [`nativeMedia.ts`](src/utils/nativeMedia.ts).
+  - Replaced the immediate `handleAvatarTrigger` call in [`Header.tsx`](src/components/layout/Header.tsx) with a dismissible React **Profile & Photo Options** bottom sheet/modal (`isPhotoSheetOpen`) featuring explicit **Take Photo**, **Choose from Gallery**, **Remove Profile Photo**, **Shop & Profile Settings**, and **Cancel** buttons, full outside-backdrop tap dismissal, `Escape` key support, and `popstate` history integration so pressing the Android hardware Back button closes the sheet cleanly without exiting or opening a secondary file picker on cancel.
+- **Android Status Bar & Edge-to-Edge Header Overlap**:
+  - Switched [`capacitor.config.ts`](capacitor.config.ts) `SystemBars.insetsHandling` explicitly to `'native'` (`style: 'DEFAULT'`) and removed `viewport-fit=cover` from [`index.html`](index.html) so Android 15/16 (`targetSdk 36`) pads the WebView cleanly below the system status bar and above the navigation bar, preventing the top bar from covering Menu, Sync, Language, and Logout buttons; also added CSS safe-area fallback padding in [`Header.tsx`](src/components/layout/Header.tsx), [`Sidebar.tsx`](src/components/layout/Sidebar.tsx), and [`App.tsx`](src/App.tsx).
+- **Android Studio / Gradle AGP Compatibility (`AGP 9.0.0` & `compileSdk 36`)**:
+  - Downgraded Android Gradle Plugin from `9.4.1` to `9.0.0` in [`android/build.gradle`](android/build.gradle) and [`android/capacitor-cordova-android-plugins/build.gradle`](android/capacitor-cordova-android-plugins/build.gradle), aligned [`android/variables.gradle`](android/variables.gradle) to `compileSdkVersion = 36` / `targetSdkVersion = 36` with AndroidX `core:1.17.0` / `activity:1.12.2` resolution rules, and added [`scripts/patch-android-agp.mjs`](scripts/patch-android-agp.mjs) to `npm run cap:sync` so Capacitor syncs preserve AGP `9.0.0`.
+
+### Added
+- **Capacitor Android Wrapper & Native Device Integrations**:
+  - Installed `@capacitor/core`, `@capacitor/cli`, `@capacitor/android`, `@capacitor/camera`, `@capacitor/share`, `@capacitor/network`, and `@capacitor/filesystem`, created [`capacitor.config.ts`](capacitor.config.ts) (`webDir: "dist"` preserving Cloudflare Pages [`wrangler.jsonc`](wrangler.jsonc) web builds), scaffolded [`android/`](android/), updated [`.gitignore`](.gitignore) for Gradle/APK artifacts, and added `cap:sync` / `cap:open` scripts in [`package.json`](package.json).
+  - Updated [`pdfShare.ts`](src/utils/pdfShare.ts) to save generated PDFs to `Directory.Cache` via `@capacitor/filesystem` and open the native Android share sheet via `@capacitor/share` when running inside Capacitor native Android (for 1-tap WhatsApp attachment), while retaining Web Share / download fallback on browsers.
+  - Wired `@capacitor/network` inside [`syncQueue.ts`](src/utils/syncQueue.ts) (`createNetworkFlushMonitor`, `describeSyncStatus`) and [`App.tsx`](src/App.tsx) to track live online/offline state, emit reactive queue updates (`SYNC_QUEUE_UPDATED_EVENT`), enqueue offline cloud saves, and auto-flush queued mutations when connectivity returns; added [`nativeMedia.ts`](src/utils/nativeMedia.ts) for `@capacitor/camera` profile photo capture.
+- **Mobile Field Ergonomics (`360px–412px`), Bottom Bar & Offline Sync Badge**:
+  - Added [`MobileBottomNav.tsx`](src/components/layout/MobileBottomNav.tsx) on mobile viewports (`md:hidden`) for the 4 primary actions (**Home**, **Quote**, **Invoices**, **Customers**) with `viewport-fit=cover` safe-area support in [`index.html`](index.html), updated [`Sidebar.tsx`](src/components/layout/Sidebar.tsx) with a slide-over mobile drawer, and removed desktop left-rail offsets on narrow screens in [`App.tsx`](src/App.tsx).
+  - Updated [`Header.tsx`](src/components/layout/Header.tsx) with a responsive mobile search toggle and live offline sync status pill (`Offline — N quotes queued`, `Syncing (N)...`, or `Synced`), added `inputMode="decimal"` to numeric dimension/rate/amount inputs across [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx), [`LivePricingCard.tsx`](src/components/quotation/LivePricingCard.tsx), [`QuotationTable.tsx`](src/components/quotation/QuotationTable.tsx), [`SummaryBar.tsx`](src/components/quotation/SummaryBar.tsx), [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), and [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), and added [`tests/unit/mobileAndSync.test.ts`](tests/unit/mobileAndSync.test.ts).
+
+---
+
 ## [2026-12-22]
 
 ### Added

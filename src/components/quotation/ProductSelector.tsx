@@ -48,7 +48,7 @@ export const ProductSelector: React.FC<ProductSelectorProps> = ({
         </div>
 
         {/* Category Tabs */}
-        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200/60">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200/60 w-full sm:w-auto">
           {categories.map((cat) => (
             <button
               key={cat.id}

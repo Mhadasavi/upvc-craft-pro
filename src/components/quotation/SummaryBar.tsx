@@ -126,7 +126,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
   const { taxableSubtotal, totalGst: gstAmount, cgstTotal, sgstTotal, igstTotal, roundOff, grandTotal } = taxSnap;
 
   return (
-    <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-6 flex flex-col gap-5 mt-3">
+    <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 sm:p-6 flex flex-col gap-5 mt-3">
       {/* Card Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
         <div className="flex items-center gap-2.5">
@@ -322,6 +322,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
                 </select>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
                   step="any"
                   placeholder="0"
@@ -411,12 +412,12 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           </span>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
           {onSaveQuotation && (
             <button
               onClick={onSaveQuotation}
               disabled={!hasItems}
-              className={`h-10 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs ${
+              className={`h-11 sm:h-10 px-3 sm:px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs ${
                 hasItems
                   ? 'bg-slate-900 hover:bg-slate-800 text-white active:scale-95 cursor-pointer'
                   : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
@@ -431,7 +432,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           <button
             onClick={onSavePdf}
             disabled={!hasItems}
-            className={`h-10 px-4 rounded-xl border text-xs font-bold flex items-center gap-2 transition-colors shadow-2xs ${
+            className={`h-11 sm:h-10 px-3 sm:px-4 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors shadow-2xs ${
               hasItems
                 ? 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 cursor-pointer'
                 : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
@@ -445,7 +446,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           <button
             onClick={onSendWhatsApp}
             disabled={!hasItems}
-            className={`h-10 px-4 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs ${
+            className={`h-11 sm:h-10 px-3 sm:px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs ${
               hasItems
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95 cursor-pointer'
                 : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
@@ -459,7 +460,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           <button
             onClick={() => onFinalizeInvoice()}
             disabled={!hasItems}
-            className={`h-10 px-5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-md ${
+            className={`h-11 sm:h-10 px-4 sm:px-5 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-md ${
               hasItems
                 ? 'bg-blue-600 hover:bg-blue-700 text-white active:scale-95 cursor-pointer'
                 : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'

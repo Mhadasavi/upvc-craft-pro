@@ -80,4 +80,15 @@ test('SQL migrations enforce RLS on all tenant/vault tables and revoke client ac
   assert.match(m3, /expense_entries/);
   assert.match(m3, /bank_transactions/);
   assert.match(m3, /length\(trim\(p_token\)\) < 24/);
+
+  const m4 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612230004_quote_signatures_photos_and_crm_leads.sql'),
+    'utf8'
+  );
+  assert.match(m4, /CREATE TABLE IF NOT EXISTS public\.crm_leads/);
+  assert.match(m4, /ALTER TABLE public\.crm_leads ENABLE ROW LEVEL SECURITY/);
+  assert.match(m4, /CREATE POLICY "crm_leads_select_org" ON public\.crm_leads/);
+  assert.match(m4, /REVOKE ALL ON public\.crm_leads FROM PUBLIC, anon/);
+  assert.match(m4, /jsonb_array_length\(p_site_photos\) > 3/);
+  assert.match(m4, /length\(trim\(p_token\)\) < 24/);
 });

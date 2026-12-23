@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   NOTES: 'upvc_craft_notes',
   AUDIT_LOGS: 'upvc_craft_audit_logs',
   CUSTOMERS: 'upvc_craft_customers',
+  LEADS: 'upvc_craft_leads',
   PROFILE: 'upvc_craft_profile',
   SETTINGS: 'upvc_craft_settings',
   RATE_SHEET: 'upvc_craft_rates',
