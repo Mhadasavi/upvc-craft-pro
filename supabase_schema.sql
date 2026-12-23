@@ -528,6 +528,225 @@ DROP POLICY IF EXISTS "Tenant isolation customer_receipts" ON public.customer_re
 CREATE POLICY "Tenant isolation customer_receipts" ON public.customer_receipts FOR ALL
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
+-- 15. Quotation Portal Signatures, Site Reference Photos & CRM Leads (Sprint 3)
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS share_token TEXT;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS revision_number INT NOT NULL DEFAULT 1;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS revisions JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS approved_by_name TEXT;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS customer_signature_url TEXT;
+ALTER TABLE public.quotations ADD COLUMN IF NOT EXISTS site_photos JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_quotations_share_token
+  ON public.quotations(share_token)
+  WHERE share_token IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.get_public_quote_by_token(p_token TEXT)
+RETURNS JSONB AS $$
+DECLARE
+  v_quote public.quotations%ROWTYPE;
+  v_items JSONB;
+  v_profile JSONB;
+BEGIN
+  IF p_token IS NULL OR length(trim(p_token)) < 24 THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT * INTO v_quote
+  FROM public.quotations
+  WHERE share_token = trim(p_token)
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT COALESCE(jsonb_agg(row_to_json(qi) ORDER BY qi.item_number ASC), '[]'::jsonb)
+  INTO v_items
+  FROM public.quotation_items qi
+  WHERE qi.quotation_id = v_quote.id;
+
+  SELECT jsonb_build_object(
+    'shopName', bp.shop_name,
+    'tagline', bp.tagline,
+    'mobile', bp.mobile,
+    'email', bp.email,
+    'address', bp.address,
+    'city', bp.city,
+    'state', bp.state,
+    'gstin', bp.gstin,
+    'bankName', bp.bank_name,
+    'accountNo', bp.account_no,
+    'ifscCode', bp.ifsc_code,
+    'upiId', bp.upi_id,
+    'companyLogoUrl', bp.company_logo_url,
+    'termsAndConditions', bp.terms_and_conditions
+  ) INTO v_profile
+  FROM public.business_profile bp
+  WHERE bp.user_id = v_quote.user_id
+  LIMIT 1;
+
+  RETURN jsonb_build_object(
+    'id', v_quote.id,
+    'quoteNumber', v_quote.quote_number,
+    'date', v_quote.date,
+    'validUntil', v_quote.valid_until,
+    'status', v_quote.status,
+    'notes', v_quote.notes,
+    'deliveryTimeline', v_quote.delivery_timeline,
+    'paymentTerms', v_quote.payment_terms,
+    'extraCharges', v_quote.extra_charges,
+    'subtotal', v_quote.subtotal,
+    'gstAmount', v_quote.gst_amount,
+    'grandTotal', v_quote.grand_total,
+    'totalAreaSqFt', v_quote.total_area_sqft,
+    'revisionNumber', v_quote.revision_number,
+    'approvedAt', v_quote.approved_at,
+    'approvedByName', v_quote.approved_by_name,
+    'customerSignatureUrl', v_quote.customer_signature_url,
+    'sitePhotos', COALESCE(v_quote.site_photos, '[]'::jsonb),
+    'customer', v_quote.customer_snapshot,
+    'items', v_items,
+    'businessProfile', COALESCE(v_profile, '{}'::jsonb)
+  );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+DROP FUNCTION IF EXISTS public.approve_public_quote_by_token(TEXT, TEXT);
+
+CREATE OR REPLACE FUNCTION public.approve_public_quote_by_token(
+  p_token TEXT,
+  p_approver_name TEXT DEFAULT 'Customer',
+  p_signature_url TEXT DEFAULT NULL,
+  p_site_photos JSONB DEFAULT NULL
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_quote public.quotations%ROWTYPE;
+  v_clean_sig TEXT;
+  v_clean_photos JSONB;
+  v_approved_at TIMESTAMPTZ;
+  v_approver TEXT;
+BEGIN
+  IF p_token IS NULL OR length(trim(p_token)) < 24 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Invalid approval token');
+  END IF;
+
+  v_clean_sig := NULLIF(trim(COALESCE(p_signature_url, '')), '');
+  IF v_clean_sig IS NOT NULL THEN
+    IF length(v_clean_sig) > 500000 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'Signature image exceeds maximum size limit');
+    END IF;
+    IF NOT (v_clean_sig ~ '^data:image/(png|jpeg|webp);base64,' OR v_clean_sig ~ '^https://') THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'Invalid signature format');
+    END IF;
+  END IF;
+
+  IF p_site_photos IS NOT NULL THEN
+    IF jsonb_typeof(p_site_photos) <> 'array' OR jsonb_array_length(p_site_photos) > 3 THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'Maximum 3 site-reference photos allowed per quotation');
+    END IF;
+    v_clean_photos := p_site_photos;
+  END IF;
+
+  SELECT * INTO v_quote
+  FROM public.quotations
+  WHERE share_token = trim(p_token)
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Quotation not found');
+  END IF;
+
+  IF v_quote.status = 'invoiced' THEN
+    RETURN jsonb_build_object(
+      'ok', true,
+      'status', 'invoiced',
+      'alreadyApproved', true,
+      'approvedAt', v_quote.approved_at,
+      'approvedByName', v_quote.approved_by_name,
+      'customerSignatureUrl', v_quote.customer_signature_url,
+      'sitePhotos', COALESCE(v_quote.site_photos, '[]'::jsonb)
+    );
+  END IF;
+
+  v_approved_at := COALESCE(v_quote.approved_at, now());
+  v_approver := COALESCE(NULLIF(trim(p_approver_name), ''), 'Customer');
+
+  UPDATE public.quotations
+  SET
+    status = 'confirmed',
+    approved_at = v_approved_at,
+    approved_by_name = v_approver,
+    customer_signature_url = COALESCE(v_clean_sig, customer_signature_url),
+    site_photos = COALESCE(v_clean_photos, site_photos)
+  WHERE id = v_quote.id;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'status', 'confirmed',
+    'quoteNumber', v_quote.quote_number,
+    'approvedAt', v_approved_at,
+    'approvedByName', v_approver,
+    'customerSignatureUrl', COALESCE(v_clean_sig, v_quote.customer_signature_url),
+    'sitePhotos', COALESCE(v_clean_photos, v_quote.site_photos, '[]'::jsonb)
+  );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+CREATE OR REPLACE FUNCTION public.attach_public_quote_photos_by_token(
+  p_token TEXT,
+  p_site_photos JSONB
+)
+RETURNS JSONB AS $$
+DECLARE
+  v_quote public.quotations%ROWTYPE;
+BEGIN
+  IF p_token IS NULL OR length(trim(p_token)) < 24 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Invalid portal token');
+  END IF;
+  IF p_site_photos IS NULL OR jsonb_typeof(p_site_photos) <> 'array' OR jsonb_array_length(p_site_photos) > 3 THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Maximum 3 site-reference photos allowed per quotation');
+  END IF;
+  SELECT * INTO v_quote FROM public.quotations WHERE share_token = trim(p_token) LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Quotation not found');
+  END IF;
+  UPDATE public.quotations SET site_photos = p_site_photos WHERE id = v_quote.id;
+  RETURN jsonb_build_object('ok', true, 'sitePhotos', p_site_photos);
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+REVOKE ALL ON FUNCTION public.get_public_quote_by_token(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_public_quote_by_token(TEXT) TO anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.approve_public_quote_by_token(TEXT, TEXT, TEXT, JSONB) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.approve_public_quote_by_token(TEXT, TEXT, TEXT, JSONB) TO anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.attach_public_quote_photos_by_token(TEXT, JSONB) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.attach_public_quote_photos_by_token(TEXT, JSONB) TO anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS public.crm_leads (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE DEFAULT auth.uid(),
+  customer_name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  site_area TEXT NOT NULL DEFAULT '',
+  estimated_sq_ft NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  stage TEXT NOT NULL CHECK (stage IN ('New Enquiry', 'Site Measured', 'Quote Sent', 'Follow-Up Due', 'Won', 'Lost')) DEFAULT 'New Enquiry',
+  next_follow_up_date TEXT NOT NULL,
+  notes TEXT,
+  linked_customer_id TEXT,
+  linked_quote_id TEXT,
+  last_contacted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+
+ALTER TABLE public.crm_leads ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Tenant isolation crm_leads" ON public.crm_leads;
+CREATE POLICY "Tenant isolation crm_leads" ON public.crm_leads FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
 -- Ensure authenticated & anon roles can access public schema tables (protected by RLS)
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;

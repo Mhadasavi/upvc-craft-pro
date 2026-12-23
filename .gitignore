@@ -22,3 +22,17 @@ supabase/.branches/
 .idea/
 .vscode/
 
+# Capacitor / Android native build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/local.properties
+android/captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+

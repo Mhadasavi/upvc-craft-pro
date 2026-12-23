@@ -114,6 +114,7 @@ export const LivePricingCard: React.FC<LivePricingCardProps> = ({
               <span className="font-mono text-slate-400 font-bold mr-1">₹</span>
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 step="any"
                 value={customRatePerSqFt}
@@ -147,6 +148,7 @@ export const LivePricingCard: React.FC<LivePricingCardProps> = ({
               <span className="font-mono text-slate-400 font-bold mr-1">₹</span>
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 step="any"
                 value={fixedUnitPrice}

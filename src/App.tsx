@@ -6,6 +6,7 @@ import {
   BankTransaction,
   BusinessProfile,
   CreditDebitNote,
+  CrmLead,
   Customer,
   CustomerReceipt,
   DeliveryChallan,
@@ -32,6 +33,7 @@ import {
   DEFAULT_PROFILE_BRANDS,
   INITIAL_APP_SETTINGS,
   INITIAL_BUSINESS_PROFILE,
+  INITIAL_CRM_LEADS,
   INITIAL_CUSTOMERS,
   INITIAL_INVOICES,
   INITIAL_QUOTATIONS_LIST,
@@ -49,7 +51,14 @@ import {
   getNextInvoiceNumber,
   calculateValidUntilDate,
 } from './utils/calculations';
-import { clearSyncMutation, enqueueSyncMutation, loadPendingSyncQueue } from './utils/syncQueue';
+import {
+  clearSyncMutation,
+  createNetworkFlushMonitor,
+  enqueueSyncMutation,
+  loadPendingSyncQueue,
+  PendingSyncMutation,
+  SYNC_QUEUE_UPDATED_EVENT,
+} from './utils/syncQueue';
 import { generateQuotationPrintHtml } from './utils/printDocument';
 import { resolvePlaceOfSupply } from './utils/gstLookup';
 import { sharePdfDocumentViaWhatsApp } from './utils/pdfShare';
@@ -71,6 +80,7 @@ import {
   dbDeleteExpense,
   dbDeleteInvoice,
   dbDeleteJob,
+  dbDeleteLead,
   dbDeleteNote,
   dbDeletePurchase,
   dbDeleteQuotation,
@@ -85,6 +95,7 @@ import {
   dbFetchExpenses,
   dbFetchInvoices,
   dbFetchJobs,
+  dbFetchLeads,
   dbFetchNotes,
   dbFetchPurchases,
   dbFetchQuotations,
@@ -103,6 +114,7 @@ import {
   dbSaveExpense,
   dbSaveInvoice,
   dbSaveJob,
+  dbSaveLead,
   dbSaveNote,
   dbSavePurchase,
   dbSaveQuotation,
@@ -119,6 +131,7 @@ import { PublicQuoteView } from './components/views/PublicQuoteView';
 import { WorkspaceModeModal } from './components/modals/WorkspaceModeModal';
 import { NavTab, Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { NewQuotationBuilder } from './components/views/NewQuotationBuilder';
 import { DashboardView } from './components/views/DashboardView';
 import { QuotationsView } from './components/views/QuotationsView';
@@ -166,6 +179,7 @@ interface AuthenticatedWorkspaceProps {
   onSignOut: () => Promise<void>;
   profileSyncWarning?: string | null;
   onRefreshProfile?: () => Promise<void>;
+  onOpenQuotePortal?: (token: string) => void;
 }
 
 const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
@@ -173,6 +187,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   onSignOut,
   profileSyncWarning,
   onRefreshProfile,
+  onOpenQuotePortal,
 }) => {
   // Synchronously bind active user scope before loading any initial state from storage
   setActiveStorageUser(user.id);
@@ -198,6 +213,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [settingsInitialTab, setSettingsInitialTab] = useState<'quotation' | 'invoice' | 'product' | 'customer' | 'shop'>('quotation');
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [pendingSyncQueue, setPendingSyncQueue] = useState<PendingSyncMutation[]>(() =>
+    loadPendingSyncQueue(user.id)
+  );
+  const [isSyncingQueue, setIsSyncingQueue] = useState(false);
 
   // Sidebar Collapse state (persisted to localStorage)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -248,6 +271,12 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     loadFromStorage(
       getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id),
       isDemoUser ? INITIAL_CUSTOMERS : []
+    )
+  );
+  const [leads, setLeads] = useState<CrmLead[]>(() =>
+    loadFromStorage(
+      getScopedKey(STORAGE_KEYS.LEADS, user.id),
+      isDemoUser ? INITIAL_CRM_LEADS : []
     )
   );
   const [currentCustomer, setCurrentCustomer] = useState<Customer>(() => ({
@@ -374,6 +403,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         cloudServiceTickets,
         cloudExpenses,
         cloudBankTxns,
+        cloudLeads,
       ] = await Promise.all([
         dbFetchAppSettings(user.id, user.orgId),
         dbFetchRateSheet(user.id, user.orgId),
@@ -392,6 +422,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         dbFetchServiceTickets(user.id, user.orgId),
         dbFetchExpenses(user.id, user.orgId),
         dbFetchBankTxns(user.id, user.orgId),
+        dbFetchLeads(user.id, user.orgId),
       ]);
 
       if (!active) return;
@@ -460,6 +491,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (cloudServiceTickets !== null) setServiceTickets(cloudServiceTickets);
       if (cloudExpenses !== null) setExpenses(cloudExpenses);
       if (cloudBankTxns !== null) setBankTransactions(cloudBankTxns);
+      if (cloudLeads !== null) setLeads(cloudLeads);
     })();
 
     return () => {
@@ -470,12 +502,24 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
   }, [useCloud, user.id, user.orgId, cloudHydrateTrigger]);
 
-  // Flush queued offline mutations when cloud sync is online
+  // Keep pending sync queue reactive when mutations are enqueued/cleared
   useEffect(() => {
+    setPendingSyncQueue(loadPendingSyncQueue(user.id));
+    const onQueueUpdate = () => {
+      setPendingSyncQueue(loadPendingSyncQueue(user.id));
+    };
+    window.addEventListener(SYNC_QUEUE_UPDATED_EVENT, onQueueUpdate);
+    return () => window.removeEventListener(SYNC_QUEUE_UPDATED_EVENT, onQueueUpdate);
+  }, [user.id]);
+
+  // Flush queued offline mutations via Capacitor Network (Android/iOS) & Web online events
+  const flushQueueRef = useRef<() => Promise<void>>(async () => {});
+  flushQueueRef.current = async () => {
     if (!useCloud) return;
-    const flushQueue = async () => {
-      const pending = loadPendingSyncQueue(user.id);
-      if (pending.length === 0) return;
+    const pending = loadPendingSyncQueue(user.id);
+    if (pending.length === 0) return;
+    setIsSyncingQueue(true);
+    try {
       for (const m of pending) {
         let ok = false;
         if (m.entity === 'quotation') {
@@ -496,15 +540,48 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         } else if (m.entity === 'expense') {
           const exp = expenses.find((x) => x.id === m.payloadId);
           ok = exp ? await dbSaveExpense(user.id, exp) : true;
+        } else if (m.entity === 'lead') {
+          const ld = leads.find((x) => x.id === m.payloadId);
+          ok = ld ? await dbSaveLead(user.id, ld) : true;
         }
         if (ok) clearSyncMutation(m.entity, m.payloadId, user.id);
       }
-    };
-    void flushQueue();
-    const onOnline = () => void flushQueue();
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [useCloud, user.id, quotations, invoices, customers, challans, jobs, expenses, appSettings.invoice.defaultGstRate]);
+    } finally {
+      setPendingSyncQueue(loadPendingSyncQueue(user.id));
+      setIsSyncingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    const stopNetworkMonitor = createNetworkFlushMonitor(
+      (connected) => setIsOnline(connected),
+      () => flushQueueRef.current()
+    );
+    return () => stopNetworkMonitor();
+  }, [useCloud, user.id]);
+
+  useEffect(() => {
+    if (useCloud && isOnline && pendingSyncQueue.length > 0 && !isSyncingQueue) {
+      void flushQueueRef.current();
+    }
+  }, [useCloud, isOnline, quotations, invoices, customers, leads, challans, jobs, expenses]);
+
+  const persistEntityToCloud = async (
+    entity: 'quotation' | 'invoice' | 'customer' | 'lead' | 'challan' | 'job' | 'expense',
+    payloadId: string,
+    saveFn: () => Promise<boolean>
+  ): Promise<boolean> => {
+    if (!useCloud) return true;
+    if (!isOnline) {
+      enqueueSyncMutation(entity, payloadId, user.id);
+      return false;
+    }
+    const ok = await saveFn();
+    if (!ok) {
+      enqueueSyncMutation(entity, payloadId, user.id);
+    }
+    return ok;
+  };
 
   // Auto-sync collections to user-scoped localStorage cache
   useEffect(() => {
@@ -566,6 +643,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), customers);
   }, [customers, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.LEADS, user.id), leads);
+  }, [leads, user.id]);
 
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), businessProfile);
@@ -700,7 +781,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     applyRoundOff = false,
     targetRoundOff?: number,
     discountType?: import('./types').DiscountType,
-    discountValue?: number
+    discountValue?: number,
+    approvalMeta?: {
+      approvedAt?: string;
+      approvedByName?: string;
+      customerSignatureUrl?: string;
+      sitePhotos?: import('./types').QuotationSitePhoto[];
+    }
   ) => {
     const { grandTotal } = computeQuotationTotals(
       {
@@ -748,6 +835,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           hsnCode: appSettings.invoice.hsnCode,
           applyRoundOff,
           roundOff: targetRoundOff,
+          ...(approvalMeta || {}),
         },
         targetNotes
       );
@@ -811,7 +899,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       Boolean(quote.autoRoundOff),
       quote.roundOff,
       quote.discountType,
-      quote.discountValue
+      quote.discountValue,
+      {
+        approvedAt: quote.approvedAt,
+        approvedByName: quote.approvedByName,
+        customerSignatureUrl: quote.customerSignatureUrl,
+        sitePhotos: quote.sitePhotos,
+      }
     );
   };
 
@@ -985,7 +1079,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       newInv.status === 'draft' ? 'Saved Draft' : 'Issued Document',
       `${newInv.documentType || 'tax_invoice'} • ₹${newInv.totalAmount.toLocaleString('en-IN')}`
     );
-    if (useCloud) dbSaveInvoice(user.id, newInv);
+    void persistEntityToCloud('invoice', newInv.id, () => dbSaveInvoice(user.id, newInv));
     setActiveTab('invoices');
     showToast(
       newInv.status === 'draft'
@@ -1009,7 +1103,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             status: newStatus,
             payments: [...inv.payments, payment],
           };
-          if (useCloud) dbSaveInvoice(user.id, updated);
+          void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
           return updated;
         }
         return inv;
@@ -1051,7 +1145,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             status: newStatus,
             payments: [...inv.payments, payment],
           };
-          if (useCloud) dbSaveInvoice(user.id, updated);
+          void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
           return updated;
         })
       );
@@ -1082,7 +1176,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             status: newStatus,
             payments: updatedPayments,
           };
-          if (useCloud) dbSaveInvoice(user.id, updated);
+          void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
           return updated;
         }
         return inv;
@@ -1102,7 +1196,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const handleUpdateInvoice = (updated: Invoice) => {
     setInvoices((prev) => prev.map((inv) => (inv.id === updated.id ? updated : inv)));
     appendAuditLog('invoice', updated.id, updated.invoiceNumber, 'Updated Invoice', `Status: ${updated.status} • Total: ₹${updated.totalAmount.toLocaleString('en-IN')}`);
-    if (useCloud) dbSaveInvoice(user.id, updated);
+    void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
     setEditingInvoice(null);
     setActiveTab('invoices');
     showToast(`Invoice ${updated.invoiceNumber} updated successfully!`);
@@ -1122,7 +1216,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           cancelReason: cleanReason,
           balanceDue: 0,
         };
-        if (useCloud) dbSaveInvoice(user.id, updated);
+        void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
         appendAuditLog('invoice', inv.id, inv.invoiceNumber, 'Cancelled Invoice', cleanReason);
         return updated;
       })
@@ -1153,7 +1247,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           balanceDue: nextBal,
           status: nextStatus,
         };
-        if (useCloud) dbSaveInvoice(user.id, updated);
+        void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
         return updated;
       })
     );
@@ -1309,7 +1403,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   const handleAddNewCustomer = (cust: Customer) => {
     setCustomers((prev) => [cust, ...prev]);
-    if (useCloud) dbSaveCustomer(user.id, cust);
+    void persistEntityToCloud('customer', cust.id, () => dbSaveCustomer(user.id, cust));
     showToast(`Customer ${cust.name} added to records!`);
   };
 
@@ -1318,7 +1412,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     if (currentCustomer.id === updatedCustomer.id) {
       setCurrentCustomer(updatedCustomer);
     }
-    if (useCloud) dbSaveCustomer(user.id, updatedCustomer);
+    void persistEntityToCloud('customer', updatedCustomer.id, () => dbSaveCustomer(user.id, updatedCustomer));
     // Sync customer updates across quotations and invoices
     setQuotations((prev) =>
       prev.map((q) => (q.customer.id === updatedCustomer.id ? { ...q, customer: updatedCustomer } : q))
@@ -1336,6 +1430,53 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     }
     if (useCloud) dbDeleteCustomer(user.id, customerId);
     showToast('Customer record deleted.');
+  };
+
+  const handleAddLead = (lead: CrmLead) => {
+    setLeads((prev) => [lead, ...prev]);
+    void persistEntityToCloud('lead', lead.id, () => dbSaveLead(user.id, lead));
+    showToast(`Lead ${lead.customerName} added to pipeline!`);
+  };
+
+  const handleUpdateLead = (updatedLead: CrmLead) => {
+    setLeads((prev) => prev.map((l) => (l.id === updatedLead.id ? updatedLead : l)));
+    void persistEntityToCloud('lead', updatedLead.id, () => dbSaveLead(user.id, updatedLead));
+  };
+
+  const handleDeleteLead = (leadId: string) => {
+    setLeads((prev) => prev.filter((l) => l.id !== leadId));
+    if (useCloud) void dbDeleteLead(leadId);
+    showToast('Lead removed from pipeline.');
+  };
+
+  const handleStartQuoteForLead = (lead: CrmLead) => {
+    const cleanPhone = lead.phone.replace(/[^0-9]/g, '').slice(-10);
+    let cust = customers.find(
+      (c) =>
+        (lead.linkedCustomerId && c.id === lead.linkedCustomerId) ||
+        (cleanPhone.length >= 10 && c.mobile.replace(/[^0-9]/g, '').endsWith(cleanPhone))
+    );
+    if (!cust) {
+      cust = {
+        id: `cust-${Date.now()}`,
+        name: lead.customerName,
+        mobile: lead.phone,
+        address: lead.siteArea || 'Site Address',
+        city: appSettings.customer.defaultCity || '',
+        state: appSettings.customer.defaultState || undefined,
+      };
+      setCustomers((prev) => [cust!, ...prev]);
+      void persistEntityToCloud('customer', cust.id, () => dbSaveCustomer(user.id, cust!));
+    }
+    const nextLead: CrmLead = {
+      ...lead,
+      linkedCustomerId: cust.id,
+      stage: lead.stage === 'New Enquiry' ? 'Site Measured' : lead.stage,
+    };
+    handleUpdateLead(nextLead);
+    setCurrentCustomer(cust);
+    setActiveTab('new-quotation');
+    showToast(`Started quotation for lead ${lead.customerName}!`);
   };
 
   // Save active quotation to registry
@@ -1560,12 +1701,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         onToggleTheme={handleToggleTheme}
         isAdmin={user.role === 'super_admin'}
         workspaceMode={workspaceMode}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      {/* Main Workspace Frame (offset dynamic for collapsed vs expanded sidebar) */}
+      {/* Main Workspace Frame (offset dynamic for collapsed vs expanded sidebar on md+) */}
       <div
         className={`${
-          isSidebarCollapsed ? 'pl-16' : 'pl-64'
+          isSidebarCollapsed ? 'md:pl-16' : 'md:pl-64'
         } transition-all duration-300 ease-in-out flex flex-col min-h-screen bg-[#f8f9ff] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100`}
       >
         {/* Persistent Top Header */}
@@ -1594,10 +1737,15 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           userRole={user.role}
           onSignOut={onSignOut}
           workspaceMode={workspaceMode}
+          isOnline={isOnline}
+          pendingSyncQueue={pendingSyncQueue}
+          isSyncing={isSyncingQueue}
+          onRetrySync={() => void flushQueueRef.current()}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         {/* View Routing */}
-        <main className="pt-16 flex-1 flex flex-col">
+        <main className="pt-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-20 md:pb-6 flex-1 flex flex-col">
           {profileSyncWarning && (
             <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
               <span>
@@ -1778,6 +1926,23 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                     : 'Local portal link copied (same browser only; connect Supabase Cloud for external customer access).'
                 );
               }}
+              onOpenSharePortal={async (q) => {
+                const token = q.shareToken || `${q.id}-${crypto.randomUUID().replace(/-/g, '')}`;
+                if (!q.shareToken) {
+                  const updated: Quotation = { ...q, shareToken: token, status: q.status === 'draft' ? 'sent' : q.status };
+                  const nextList = quotations.map((x) => (x.id === q.id ? updated : x));
+                  setQuotations(nextList);
+                  saveToStorage(getScopedKey(STORAGE_KEYS.QUOTATIONS, user.id), nextList);
+                  if (useCloud) {
+                    await dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
+                  }
+                }
+                if (onOpenQuotePortal) {
+                  onOpenQuotePortal(token);
+                } else {
+                  window.location.href = `${window.location.origin}/?quoteToken=${encodeURIComponent(token)}`;
+                }
+              }}
               onConvertToInvoice={(q) => {
                 handleFinalizeInvoice(q);
               }}
@@ -1787,13 +1952,19 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           {activeTab === 'customers' && (
             <CustomersView
               customers={customers}
+              leads={leads}
+              shopName={businessProfile.shopName}
               searchQuery={searchQuery}
               quotations={quotations}
-          gstRate={appSettings.invoice.defaultGstRate}
+              gstRate={appSettings.invoice.defaultGstRate}
               invoices={invoices}
               onAddNewCustomer={handleAddNewCustomer}
               onUpdateCustomer={handleUpdateCustomer}
               onDeleteCustomer={handleDeleteCustomer}
+              onAddLead={handleAddLead}
+              onUpdateLead={handleUpdateLead}
+              onDeleteLead={handleDeleteLead}
+              onStartQuoteForLead={handleStartQuoteForLead}
               onOpenQuote={handleOpenQuoteFromSearch}
               onOpenInvoice={handleOpenInvoiceFromSearch}
               onSelectCustomerForQuote={(c) => {
@@ -2109,6 +2280,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             <AdminPanelView currentUser={user} onNotify={showToast} />
           )}
         </main>
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          workspaceMode={workspaceMode}
+        />
       </div>
 
       {/* Directory Print Modal */}
@@ -2132,6 +2308,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           gstRate={appSettings.invoice.defaultGstRate}
           hsnCode={appSettings.invoice.hsnCode}
           initialAutoRoundOff={Boolean(quoteToPrint.autoRoundOff)}
+          approvedAt={quoteToPrint.approvedAt}
+          approvedByName={quoteToPrint.approvedByName}
+          customerSignatureUrl={quoteToPrint.customerSignatureUrl}
+          sitePhotos={quoteToPrint.sitePhotos}
         />
       )}
 
@@ -2145,7 +2325,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   );
 };
 
-function AuthGate() {
+function AuthGate({ onOpenQuotePortal }: { onOpenQuotePortal: (token: string) => void }) {
   const { user, loading, signOut, profileSyncWarning, refreshUserProfile } = useAuth();
 
   if (loading) {
@@ -2178,6 +2358,7 @@ function AuthGate() {
       onSignOut={signOut}
       profileSyncWarning={profileSyncWarning}
       onRefreshProfile={refreshUserProfile}
+      onOpenQuotePortal={onOpenQuotePortal}
     />
   );
 }
@@ -2206,7 +2387,15 @@ export default function App() {
   return (
     <AuthProvider>
       <LanguageProvider>
-        <AuthGate />
+        <AuthGate
+          onOpenQuotePortal={(token) => {
+            try {
+              const url = `${window.location.pathname}?quoteToken=${encodeURIComponent(token)}`;
+              window.history.replaceState({}, '', url);
+            } catch {}
+            setPortalToken(token);
+          }}
+        />
       </LanguageProvider>
     </AuthProvider>
   );

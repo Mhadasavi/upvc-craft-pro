@@ -230,6 +230,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                             <div className="inline-flex items-center border border-slate-200 rounded bg-white overflow-hidden">
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min="0"
                                 step="any"
                                 placeholder="Disc"
@@ -297,6 +298,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                             {inlineMode !== 'auto' && (
                               <input
                                 type="number"
+                                inputMode="decimal"
                                 min="0"
                                 step="any"
                                 value={inlineVal}

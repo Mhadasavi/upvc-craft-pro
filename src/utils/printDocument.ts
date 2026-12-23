@@ -1109,6 +1109,101 @@ export function generateInvoicePrintHtml(
   `;
 }
 
+function sanitizeEmbeddedImageSrc(url?: string): string | null {
+  const clean = (url || '').trim();
+  if (!clean) return null;
+  if (/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(clean)) return clean;
+  if (/^https:\/\//i.test(clean)) return clean;
+  return null;
+}
+
+function formatApprovalTimestampDisplay(iso?: string): string {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso);
+  return dt.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+function renderCustomerApprovalBlockHtml(options?: PrintOptions, fallbackLabel = 'Customer Acceptance Signature'): string {
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const sigSrc = sanitizeEmbeddedImageSrc(options?.customerSignatureUrl);
+  const hasApproval = Boolean(options?.approvedAt || sigSrc || options?.approvedByName);
+
+  if (!hasApproval) {
+    return `
+      <div>
+        <div>${esc(fallbackLabel)}</div>
+        <div style="margin-top: 26px; font-weight: 600;">Client Approval / Date</div>
+      </div>
+    `;
+  }
+
+  const formattedTime = formatApprovalTimestampDisplay(options?.approvedAt);
+  const signer = esc(options?.approvedByName || 'Customer');
+
+  return `
+    <div style="min-width: 210px;">
+      <div style="display: inline-block; font-size: 9px; font-weight: 800; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 4px; padding: 2px 6px; text-transform: uppercase; letter-spacing: 0.4px;">
+        Digitally Approved
+      </div>
+      ${
+        sigSrc
+          ? `<div style="margin-top: 6px; padding: 4px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; display: inline-block;"><img src="${sigSrc}" alt="Customer Signature" style="max-height: 48px; max-width: 180px; object-fit: contain; display: block;" /></div>`
+          : ''
+      }
+      <div style="margin-top: 4px; font-weight: 700; color: #0f172a; font-size: 10.5px;">Signed by: ${signer}</div>
+      ${
+        formattedTime
+          ? `<div style="font-family: monospace; font-size: 9.5px; color: #475569; margin-top: 1px;">Approved: ${esc(formattedTime)}</div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function renderSiteReferencePhotosHtml(options?: PrintOptions): string {
+  const photos = (options?.sitePhotos || []).slice(0, 3);
+  const validPhotos = photos
+    .map((p) => ({ ...p, safeSrc: sanitizeEmbeddedImageSrc(p.url) }))
+    .filter((p) => Boolean(p.safeSrc));
+  if (validPhotos.length === 0) return '';
+
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  return `
+    <div style="margin-top: 12px; margin-bottom: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px;">
+      <div style="font-size: 9.5px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 6px;">Site Reference Photos (${validPhotos.length})</div>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        ${validPhotos
+          .map(
+            (p, idx) => `
+          <div style="width: 120px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; padding: 4px;">
+            <img src="${p.safeSrc}" alt="${esc(p.caption || `Site Photo ${idx + 1}`)}" style="width: 110px; height: 74px; object-fit: cover; border-radius: 4px; display: block;" />
+            <div style="font-size: 9px; color: #475569; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${esc(p.caption || `Site Photo #${idx + 1}`)}</div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
 /**
  * Generates official printable HTML for a Quotation with multiple template choices
  */
@@ -1548,8 +1643,10 @@ export function generateQuotationPrintHtml(
         </div>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
-        <div>Customer Approval / Signature: __________________</div>
+      ${renderSiteReferencePhotosHtml(options)}
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
+        ${renderCustomerApprovalBlockHtml(options, 'Customer Approval / Signature')}
         <div class="text-right">For <strong>${profile.shopName}</strong>: Authorized Signatory</div>
       </div>
     </body>
@@ -1793,11 +1890,10 @@ export function generateQuotationPrintHtml(
         </div>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 26px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
-        <div>
-          <div>Client Proposal Acceptance</div>
-          <div style="margin-top: 26px; font-weight: 600;">Approval Signature / Date</div>
-        </div>
+      ${renderSiteReferencePhotosHtml(options)}
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+        ${renderCustomerApprovalBlockHtml(options, 'Client Proposal Acceptance')}
         <div class="text-right">
           <div>For <strong>${profile.shopName}</strong></div>
           <div style="margin-top: 26px; font-weight: 600;">Authorized Partner</div>
@@ -2050,11 +2146,10 @@ export function generateQuotationPrintHtml(
           : ''
       }
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 26px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
-        <div>
-          <div>Customer Acceptance Signature</div>
-          <div style="margin-top: 26px; font-weight: 600;">Client Approval / Date</div>
-        </div>
+      ${renderSiteReferencePhotosHtml(options)}
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+        ${renderCustomerApprovalBlockHtml(options, 'Customer Acceptance Signature')}
         <div class="text-right">
           <div>For <strong>${profile.shopName}</strong></div>
           <div style="margin-top: 26px; font-weight: 600;">Proprietor / Authorized Partner</div>

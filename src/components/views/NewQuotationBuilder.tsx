@@ -1663,7 +1663,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       {/* STEP 2: PRODUCT & PARAMETRIC CONFIGURATION STUDIO                          */}
       {/* ========================================================================= */}
       {currentStep === 2 && (
-        <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
+        <div className="max-w-[1520px] w-full mx-auto p-3 sm:p-6 flex flex-col gap-4 sm:gap-6">
           {/* Typology Visual Grid Selector */}
           <ProductSelector
             selectedTypologyId={typologyId}
@@ -1952,6 +1952,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                         <span className="font-mono text-xs text-slate-400">₹</span>
                         <input
                           type="number"
+                          inputMode="decimal"
                           min="0"
                           step="1"
                           value={charge.amount || ''}

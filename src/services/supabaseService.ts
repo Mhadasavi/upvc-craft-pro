@@ -8,6 +8,7 @@ import {
   BankTransaction,
   BusinessProfile,
   CreditDebitNote,
+  CrmLead,
   Customer,
   CustomerReceipt,
   DeliveryChallan,
@@ -20,6 +21,7 @@ import {
   PaymentRecord,
   PurchaseEntry,
   Quotation,
+  QuotationSitePhoto,
   QuotationStatus,
   RateSheetItem,
   RawMaterialStockItem,
@@ -311,6 +313,8 @@ export async function dbFetchQuotations(userId: string, orgId?: string): Promise
       revisions: Array.isArray(row.revisions) ? row.revisions : undefined,
       approvedAt: row.approved_at || undefined,
       approvedByName: row.approved_by_name || undefined,
+      customerSignatureUrl: row.customer_signature_url || undefined,
+      sitePhotos: Array.isArray(row.site_photos) ? row.site_photos : undefined,
       supplyNature: row.customer_snapshot?.__supplyNature || undefined,
       taxPricingMode: row.customer_snapshot?.__taxPricingMode || undefined,
       gstRate: row.customer_snapshot?.__gstRate !== undefined ? Number(row.customer_snapshot.__gstRate) : undefined,
@@ -376,6 +380,8 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
       ...(quote.shareToken ? { share_token: quote.shareToken } : {}),
       ...(quote.revisionNumber !== undefined ? { revision_number: quote.revisionNumber } : {}),
       ...(quote.revisions ? { revisions: quote.revisions } : {}),
+      ...(quote.customerSignatureUrl ? { customer_signature_url: quote.customerSignatureUrl } : {}),
+      ...(quote.sitePhotos ? { site_photos: quote.sitePhotos } : {}),
     };
     let { error: quoteErr } = await supabase.from('quotations').upsert({ ...baseQuoteRow, ...portalFields });
     if (quoteErr && (String(quoteErr.code || '') === '42703' || String(quoteErr.code || '') === 'PGRST204')) {
@@ -1649,8 +1655,18 @@ export async function dbFetchPublicQuoteByToken(token: string): Promise<any | nu
 
 export async function dbApprovePublicQuoteByToken(
   token: string,
-  approverName: string
-): Promise<{ ok: boolean; status?: string; error?: string }> {
+  approverName: string,
+  signatureUrl?: string | null,
+  sitePhotos?: QuotationSitePhoto[] | null
+): Promise<{
+  ok: boolean;
+  status?: string;
+  approvedAt?: string;
+  approvedByName?: string;
+  customerSignatureUrl?: string;
+  sitePhotos?: QuotationSitePhoto[];
+  error?: string;
+}> {
   if (!isSupabaseConfigured || !supabase || !token) {
     return { ok: false, error: 'Cloud portal connection unavailable.' };
   }
@@ -1658,11 +1674,32 @@ export async function dbApprovePublicQuoteByToken(
     const { data, error } = await supabase.rpc('approve_public_quote_by_token', {
       p_token: token,
       p_approver_name: approverName || 'Customer',
+      p_signature_url: signatureUrl || null,
+      p_site_photos: sitePhotos && sitePhotos.length > 0 ? sitePhotos : null,
     });
     if (error) return { ok: false, error: error.message };
     return data || { ok: false, error: 'Unexpected portal response' };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Approval failed' };
+  }
+}
+
+export async function dbAttachPublicQuotePhotosByToken(
+  token: string,
+  sitePhotos: QuotationSitePhoto[]
+): Promise<{ ok: boolean; sitePhotos?: QuotationSitePhoto[]; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || !token) {
+    return { ok: false, error: 'Cloud portal connection unavailable.' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('attach_public_quote_photos_by_token', {
+      p_token: token,
+      p_site_photos: sitePhotos.slice(0, 3),
+    });
+    if (error) return { ok: false, error: error.message };
+    return data || { ok: false, error: 'Unexpected portal response' };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Could not save site photos' };
   }
 }
 
@@ -2076,5 +2113,76 @@ export async function dbFetchBankTxns(userId: string, orgId?: string): Promise<B
     }));
   } catch {
     return null;
+  }
+}
+
+// ================= CRM LEAD PIPELINE =================
+
+export async function dbFetchLeads(userId: string, orgId?: string): Promise<CrmLead[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    let { data, error } = await applyOrgScope(
+      supabase.from('crm_leads').select('*').order('next_follow_up_date', { ascending: true }),
+      orgId
+    );
+    if (error && (String(error.code || '') === '42703' || String(error.code || '') === 'PGRST204')) {
+      const retry = await supabase
+        .from('crm_leads')
+        .select('*')
+        .eq('user_id', userId)
+        .order('next_follow_up_date', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      customerName: row.customer_name,
+      phone: row.phone,
+      siteArea: row.site_area || '',
+      estimatedSqFt: Number(row.estimated_sq_ft) || 0,
+      stage: row.stage || 'New Enquiry',
+      nextFollowUpDate: row.next_follow_up_date || '',
+      notes: row.notes || undefined,
+      linkedCustomerId: row.linked_customer_id || undefined,
+      linkedQuoteId: row.linked_quote_id || undefined,
+      lastContactedAt: row.last_contacted_at || undefined,
+      createdAt: row.created_at,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function dbSaveLead(userId: string, lead: CrmLead): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId || !lead.id) return false;
+  try {
+    const { error } = await supabase.from('crm_leads').upsert({
+      id: lead.id,
+      user_id: userId,
+      customer_name: lead.customerName,
+      phone: lead.phone,
+      site_area: lead.siteArea || '',
+      estimated_sq_ft: Number(lead.estimatedSqFt) || 0,
+      stage: lead.stage,
+      next_follow_up_date: lead.nextFollowUpDate,
+      notes: lead.notes || null,
+      linked_customer_id: lead.linkedCustomerId || null,
+      linked_quote_id: lead.linkedQuoteId || null,
+      last_contacted_at: lead.lastContactedAt || null,
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteLead(leadId: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !leadId) return false;
+  try {
+    const { error } = await supabase.from('crm_leads').delete().eq('id', leadId);
+    return !error;
+  } catch {
+    return false;
   }
 }

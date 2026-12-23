@@ -2317,6 +2317,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     <label className="text-[11px] text-slate-500 uppercase font-bold block mb-0.5">Distance (km)</label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min="1"
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-mono text-xs font-bold text-slate-800 bg-white"
                       value={eWayBillDistanceKm || ''}
@@ -2601,6 +2602,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <td className="py-2.5 px-1.5 text-center">
                           <input
                             type="number"
+                            inputMode="decimal"
                             min="1"
                             className="w-14 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs font-bold text-slate-800 text-center focus:outline-none"
                             value={item.quantity}
@@ -2610,6 +2612,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <td className="py-2.5 px-1.5 text-right">
                           <input
                             type="number"
+                            inputMode="decimal"
                             step="0.1"
                             min="0"
                             className="w-18 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
@@ -2620,6 +2623,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <td className="py-2.5 px-1.5 text-right">
                           <input
                             type="number"
+                            inputMode="decimal"
                             min="0"
                             className="w-18 h-7 px-1.5 rounded border border-slate-200 hover:border-slate-300 focus:border-blue-500 bg-white font-mono text-xs text-slate-800 text-right focus:outline-none"
                             value={item.ratePerSqFt}
@@ -2630,6 +2634,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                           <div className="flex items-center gap-1 justify-center">
                             <input
                               type="number"
+                              inputMode="decimal"
                               min="0"
                               step="0.1"
                               placeholder="0"
@@ -2811,6 +2816,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <div className="flex items-center gap-1 flex-wrap sm:flex-nowrap">
                     <input
                       type="number"
+                      inputMode="decimal"
                       step={newItemUnit === 'mm' || newItemUnit === 'soot' || newItemUnit === 'in-soot' ? '1' : '0.1'}
                       min="0"
                       placeholder={newItemUnit === 'in-soot' ? 'W (in)' : 'Width'}
@@ -2825,6 +2831,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     {newItemUnit === 'in-soot' && (
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="1"
                         min="0"
                         max={SOOT_PER_INCH - 1}
@@ -2842,6 +2849,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     <span className="text-slate-400 font-bold">×</span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step={newItemUnit === 'mm' || newItemUnit === 'soot' || newItemUnit === 'in-soot' ? '1' : '0.1'}
                       min="0"
                       placeholder={newItemUnit === 'in-soot' ? 'H (in)' : 'Height'}
@@ -2856,6 +2864,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     {newItemUnit === 'in-soot' && (
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="1"
                         min="0"
                         max={SOOT_PER_INCH - 1}
@@ -2877,6 +2886,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">Qty</label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="1"
                     placeholder="Qty"
                     className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
@@ -2909,6 +2919,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     {newItemPricingMode !== 'fixed_unit' && (
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.01"
                         min="0"
                         placeholder="Auto Sq.Ft"
@@ -2929,6 +2940,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     placeholder="Rate (₹)"
                     className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900"
@@ -3038,6 +3050,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <span className="absolute left-2.5 top-2 text-slate-400 font-bold">₹</span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
                     placeholder="Amount"
                     className="w-32 h-9 pl-6 pr-2.5 rounded-lg border border-amber-300 bg-white font-mono font-bold text-slate-900"
@@ -3089,6 +3102,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <span className="font-mono text-[11px] text-slate-400">₹</span>
                         <input
                           type="number"
+                          inputMode="decimal"
                           min="0"
                           className="w-20 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
                           value={charge.amount || ''}
@@ -3496,6 +3510,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <div className="flex items-center gap-1.5">
                     <input
                       type="number"
+                      inputMode="decimal"
                       min="0"
                       step="0.1"
                       placeholder="0"
@@ -3608,6 +3623,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Advance Amount (₹)</label>
                         <input
                           type="number"
+                          inputMode="decimal"
                           min="0"
                           step="0.01"
                           max={grandTotal}

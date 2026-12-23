@@ -8,6 +8,7 @@ import {
   QuotationItem,
   QuotationPrintTemplate,
   PrintOptions,
+  QuotationSitePhoto,
   SupplyNature,
 } from '../../types';
 import {
@@ -71,6 +72,10 @@ interface PrintQuoteModalProps {
   gstRate?: number;
   hsnCode?: string;
   initialAutoRoundOff?: boolean;
+  approvedAt?: string;
+  approvedByName?: string;
+  customerSignatureUrl?: string;
+  sitePhotos?: QuotationSitePhoto[];
   onConvertToInvoice?: () => void;
 }
 
@@ -125,6 +130,10 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   gstRate = 18,
   hsnCode = '39252000',
   initialAutoRoundOff = true,
+  approvedAt,
+  approvedByName,
+  customerSignatureUrl,
+  sitePhotos,
   onConvertToInvoice,
 }) => {
   const [selectedTemplate, setSelectedTemplate] = useState<QuotationPrintTemplate>(defaultTemplate);
@@ -226,6 +235,10 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     discountType,
     discountValue,
     supplyNature,
+    approvedAt,
+    approvedByName,
+    customerSignatureUrl,
+    sitePhotos,
   });
 
   const handlePrint = () => {

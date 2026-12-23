@@ -14,6 +14,7 @@ import {
   AlertCircle,
   GitBranch,
   Share2,
+  PenLine,
 } from 'lucide-react';
 
 interface QuotationsViewProps {
@@ -31,6 +32,7 @@ interface QuotationsViewProps {
   onDuplicateQuote?: (quote: Quotation) => void;
   onCreateRevision?: (quote: Quotation) => void;
   onCopyShareLink?: (quote: Quotation) => void;
+  onOpenSharePortal?: (quote: Quotation) => void;
 }
 
 export const QuotationsView: React.FC<QuotationsViewProps> = ({
@@ -48,6 +50,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   onDuplicateQuote,
   onCreateRevision,
   onCopyShareLink,
+  onOpenSharePortal,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
@@ -249,6 +252,22 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                             type="button"
                           >
                             <Share2 className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {/* Open In-App E-Signature & Site Photo Portal */}
+                        {onOpenSharePortal && (
+                          <button
+                            onClick={() => onOpenSharePortal(quote)}
+                            className="w-7 h-7 flex items-center justify-center text-purple-600 hover:text-purple-800 hover:bg-purple-50 rounded transition-colors cursor-pointer"
+                            title={
+                              quote.customerSignatureUrl
+                                ? 'View Digital Signature & Site Photos'
+                                : 'Open Approval Portal to Sign & Attach Site Photos'
+                            }
+                            type="button"
+                          >
+                            <PenLine className="w-4 h-4" />
                           </button>
                         )}
 
