@@ -58,9 +58,9 @@ jobs:
           if [ "$FN_CHOICE" = "all" ]; then
             for fn in gemini-ocr-extract razorpay-webhook eway-bill-proxy e-invoice-proxy gst-integration-config whatsapp-dispatch; do
               echo "Deploying $fn..."
-              supabase functions deploy "$fn" --project-ref "$TARGET_REF"
+              supabase functions deploy "$fn" --remote="$TARGET_REF" --yes
             done
           else
             echo "Deploying $FN_CHOICE..."
-            supabase functions deploy "$FN_CHOICE" --project-ref "$TARGET_REF"
+            supabase functions deploy "$FN_CHOICE" --remote="$TARGET_REF" --yes
           fi
