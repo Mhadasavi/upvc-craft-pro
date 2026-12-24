@@ -134,7 +134,7 @@ function buildOcrPrompt(documentKind: OcrDocumentKind): string {
   );
 }
 
-const DEFAULT_GEMINI_OCR_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+const DEFAULT_GEMINI_OCR_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest'];
 
 async function defaultGenerateWithGemini(params: {
   apiKey: string;
