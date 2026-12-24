@@ -25,6 +25,7 @@ import {
   WorkspaceMode,
 } from '../../types';
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   downloadNicEwayBillJson,
   generateEwayBillViaGsp,
@@ -161,9 +162,37 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   ).trim();
 
   // Step Wizard Navigation (Step 1: Buyer & Dispatch, Step 2: Items & Freight, Step 3: Tax & Finalize)
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(() => (initialInvoice ? 2 : 1));
+  const initialWizardStep: 1 | 2 | 3 = initialInvoice ? 2 : 1;
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(() => initialWizardStep);
+  const prevStepRef = useRef<1 | 2 | 3>(initialWizardStep);
+  const isPoppingStepRef = useRef(false);
+  const [stepHistory, setStepHistory] = useState<Array<1 | 2 | 3>>([]);
   const topInvoiceDateRef = useRef<HTMLInputElement>(null);
   const topDueDateRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+    if (isPoppingStepRef.current) {
+      isPoppingStepRef.current = false;
+      prevStepRef.current = currentStep;
+      return;
+    }
+    if (prevStepRef.current !== currentStep) {
+      const prev = prevStepRef.current;
+      setStepHistory((h) => [...h.filter((s) => s !== currentStep), prev]);
+      prevStepRef.current = currentStep;
+    }
+  }, [currentStep]);
+
+  useRegisterBackDismiss(stepHistory.length > 0, () => {
+    const prev = stepHistory[stepHistory.length - 1];
+    if (!prev) return;
+    isPoppingStepRef.current = true;
+    setStepHistory((h) => h.slice(0, -1));
+    setCurrentStep(prev);
+  });
 
   // Invoice Header
   const [invoiceNumber, setInvoiceNumber] = useState<string>(
@@ -1387,15 +1416,15 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </button>
         </div>
       )}
-      <div className="bg-slate-900 text-white px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+      <div className="bg-slate-900 text-white px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs border-b border-slate-800">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 flex-wrap">
             {isEditMode && (
-              <span className="font-mono text-[10px] text-amber-300 font-bold bg-amber-950/90 px-2 py-0.5 rounded border border-amber-700 uppercase tracking-wider">
+              <span className="font-mono text-[10px] text-amber-300 font-bold bg-amber-950/90 px-2 py-0.5 rounded border border-amber-700 uppercase tracking-wider whitespace-nowrap shrink-0">
                 Editing
               </span>
             )}
-            <span className="font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800">
+            <span className="font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800 whitespace-nowrap shrink-0">
               {invoiceNumber}
             </span>
             <span className="text-slate-300 font-medium hidden sm:inline">
@@ -1423,6 +1452,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             <input
               ref={topInvoiceDateRef}
               type="date"
+              aria-label="Invoice Date"
               value={dateStringToIso(invoiceDate)}
               onChange={(e) => setInvoiceDate(isoToDisplayDate(e.target.value))}
               onClick={(e) => {
@@ -1451,6 +1481,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             <input
               ref={topDueDateRef}
               type="date"
+              aria-label="Payment Due Date"
               value={dateStringToIso(dueDate)}
               onChange={(e) => setDueDate(e.target.value)}
               onClick={(e) => {
@@ -1473,7 +1504,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onNavigateToInvoices}
             className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
@@ -1511,7 +1542,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       </div>
 
       {/* 3-Step Workflow Stepper Strip */}
-      <div className="px-6 pt-5 pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
+      <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
         <div className="max-w-[1520px] w-full mx-auto flex flex-col gap-3">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {/* Step 1: Buyer & Dispatch Details */}

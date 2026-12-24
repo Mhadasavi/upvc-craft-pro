@@ -31,6 +31,16 @@ import {
   WorkspaceMode,
 } from './types';
 import { canCreateQuotation } from './utils/subscription';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
+import {
+  dismissTopOverlayIfAny,
+  evaluateDashboardExit,
+  pushTabToHistory,
+  replaceHistoryAfterCommit,
+  resolveBackTab,
+  useRegisterBackDismiss,
+} from './utils/backNavigation';
 import {
   DEFAULT_PROFILE_BRANDS,
   INITIAL_APP_SETTINGS,
@@ -214,6 +224,31 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   // Navigation State (defaults to 'dashboard' as main landing view)
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [tabHistory, setTabHistory] = useState<NavTab[]>([]);
+  const activeTabRef = useRef<NavTab>('dashboard');
+  const tabHistoryRef = useRef<NavTab[]>([]);
+  const lastBackPressRef = useRef<number>(0);
+  activeTabRef.current = activeTab;
+  tabHistoryRef.current = tabHistory;
+
+  const navigateToTab = (nextTab: NavTab) => {
+    const current = activeTabRef.current;
+    if (nextTab === current) return;
+    const nextHist = pushTabToHistory(tabHistoryRef.current, current, nextTab);
+    tabHistoryRef.current = nextHist;
+    activeTabRef.current = nextTab;
+    setTabHistory(nextHist);
+    setActiveTab(nextTab);
+  };
+
+  const commitAndNavigate = (targetTab: 'quotations' | 'invoices') => {
+    const nextHist = replaceHistoryAfterCommit(tabHistoryRef.current, targetTab);
+    tabHistoryRef.current = nextHist;
+    activeTabRef.current = targetTab;
+    setTabHistory(nextHist);
+    setActiveTab(targetTab);
+  };
+
   const [settingsInitialTab, setSettingsInitialTab] = useState<'quotation' | 'invoice' | 'product' | 'customer' | 'shop'>('quotation');
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1049,7 +1084,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     });
 
     setFocusedInvoiceId(newInvoice.id);
-    setActiveTab('invoices');
+    commitAndNavigate('invoices');
     showToast(`Invoice ${invNumber} generated successfully with ${gstRate}% GST!`);
   };
 
@@ -1088,7 +1123,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       `${newInv.documentType || 'tax_invoice'} • ₹${newInv.totalAmount.toLocaleString('en-IN')}`
     );
     void persistEntityToCloud('invoice', newInv.id, () => dbSaveInvoice(user.id, newInv));
-    setActiveTab('invoices');
+    commitAndNavigate('invoices');
     showToast(
       newInv.status === 'draft'
         ? `Draft ${newInv.invoiceNumber} saved!`
@@ -1196,7 +1231,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   // Open an existing invoice in full-screen Create/Edit Invoice wizard (Step 2)
   const handleStartEditInvoice = (invoice: Invoice) => {
     setEditingInvoice(invoice);
-    setActiveTab('create-invoice');
+    navigateToTab('create-invoice');
     showToast(`Editing Invoice ${invoice.invoiceNumber} (Step 2: Items & Charges)`);
   };
 
@@ -1206,7 +1241,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     appendAuditLog('invoice', updated.id, updated.invoiceNumber, 'Updated Invoice', `Status: ${updated.status} • Total: ₹${updated.totalAmount.toLocaleString('en-IN')}`);
     void persistEntityToCloud('invoice', updated.id, () => dbSaveInvoice(user.id, updated));
     setEditingInvoice(null);
-    setActiveTab('invoices');
+    commitAndNavigate('invoices');
     showToast(`Invoice ${updated.invoiceNumber} updated successfully!`);
   };
 
@@ -1380,7 +1415,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setActiveDiscountValue(quote.discountValue || 0);
     setActiveSupplyNature(quote.supplyNature || 'composite_installation');
     setBuilderStep(2); // Since customer is already attached to this quotation, open studio directly
-    setActiveTab('new-quotation');
+    navigateToTab('new-quotation');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
     showToast(`Loaded ${quote.quoteNumber} in Live CAD Estimator`);
   };
 
@@ -1399,7 +1437,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setActiveDiscountValue(0);
     setActiveSupplyNature('composite_installation');
     setBuilderStep(1); // Explicitly open Step 1: Ask for customer details!
-    setActiveTab('new-quotation');
+    navigateToTab('new-quotation');
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
     showToast(`Started New Quotation #${nextNumber} (Step 1: Customer Details)`);
   };
 
@@ -1483,7 +1524,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     };
     handleUpdateLead(nextLead);
     setCurrentCustomer(cust);
-    setActiveTab('new-quotation');
+    navigateToTab('new-quotation');
     showToast(`Started quotation for lead ${lead.customerName}!`);
   };
 
@@ -1615,8 +1656,8 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setActiveExtraCharges([]);
     setActiveAutoRoundOff(true);
 
-    // Automatically navigate to Quotations Directory so user sees their saved quote
-    setActiveTab('quotations');
+    // Automatically navigate to Quotations Directory so user sees their saved quote (popping builder from back stack)
+    commitAndNavigate('quotations');
   };
 
   const handleUpdateQuoteStatus = (quoteId: string, status: QuotationStatus) => {
@@ -1643,6 +1684,54 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     showToast(`Duplicated as new quotation ${nextNumber}!`);
   };
 
+  // Always reset viewport scroll to the top when switching routes/tabs
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    }
+  }, [activeTab]);
+
+  // Register top-level app overlays with the LIFO Android hardware Back dismissal stack
+  useRegisterBackDismiss(mobileMenuOpen, () => setMobileMenuOpen(false));
+  useRegisterBackDismiss(Boolean(quoteToPrint), () => setQuoteToPrint(null));
+  useRegisterBackDismiss(billingModalOpen, () => {
+    setBillingModalOpen(false);
+    setBillingLockedFeature(null);
+  });
+
+  // Intercept Capacitor Android hardware Back button / predictive back gesture
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const listenerPromise = CapacitorApp.addListener('backButton', () => {
+      if (dismissTopOverlayIfAny()) {
+        return;
+      }
+
+      const resolved = resolveBackTab(tabHistoryRef.current, activeTabRef.current);
+      if (resolved.atRootDashboard) {
+        const exitEval = evaluateDashboardExit(lastBackPressRef.current, Date.now());
+        lastBackPressRef.current = exitEval.nextLastBackTimestamp;
+        if (exitEval.shouldExit) {
+          void CapacitorApp.exitApp();
+        } else {
+          showToast('Press back again to exit');
+        }
+        return;
+      }
+
+      setEditingInvoice(null);
+      tabHistoryRef.current = resolved.nextHistory;
+      activeTabRef.current = resolved.nextTab;
+      setTabHistory(resolved.nextHistory);
+      setActiveTab(resolved.nextTab);
+    });
+
+    return () => {
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, []);
+
   // Safe Navigation Handler that detects if active quote was already saved
   const handleSelectTab = (tab: NavTab) => {
     setEditingInvoice(null);
@@ -1655,7 +1744,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       // If clicking New Quotation tab, start at Step 1: Customer Details
       setBuilderStep(1);
     }
-    setActiveTab(tab);
+    navigateToTab(tab);
   };
 
   // Global Search Navigation Handlers
@@ -1665,14 +1754,14 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   };
 
   const handleOpenInvoiceFromSearch = (invoice: Invoice) => {
-    setActiveTab('invoices');
+    navigateToTab('invoices');
     setSearchQuery('');
     showToast(`Navigated to Invoice ${invoice.invoiceNumber}`);
   };
 
   const handleOpenCustomerFromSearch = (customer: Customer) => {
     setCurrentCustomer(customer);
-    setActiveTab('customers');
+    navigateToTab('customers');
     setSearchQuery('');
     showToast(`Selected Customer ${customer.name}`);
   };
@@ -1699,11 +1788,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9ff] text-[#0b1c30] antialiased">
-      {/* Toast Notification */}
+    <div className="min-h-screen overflow-x-clip bg-[#f8f9ff] text-[#0b1c30] antialiased">
+      {/* Toast Notification (docked cleanly at bottom so header/top CTAs are never covered) */}
       {toastMessage && (
-        <div className="fixed top-20 right-6 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-xl border border-slate-700 animate-in fade-in slide-in-from-top-2 duration-200 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 max-w-[calc(100vw-2rem)] bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-xl border border-slate-700 animate-in fade-in slide-in-from-bottom-2 duration-200 flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
           <span>{toastMessage}</span>
         </div>
       )}
@@ -1718,6 +1807,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         onToggleCollapse={handleToggleSidebar}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        onSignOut={onSignOut}
         isAdmin={user.role === 'super_admin'}
         workspaceMode={workspaceMode}
         subscriptionTier={effectiveSubscriptionTier}
@@ -1729,7 +1819,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       <div
         className={`${
           isSidebarCollapsed ? 'md:pl-16' : 'md:pl-64'
-        } transition-all duration-300 ease-in-out flex flex-col min-h-screen bg-[#f8f9ff] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100`}
+        } min-w-0 w-full transition-all duration-300 ease-in-out flex flex-col min-h-screen bg-[#f8f9ff] dark:bg-[#0b1120] text-slate-900 dark:text-slate-100`}
       >
         {/* Persistent Top Header */}
         <Header
@@ -1765,7 +1855,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         />
 
         {/* View Routing */}
-        <main className="pt-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-20 md:pb-6 flex-1 flex flex-col">
+        <main className="min-w-0 w-full pt-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-20 md:pb-6 flex-1 flex flex-col">
           {profileSyncWarning && (
             <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
               <span>
@@ -1859,7 +1949,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onUpdateInvoice={handleUpdateInvoice}
               onNavigateToInvoices={() => {
                 setEditingInvoice(null);
-                setActiveTab('invoices');
+                commitAndNavigate('invoices');
               }}
             />
           )}
@@ -1876,7 +1966,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               isProfileHydrating={isCloudProfileHydrating}
               onOpenShopSettings={() => {
                 setSettingsInitialTab('shop');
-                setActiveTab('settings');
+                navigateToTab('settings');
               }}
               onNavigateNewQuote={handleStartFreshQuote}
               onViewQuote={handleEditQuoteInBuilder}
@@ -1990,7 +2080,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onOpenInvoice={handleOpenInvoiceFromSearch}
               onSelectCustomerForQuote={(c) => {
                 setCurrentCustomer(c);
-                setActiveTab('new-quotation');
+                navigateToTab('new-quotation');
                 showToast(`Assigned ${c.name} to active quotation builder`);
               }}
             />
@@ -2035,7 +2125,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onDeleteNote={handleDeleteNote}
               onOpenCreateInvoice={() => {
                 setEditingInvoice(null);
-                setActiveTab('create-invoice');
+                navigateToTab('create-invoice');
               }}
               gstRate={appSettings.invoice.defaultGstRate}
               hsnCode={appSettings.invoice.hsnCode}
@@ -2148,7 +2238,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 }
                 appendAuditLog('invoice', newInv.id, invNo, 'Converted Challans', `Billed ${selected.length} Rule 55 challans`);
                 setFocusedInvoiceId(newInv.id);
-                setActiveTab('invoices');
+                commitAndNavigate('invoices');
                 showToast(`Converted ${selected.length} Challan(s) into Invoice ${invNo}!`);
               }}
               onSaveJob={(job) => {

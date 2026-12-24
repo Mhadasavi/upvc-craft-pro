@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   extractItemsFromDataUrlViaEdge,
@@ -50,6 +50,15 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
   const [isExtracting, setIsExtracting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rows, setRows] = useState<EditableOcrRow[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -386,7 +395,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               <Upload className="w-7 h-7 mx-auto text-slate-400" />
               <div className="font-semibold text-slate-700">No items extracted yet</div>
               <p className="text-[11px]">
-                Click <strong>Choose / Take Photo</strong> above to scan a sheet with Gemini Vision, or click{' '}
+                Tap <strong>Take Photo</strong> or <strong>Gallery</strong> above to scan a sheet with Gemini Vision, or click{' '}
                 <strong>Add Row</strong> to enter rows manually.
               </p>
             </div>

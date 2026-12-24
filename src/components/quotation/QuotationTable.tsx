@@ -99,8 +99,78 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
         </div>
       </div>
 
-      {/* Table Content */}
-      <div className="overflow-x-auto">
+      {/* Mobile Card List (< md viewports) */}
+      <div className="md:hidden divide-y divide-slate-100">
+        {items.length === 0 ? (
+          <div className="p-8 text-center text-slate-500 text-xs">
+            Select a product typology and dimensions above, then tap <strong>Add Item</strong>.
+          </div>
+        ) : (
+          items.map((item, index) => {
+            const dims = formatDimension(item.widthInInches, item.heightInInches, item.unit);
+            const isFixed = item.pricingMode === 'fixed_unit';
+            return (
+              <div key={`m-${item.id}`} className="p-3.5 flex flex-col gap-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0">
+                    <MiniDiagramThumbnail typologyId={item.typologyId} colorFoil={item.colorFoil} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10.5px] font-bold text-slate-400">
+                        #{String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="font-mono font-bold text-blue-700 text-sm">
+                        {formatINR(item.itemTotal)}
+                      </span>
+                    </div>
+                    <div className="font-bold text-slate-900 text-xs mt-0.5 truncate">
+                      {item.name} {item.locationTag ? `(${item.locationTag})` : ''}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600 mt-0.5">
+                      {dims.imperial} ({dims.metric}) • {item.quantity} Qty • {item.totalAreaSqFt.toFixed(1)} Sq.Ft
+                    </div>
+                    <div className="text-[10.5px] font-mono text-slate-500 mt-0.5">
+                      {isFixed
+                        ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
+                        : `₹${item.ratePerSqFt.toFixed(2)}/sq.ft`}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    onClick={() => onEditItem(item)}
+                    className="h-8 px-2.5 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    type="button"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    onClick={() => onDuplicateItem(item)}
+                    className="h-8 px-2.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    type="button"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Duplicate</span>
+                  </button>
+                  <button
+                    onClick={() => onDeleteItem(item.id)}
+                    className="h-8 w-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center cursor-pointer"
+                    aria-label={`Delete item ${index + 1}`}
+                    type="button"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Table Content */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-100/80 text-slate-600 font-semibold uppercase text-[11px] tracking-wider border-b border-slate-200">

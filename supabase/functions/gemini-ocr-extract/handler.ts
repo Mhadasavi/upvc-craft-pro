@@ -35,6 +35,7 @@ export interface GeminiOcrDeps {
   fetchImpl?: FetchLike;
   generateJsonText?: (params: {
     apiKey: string;
+    model?: string;
     prompt: string;
     mimeType: string;
     imageBase64: string;
@@ -133,35 +134,55 @@ function buildOcrPrompt(documentKind: OcrDocumentKind): string {
   );
 }
 
+const DEFAULT_GEMINI_OCR_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+
 async function defaultGenerateWithGemini(params: {
   apiKey: string;
+  model?: string;
   prompt: string;
   mimeType: string;
   imageBase64: string;
 }): Promise<string> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: params.prompt },
+  const candidates = params.model
+    ? [params.model, ...DEFAULT_GEMINI_OCR_MODELS.filter((m) => m !== params.model)]
+    : DEFAULT_GEMINI_OCR_MODELS;
+
+  let lastErr: unknown;
+  for (const modelName of candidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: [
           {
-            inlineData: {
-              mimeType: params.mimeType,
-              data: params.imageBase64,
-            },
+            role: 'user',
+            parts: [
+              { text: params.prompt },
+              {
+                inlineData: {
+                  mimeType: params.mimeType,
+                  data: params.imageBase64,
+                },
+              },
+            ],
           },
         ],
-      },
-    ],
-    config: {
-      responseMimeType: 'application/json',
-      temperature: 0.1,
-    },
-  });
-  return response.text || '{"items":[]}';
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+        },
+      });
+      return response.text || '{"items":[]}';
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/404|NOT_FOUND|is not found|not supported for generateContent/i.test(msg)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('No supported Gemini OCR model responded.');
 }
 
 export function createGeminiOcrExtractHandler(deps: GeminiOcrDeps) {
@@ -273,8 +294,10 @@ export function createGeminiOcrExtractHandler(deps: GeminiOcrDeps) {
     }
 
     try {
+      const preferredModel = (env.get('GEMINI_MODEL') || '').trim() || undefined;
       const jsonText = await generateJsonText({
         apiKey: geminiKey,
+        model: preferredModel,
         prompt: buildOcrPrompt(documentKind),
         mimeType,
         imageBase64: rawImage,

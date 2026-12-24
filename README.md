@@ -25,7 +25,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 
 ### **Build Tooling & Bundling**
 * **[Vite 8](https://vite.dev/) (`v8.3.0`)**: Frontend build tool with instant Hot Module Replacement (HMR) and Rollup/ESM production bundles outputting to `dist/` for both **Cloudflare Pages** (`wrangler.jsonc`) and **Capacitor Android**.
-* **[Capacitor Android](https://capacitorjs.com/) (`v9.2.1`)**: Native Android wrapper (`capacitor.config.ts`, `android/`) sharing 100% of the React/Vite codebase with `@capacitor/share`, `@capacitor/filesystem`, `@capacitor/network`, and `@capacitor/camera`.
+* **[Capacitor Android](https://capacitorjs.com/) (`v9.2.1`)**: Native Android wrapper (`capacitor.config.ts`, `android/`) sharing 100% of the React/Vite codebase with `@capacitor/app`, `@capacitor/share`, `@capacitor/filesystem`, `@capacitor/network`, and `@capacitor/camera`.
 * **[@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) (`v6.1.1`)**: React Fast Refresh and compiler optimizations.
 * **[esbuild](https://esbuild.github.io/) (`v0.25.0`)**: Fast TypeScript transpilation.
 
@@ -77,11 +77,12 @@ The application is built using a modern web stack supporting both **Supabase Pos
 ├── supabase_schema.sql                # Base PostgreSQL schema, triggers, RPCs & RLS policies
 ├── supabase/
 │   ├── config.toml                    # Edge Function config (`verify_jwt = true` enforced)
-│   ├── functions/                     # `gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`, `whatsapp-dispatch`
-│   └── migrations/                    # Incremental SQL migrations (`0001`, `0002`, `0003`)
+│   ├── functions/                     # `gst-integration-config`, `eway-bill-proxy`, `e-invoice-proxy`, `whatsapp-dispatch`, `gemini-ocr-extract`, `razorpay-webhook`
+│   └── migrations/                    # Incremental SQL migrations (`0001`–`0006`)
 ├── tests/
 │   ├── security/                      # Edge Function auth, SSRF, vault, RLS & Staff redaction tests
-│   └── unit/                          # GST, E-Invoice/EWB, Soot units, uPVC CAD/PDF & Workshop tests
+│   └── unit/                          # GST, E-Invoice/EWB, Soot units, UI/UX audit, uPVC CAD/PDF & Workshop tests
+├── UI_UX_AUDIT_REPORT.md              # Full web + real-Android UI/UX audit report & verification log
 ├── tsconfig.json                      # TypeScript settings
 ├── vite.config.ts                     # Vite 8 configuration (port 3000 & manualChunks)
 └── src/
@@ -151,7 +152,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
    cp .env.example .env
    ```
    * Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env` to connect PostgreSQL.
-   * Run [`supabase_schema.sql`](supabase_schema.sql) followed by the migrations in [`supabase/migrations/`](supabase/migrations/) (`0001`–`0003`) in your **Supabase SQL Editor** to create tables, multi-tenant org/RBAC policies, encrypted GST vault, workshop tables, public portal RPCs, and storage buckets.
+   * Run [`supabase_schema.sql`](supabase_schema.sql) followed by the migrations in [`supabase/migrations/`](supabase/migrations/) (`0001`–`0006`) in your **Supabase SQL Editor** to create tables, multi-tenant org/RBAC policies, encrypted GST vault, workshop tables, public portal RPCs, subscription billing, and storage buckets.
    * *(If Supabase env variables are omitted, the app runs automatically in Local Multi-Account Mode with a Demo Shop option).*
 
 4. Start the development server:
@@ -168,7 +169,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 * `npm run build` — Compiles TypeScript and creates an optimized production bundle in `dist/`.
 * `npm run preview` — Locally previews the production build.
 * `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
-* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 40 tests).
+* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 58 tests).
 * `npm run cap:sync` — Builds `dist/`, syncs assets/plugins to `android/`, and pins AGP `9.0.0` via [`scripts/patch-android-agp.mjs`](scripts/patch-android-agp.mjs).
 * `npm run cap:open` — Opens the native Android project in Android Studio (`npx cap open android`).
 

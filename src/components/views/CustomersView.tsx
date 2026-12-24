@@ -10,6 +10,7 @@ import {
   todayIsoDate,
 } from '../../utils/leadPipeline';
 import { useLanguage } from '../../context/LanguageContext';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   Search,
   UserPlus,
@@ -90,6 +91,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
   const [modalEditMode, setModalEditMode] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
+
+  useRegisterBackDismiss(isAdding, () => setIsAdding(false));
+  useRegisterBackDismiss(isAddingLead, () => setIsAddingLead(false));
+  useRegisterBackDismiss(Boolean(modalCustomer), () => setModalCustomer(null));
+  useRegisterBackDismiss(Boolean(customerToDelete), () => setCustomerToDelete(null));
 
   useEffect(() => {
     if (searchQuery !== undefined) {
@@ -300,7 +306,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="button"
             >
               <UserPlus className="w-4 h-4" />
-              <span>{isAdding ? 'Close Form' : '+ New Customer'}</span>
+              <span>{isAdding ? 'Close Form' : 'New Customer'}</span>
             </button>
           ) : (
             <button
@@ -309,7 +315,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="button"
             >
               <UserPlus className="w-4 h-4" />
-              <span>{isAddingLead ? 'Close Lead Form' : '+ New Lead'}</span>
+              <span>{isAddingLead ? 'Close Lead Form' : 'New Lead'}</span>
             </button>
           )}
         </div>
@@ -862,17 +868,17 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </div>
 
                 {/* Activity & Financial Status Pills */}
-                <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                  <div className="flex items-center gap-2">
-                    <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold">
+                <div className="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold whitespace-nowrap">
                       {quotesCount} Quotes
                     </span>
-                    <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold">
+                    <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold whitespace-nowrap">
                       {linkedInvoices.length} Invoices
                     </span>
                   </div>
                   {balanceDue > 0 && (
-                    <span className="text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded border border-red-200">
+                    <span className="text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded border border-red-200 whitespace-nowrap">
                       Due: {formatINR(balanceDue)}
                     </span>
                   )}
@@ -885,8 +891,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   {/* View Details / Profile */}
                   <button
                     onClick={() => handleOpenDetailModal(customer, false)}
-                    className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                    className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                     title="View Profile & Financial History"
+                    aria-label={`View ${customer.companyName || customer.name}`}
                     type="button"
                   >
                     <Eye className="w-4 h-4" />
@@ -895,8 +902,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   {/* Edit Customer */}
                   <button
                     onClick={() => handleOpenDetailModal(customer, true)}
-                    className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                    className="w-9 h-9 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
                     title="Edit Customer Information"
+                    aria-label={`Edit ${customer.companyName || customer.name}`}
                     type="button"
                   >
                     <Edit2 className="w-4 h-4" />
@@ -906,8 +914,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   {onDeleteCustomer && (
                     <button
                       onClick={() => setCustomerToDelete(customer)}
-                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                      className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                       title="Delete Customer Account"
+                      aria-label={`Delete ${customer.companyName || customer.name}`}
                       type="button"
                     >
                       <Trash2 className="w-4 h-4" />

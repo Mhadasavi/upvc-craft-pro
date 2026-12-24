@@ -62,10 +62,10 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
   const heightDimLabel = unit === 'in-soot' ? formatInchesAndSoot(actualH) : `${Number(actualH.toFixed(3))}"`;
 
   // Compute bounding box in SVG coordinate space (Total Viewbox: 560 x 360)
-  const maxAvailableW = 390;
-  const maxAvailableH = 230;
-  const originX = 100;
-  const originY = 70;
+  const maxAvailableW = 410;
+  const maxAvailableH = 248;
+  const originX = 88;
+  const originY = 62;
 
   const aspectRatio = safeW / safeH;
 
@@ -279,9 +279,9 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
       {activeTab === 'cross-cut' ? (
         <CrossCutDetail profileBrand={profileBrand} series="60mm Multi-Chamber Class A" />
       ) : (
-        <div className="relative w-full h-92 bg-slate-50/70 rounded-xl p-3 flex items-center justify-center overflow-hidden border border-slate-200">
+        <div className="relative w-full h-92 bg-slate-50/70 dark:bg-slate-950/70 rounded-xl p-3 flex items-center justify-center overflow-hidden border border-slate-200 dark:border-slate-800">
           {/* Technical CAD Blueprint Grid Background */}
-          <div className="absolute inset-0 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] opacity-60 pointer-events-none"></div>
+          <div className="absolute inset-0 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#334155_1px,transparent_1px)] [background-size:16px_16px] opacity-60 dark:opacity-35 pointer-events-none"></div>
 
           {/* Main Dynamic Parametric SVG Viewport */}
           <svg
@@ -413,6 +413,8 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                     const pEndX = pStartX + panelSpanSvg;
                     const pMidX = (pStartX + pEndX) / 2;
                     const pY = frameY - 12;
+                    const pillW = Math.min(82, Math.max(46, panelSpanSvg - 6));
+                    const compactPanelLabel = pillW < 74 ? `P${pIdx + 1}: ${panelInches}"` : `P${pIdx + 1}: ${panelInches}" (${panelMm})`;
 
                     return (
                       <g key={pIdx}>
@@ -432,10 +434,10 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
 
                         {/* Individual Panel Width Label badge */}
                         <rect
-                          x={pMidX - 42}
-                          y={pY - 10}
-                          width="84"
-                          height="18"
+                          x={pMidX - pillW / 2}
+                          y={pY - 9}
+                          width={pillW}
+                          height="17"
                           rx="3"
                           fill="#ffffff"
                           stroke="#a7f3d0"
@@ -446,11 +448,11 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                           y={pY + 2.5}
                           fill="#006242"
                           fontFamily="JetBrains Mono"
-                          fontSize="9"
+                          fontSize={pillW < 64 ? '8' : '8.5'}
                           fontWeight="bold"
                           textAnchor="middle"
                         >
-                          P{pIdx + 1}: {panelInches}&quot; ({panelMm})
+                          {compactPanelLabel}
                         </text>
                       </g>
                     );
@@ -482,29 +484,38 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                   stroke="#94a3b8"
                   strokeWidth="1"
                 />
-                {/* Rotated label pill */}
-                <rect
-                  x={frameX - 36}
-                  y={frameY + frameH / 2 - 50}
-                  width="22"
-                  height="100"
-                  rx="4"
-                  fill="#ffffff"
-                  stroke="#004ac6"
-                  strokeWidth="1.2"
-                />
-                <text
-                  x={frameX - 25}
-                  y={frameY + frameH / 2}
-                  transform={`rotate(-90 ${frameX - 25} ${frameY + frameH / 2})`}
-                  fill="#004ac6"
-                  fontFamily="JetBrains Mono"
-                  fontSize="11"
-                  fontWeight="bold"
-                  textAnchor="middle"
-                >
-                  H: {heightDimLabel} ({hMm} mm)
-                </text>
+                {/* Rotated label pill sized dynamically to prevent text clipping */}
+                {(() => {
+                  const hText = `H: ${heightDimLabel} (${hMm} mm)`;
+                  const hPillLen = Math.max(118, Math.min(frameH - 8, hText.length * 6.8 + 18));
+                  const hFontSize = hText.length * 6.8 + 12 > hPillLen ? '9.5' : '10.5';
+                  return (
+                    <>
+                      <rect
+                        x={frameX - 36}
+                        y={frameY + frameH / 2 - hPillLen / 2}
+                        width="22"
+                        height={hPillLen}
+                        rx="4"
+                        fill="#ffffff"
+                        stroke="#004ac6"
+                        strokeWidth="1.2"
+                      />
+                      <text
+                        x={frameX - 25}
+                        y={frameY + frameH / 2 + 3.5}
+                        transform={`rotate(-90 ${frameX - 25} ${frameY + frameH / 2})`}
+                        fill="#004ac6"
+                        fontFamily="JetBrains Mono"
+                        fontSize={hFontSize}
+                        fontWeight="bold"
+                        textAnchor="middle"
+                      >
+                        {hText}
+                      </text>
+                    </>
+                  );
+                })()}
               </g>
             )}
 
@@ -546,13 +557,6 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                     (hasMesh || typologyId.includes('3track')) && idx === effectivePanels - 1;
                   const isActiveSliding =
                     openingDirection === 'slide-right' ? idx === 0 : idx === 1 || idx === effectivePanels - 1;
-
-                  const sashId = `SASH 0${idx + 1}`;
-                  const sashLabelText = isLastPanelMesh
-                    ? 'SS 304 MESH'
-                    : isActiveSliding
-                    ? `${sashId} (Active)`
-                    : `${sashId} (Fixed)`;
 
                   return (
                     <g key={idx} id={`sash-${idx}`}>
@@ -630,86 +634,123 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
                       )}
 
                       {/* SLIDING ARROWS FOR MOVING PANELS */}
-                      {isActiveSliding && (
-                        <g transform={`translate(${sashX + individualW / 2 - 38}, ${sashY + sashH - 32})`}>
-                          <rect width="76" height="20" rx="4" fill="#004ac6" fillOpacity="0.95" />
+                      {isActiveSliding && (() => {
+                        const arrowW = Math.min(76, Math.max(54, individualW - sashBorderThick * 2 - 4));
+                        return (
+                        <g transform={`translate(${sashX + individualW / 2 - arrowW / 2}, ${sashY + sashH - 32})`}>
+                          <rect width={arrowW} height="20" rx="4" fill="#004ac6" fillOpacity="0.95" />
                           {openingDirection === 'slide-right' ? (
                             <>
-                              <text x="34" y="14" fill="#ffffff" fontFamily="Inter" fontSize="8" fontWeight="bold" textAnchor="middle">
+                              <text x={arrowW * 0.44} y="14" fill="#ffffff" fontFamily="Inter" fontSize={arrowW < 68 ? '7' : '8'} fontWeight="bold" textAnchor="middle">
                                 SLIDE RIGHT
                               </text>
-                              <line x1="56" y1="10" x2="68" y2="10" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-                              <polyline points="64,7 68,10 64,13" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                              <line x1={arrowW - 18} y1="10" x2={arrowW - 8} y2="10" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+                              <polyline points={`${arrowW - 12},7 ${arrowW - 8},10 ${arrowW - 12},13`} fill="none" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                             </>
                           ) : openingDirection === 'slide-bi' ? (
                             <>
-                              <text x="38" y="14" fill="#ffffff" fontFamily="Inter" fontSize="7.5" fontWeight="bold" textAnchor="middle">
+                              <text x={arrowW / 2} y="14" fill="#ffffff" fontFamily="Inter" fontSize="7.5" fontWeight="bold" textAnchor="middle">
                                 BI-PARTING
                               </text>
-                              <polyline points="10,8 6,10 10,12" fill="none" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
-                              <polyline points="66,8 70,10 66,12" fill="none" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
+                              <polyline points="8,8 5,10 8,12" fill="none" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
+                              <polyline points={`${arrowW - 8},8 ${arrowW - 5},10 ${arrowW - 8},12`} fill="none" stroke="#ffffff" strokeWidth="1.2" strokeLinecap="round" />
                             </>
                           ) : (
                             <>
-                              <text x="42" y="14" fill="#ffffff" fontFamily="Inter" fontSize="8" fontWeight="bold" textAnchor="middle">
+                              <text x={arrowW * 0.56} y="14" fill="#ffffff" fontFamily="Inter" fontSize={arrowW < 68 ? '7' : '8'} fontWeight="bold" textAnchor="middle">
                                 SLIDE LEFT
                               </text>
-                              <line x1="8" y1="10" x2="20" y2="10" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
-                              <polyline points="12,7 8,10 12,13" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                              <line x1="7" y1="10" x2="17" y2="10" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+                              <polyline points="11,7 7,10 11,13" fill="none" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                             </>
                           )}
                         </g>
-                      )}
-
-                      {/* Central Label Badge for Sash */}
-                      {showLabels && (
-                        <g transform={`translate(${sashX + individualW / 2 - 48}, ${sashY + sashH / 2 - 24})`}>
-                          <rect
-                            width="96"
-                            height="44"
-                            rx="5"
-                            fill="#ffffff"
-                            fillOpacity="0.95"
-                            stroke={isActiveSliding ? '#004ac6' : '#cbd5e1'}
-                            strokeWidth="1.5"
-                          />
-                          <text
-                            x="48"
-                            y="16"
-                            fill={isActiveSliding ? '#004ac6' : '#0b1c30'}
-                            fontFamily="Inter"
-                            fontSize="10"
-                            fontWeight="bold"
-                            textAnchor="middle"
-                          >
-                            {sashLabelText}
-                          </text>
-                          <text
-                            x="48"
-                            y="29"
-                            fill="#565e74"
-                            fontFamily="JetBrains Mono"
-                            fontSize="8.5"
-                            textAnchor="middle"
-                          >
-                            W: {(safeW / effectivePanels).toFixed(1)}&quot; • {isLastPanelMesh ? 'SS304' : 'Glass'}
-                          </text>
-                          <text
-                            x="48"
-                            y="39"
-                            fill="#006242"
-                            fontFamily="JetBrains Mono"
-                            fontSize="7.5"
-                            fontWeight="semibold"
-                            textAnchor="middle"
-                          >
-                            Track #{Math.min(idx + 1, effectiveTracks)}
-                          </text>
-                        </g>
-                      )}
+                        );
+                      })()}
                     </g>
                   );
                 })}
+
+                {/* Overlay Sash Label Badges rendered AFTER all sashes so adjacent sashes never clip text */}
+                {showLabels &&
+                  Array.from({ length: effectivePanels }).map((_, idx) => {
+                    const sashOverlap = 12;
+                    const individualW = (innerW + sashOverlap * (effectivePanels - 1)) / effectivePanels;
+                    const sashX = innerX + idx * (individualW - sashOverlap);
+                    const sashY = innerY + 3;
+                    const sashH = innerH - 6;
+                    const isLastPanelMesh =
+                      (hasMesh || typologyId.includes('3track')) && idx === effectivePanels - 1;
+                    const isActiveSliding =
+                      openingDirection === 'slide-right' ? idx === 0 : idx === 1 || idx === effectivePanels - 1;
+
+                    const badgeW = Math.max(52, Math.min(92, individualW - sashBorderThick * 2 - 4));
+                    const isCompact = badgeW < 78;
+                    const sashId = `SASH 0${idx + 1}`;
+                    const sashLabelText = isLastPanelMesh
+                      ? isCompact
+                        ? 'MESH'
+                        : 'SS 304 MESH'
+                      : isActiveSliding
+                      ? isCompact
+                        ? `S${idx + 1} Active`
+                        : `${sashId} (Active)`
+                      : isCompact
+                      ? `S${idx + 1} Fixed`
+                      : `${sashId} (Fixed)`;
+                    const staggerY = effectivePanels >= 3 && idx % 2 === 1 ? -20 : 0;
+
+                    return (
+                      <g
+                        key={`lbl-${idx}`}
+                        transform={`translate(${sashX + individualW / 2 - badgeW / 2}, ${sashY + sashH / 2 - 22 + staggerY})`}
+                      >
+                        <rect
+                          width={badgeW}
+                          height="40"
+                          rx="5"
+                          fill="#ffffff"
+                          fillOpacity="0.96"
+                          stroke={isActiveSliding ? '#004ac6' : '#cbd5e1'}
+                          strokeWidth="1.4"
+                        />
+                        <text
+                          x={badgeW / 2}
+                          y="14"
+                          fill={isActiveSliding ? '#004ac6' : '#0b1c30'}
+                          fontFamily="Inter"
+                          fontSize={isCompact ? '8.5' : '9.5'}
+                          fontWeight="bold"
+                          textAnchor="middle"
+                        >
+                          {sashLabelText}
+                        </text>
+                        <text
+                          x={badgeW / 2}
+                          y="26"
+                          fill="#565e74"
+                          fontFamily="JetBrains Mono"
+                          fontSize={isCompact ? '7.5' : '8'}
+                          textAnchor="middle"
+                        >
+                          {isCompact
+                            ? `${(safeW / effectivePanels).toFixed(0)}"`
+                            : `W: ${(safeW / effectivePanels).toFixed(1)}" • ${isLastPanelMesh ? 'SS304' : 'Glass'}`}
+                        </text>
+                        <text
+                          x={badgeW / 2}
+                          y="35"
+                          fill="#006242"
+                          fontFamily="JetBrains Mono"
+                          fontSize="7"
+                          fontWeight="semibold"
+                          textAnchor="middle"
+                        >
+                          T#{Math.min(idx + 1, effectiveTracks)}
+                        </text>
+                      </g>
+                    );
+                  })}
               </g>
             )}
 
@@ -1078,7 +1119,7 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
               <text
                 x={frameX + frameW / 2}
                 y={frameY + frameH + 19}
-                fill="#565e74"
+                className="fill-slate-600 dark:fill-slate-300"
                 fontFamily="JetBrains Mono"
                 fontSize="8.5"
                 fontWeight="bold"

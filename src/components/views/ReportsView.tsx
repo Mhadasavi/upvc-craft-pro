@@ -531,7 +531,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   }
 
   return (
-    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
       {/* Header & Period Controls */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -612,9 +612,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
 
         {periodPreset === 'custom' && (
-          <div className="flex items-center gap-2 font-mono">
+          <div className="flex flex-wrap items-center gap-2 font-mono">
             <input
               type="date"
+              aria-label="Custom report start date"
               value={customStart}
               onChange={(e) => setCustomStart(e.target.value)}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-slate-900"
@@ -622,6 +623,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <span className="text-slate-400">to</span>
             <input
               type="date"
+              aria-label="Custom report end date"
               value={customEnd}
               onChange={(e) => setCustomEnd(e.target.value)}
               className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-slate-900"
@@ -1981,7 +1983,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   }}
                   className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2"
                 >
-                  <select value={expCategory} onChange={(e) => setExpCategory(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white">
+                  <select aria-label="Expense Category" value={expCategory} onChange={(e) => setExpCategory(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white">
                     <option value="Workshop Rent">Workshop Rent</option>
                     <option value="Electricity & Power">Electricity &amp; Power</option>
                     <option value="Staff Wages">Staff Wages</option>
@@ -1989,10 +1991,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <option value="Tea & Welfare">Tea &amp; Welfare</option>
                     <option value="Other">Other</option>
                   </select>
-                  <input type="text" placeholder="Description *" required value={expDesc} onChange={(e) => setExpDesc(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
-                  <input type="number" step="0.01" placeholder="Amount ₹ *" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white font-mono" />
-                  <input type="text" placeholder="Payee" value={expPayee} onChange={(e) => setExpPayee(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
-                  <select value={expMode} onChange={(e) => setExpMode(e.target.value as PaymentMode)} className="h-8 px-2 rounded border border-slate-300 bg-white">
+                  <input type="text" aria-label="Expense Description" placeholder="Description *" required value={expDesc} onChange={(e) => setExpDesc(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
+                  <input type="number" step="0.01" aria-label="Expense Amount in INR" placeholder="Amount ₹ *" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white font-mono" />
+                  <input type="text" aria-label="Expense Payee" placeholder="Payee" value={expPayee} onChange={(e) => setExpPayee(e.target.value)} className="h-8 px-2 rounded border border-slate-300 bg-white" />
+                  <select aria-label="Expense Payment Mode" value={expMode} onChange={(e) => setExpMode(e.target.value as PaymentMode)} className="h-8 px-2 rounded border border-slate-300 bg-white">
                     <option value="Cash">Cash</option>
                     <option value="UPI">UPI</option>
                     <option value="NEFT">NEFT</option>

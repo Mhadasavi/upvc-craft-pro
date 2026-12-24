@@ -7,6 +7,7 @@ import { CutListModal } from '../modals/CutListModal';
 import { CustomerModal } from '../modals/CustomerModal';
 import { RecordPaymentModal } from '../modals/RecordPaymentModal';
 import { useLanguage } from '../../context/LanguageContext';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   FileText,
   CheckCircle,
@@ -83,6 +84,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [cutListQuote, setCutListQuote] = useState<Quotation | null>(null);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
   const [isRecordPaymentOpen, setIsRecordPaymentOpen] = useState(false);
+
+  useRegisterBackDismiss(Boolean(cutListQuote), () => setCutListQuote(null));
+  useRegisterBackDismiss(isCustomerModalOpen, () => setIsCustomerModalOpen(false));
+  useRegisterBackDismiss(isRecordPaymentOpen, () => setIsRecordPaymentOpen(false));
 
   // Table filters
   const [searchTerm, setSearchTerm] = useState(externalSearchQuery || '');
@@ -609,7 +614,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-blue-700 dark:group-hover:text-blue-400">
                 {t('dashboard.newQuoteAction')}
               </span>
-              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block truncate">{t('dashboard.newQuoteActionDesc')}</span>
+              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block leading-snug line-clamp-2">{t('dashboard.newQuoteActionDesc')}</span>
             </div>
           </button>
 
@@ -626,7 +631,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-emerald-700 dark:group-hover:text-emerald-400">
                 {t('dashboard.addCustomerAction')}
               </span>
-              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block truncate">{t('dashboard.addCustomerActionDesc')}</span>
+              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block leading-snug line-clamp-2">{t('dashboard.addCustomerActionDesc')}</span>
             </div>
           </button>
 
@@ -643,7 +648,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-purple-700 dark:group-hover:text-purple-400">
                 {t('dashboard.createInvoiceAction')}
               </span>
-              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block truncate">{t('dashboard.createInvoiceActionDesc')}</span>
+              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block leading-snug line-clamp-2">{t('dashboard.createInvoiceActionDesc')}</span>
             </div>
           </button>
 
@@ -660,7 +665,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-amber-700 dark:group-hover:text-amber-400">
                 {t('invoice.recordPayment')}
               </span>
-              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block truncate">{language === 'hi' ? 'यूपीआई / एनईएफटी दर्ज करें' : 'Log UPI / NEFT'}</span>
+              <span className="text-[10.5px] text-slate-400 dark:text-slate-500 block leading-snug line-clamp-2">{language === 'hi' ? 'यूपीआई / एनईएफटी दर्ज करें' : 'Log UPI / NEFT'}</span>
             </div>
           </button>
         </div>
@@ -740,11 +745,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>{q.quoteNumber}</span>
                           <span>{q.items.length} items</span>
                         </div>
-                        <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => onSendWhatsApp(q)}
-                            className="px-2 py-0.5 rounded text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 dark:border dark:border-emerald-500/30 transition-colors"
+                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 transition-colors cursor-pointer"
                             title="Follow up on WhatsApp"
                           >
                             WhatsApp
@@ -753,7 +758,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onUpdateQuoteStatus(q.id, 'confirmed')}
-                              className="px-2 py-0.5 rounded text-[10.5px] font-bold text-white bg-blue-600 hover:bg-blue-500 transition-colors shadow-xs"
+                              className="px-2.5 py-1 rounded-md text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-500 transition-colors shadow-xs cursor-pointer"
                               title="Confirm order and send to workshop"
                             >
                               Confirm Order →
@@ -821,11 +826,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>{q.quoteNumber}</span>
                           <span className="truncate max-w-[130px]">{q.customer.city}</span>
                         </div>
-                        <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => setCutListQuote(q)}
-                            className="px-2 py-1 rounded text-[11px] font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-100 dark:bg-indigo-500/20 hover:bg-indigo-200 dark:hover:bg-indigo-500/30 dark:border dark:border-indigo-500/30 transition-colors flex items-center gap-1"
+                            className="px-2.5 py-1 rounded-md text-[11px] font-bold text-indigo-800 dark:text-indigo-200 bg-indigo-100 dark:bg-indigo-500/20 hover:bg-indigo-200 dark:hover:bg-indigo-500/30 border border-indigo-200 dark:border-indigo-500/30 transition-colors flex items-center gap-1 cursor-pointer"
                             title="Open Cut-List Sheet"
                           >
                             <Scissors className="w-3 h-3" />
@@ -835,7 +840,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onConvertToInvoice(q)}
-                              className="px-2 py-1 rounded text-[11px] font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-500/20 hover:bg-emerald-100 dark:hover:bg-emerald-500/30 dark:border dark:border-emerald-500/30 transition-colors"
+                              className="px-2.5 py-1 rounded-md text-[11px] font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-500/20 hover:bg-emerald-100 dark:hover:bg-emerald-500/30 border border-emerald-200 dark:border-emerald-500/30 transition-colors cursor-pointer"
                               title="Create Invoice"
                             >
                               {language === 'hi' ? 'बिल बनाएँ →' : 'Bill →'}
@@ -911,18 +916,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             {q.customer.city}
                           </span>
                         </div>
-                        <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => onViewQuote(q)}
-                            className="px-2 py-0.5 rounded text-[10.5px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 dark:border dark:border-slate-700 transition-colors"
+                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
                           >
                             {language === 'hi' ? 'विवरण' : 'Details'}
                           </button>
                           <button
                             type="button"
                             onClick={() => onSendWhatsApp(q)}
-                            className="px-2 py-0.5 rounded text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 dark:border dark:border-emerald-500/30 transition-colors"
+                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 transition-colors cursor-pointer"
                           >
                             {language === 'hi' ? 'डिस्पैच अपडेट' : 'Dispatch Update'}
                           </button>
@@ -1044,8 +1049,116 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Quotations Table */}
-        <div className="overflow-x-auto">
+        {/* Recent Quotations Mobile Card List (< md) */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/80">
+          {filteredQuotations.length === 0 ? (
+            <div className="py-10 px-4 text-center text-slate-500 dark:text-slate-400 text-xs font-medium flex flex-col items-center justify-center gap-2">
+              <FileText className="w-8 h-8 text-slate-300 dark:text-slate-600" />
+              <span>No quotations found matching active filters.</span>
+              {hasActiveFilters && (
+                <button
+                  onClick={clearFilters}
+                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline mt-1"
+                  type="button"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredQuotations.map((q) => {
+              const totalUnits = q.items.reduce((acc, i) => acc + i.quantity, 0);
+              const totalArea = q.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
+              const { grandTotal: grand } = computeQuotationTotals(q, businessProfile, gstRate);
+
+              const statusStyles: Record<string, string> = {
+                draft: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700',
+                sent: 'bg-blue-100 dark:bg-blue-500/20 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30',
+                confirmed: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold border border-emerald-200 dark:border-emerald-500/30',
+                invoiced: 'bg-purple-100 dark:bg-purple-500/20 text-purple-800 dark:text-purple-300 font-bold border border-purple-200 dark:border-purple-500/30',
+              };
+
+              return (
+                <div key={q.id} className="p-4 flex flex-col gap-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold text-blue-700 dark:text-blue-400 text-sm">
+                        {q.quoteNumber}
+                      </div>
+                      <div className="font-bold text-slate-900 dark:text-slate-100 text-sm truncate mt-0.5">
+                        {q.customer.companyName || q.customer.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                        {q.customer.mobile} {q.customer.city ? `• ${q.customer.city}` : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[10.5px] uppercase font-mono shrink-0 ${
+                        statusStyles[q.status] || ''
+                      }`}
+                    >
+                      {q.status}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 bg-slate-50 dark:bg-slate-950/60 rounded-lg p-2.5 border border-slate-100 dark:border-slate-800 text-[11px]">
+                    <div>
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Date</span>
+                      <span className="font-mono text-slate-800 dark:text-slate-200 font-medium">{q.date}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Items / Area</span>
+                      <span className="font-mono text-slate-800 dark:text-slate-200 font-medium">
+                        {q.items.length} ({totalUnits}) • {totalArea.toFixed(1)} ft²
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Grand Total</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white text-xs">
+                        {formatINR(grand)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                    <button
+                      onClick={() => onViewQuote(q)}
+                      className="h-8 px-3 rounded-lg bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200 dark:border-blue-500/30 text-blue-700 dark:text-blue-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      title="Open in Builder"
+                      type="button"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Open</span>
+                    </button>
+                    <button
+                      onClick={() => onSendWhatsApp(q)}
+                      className="h-8 px-3 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      title="Share on WhatsApp"
+                      type="button"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </button>
+                    {workspaceMode !== 'quick' && q.status === 'confirmed' && (
+                      <button
+                        onClick={() => setCutListQuote(q)}
+                        className="h-8 px-3 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300 font-bold text-[11px] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        title="Workshop Cut-List"
+                        type="button"
+                      >
+                        <Scissors className="w-3.5 h-3.5" />
+                        <span>Cut-List</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Quotations Table (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 dark:bg-slate-950/70 text-slate-600 dark:text-slate-400 font-semibold uppercase text-[11px] border-b border-slate-200 dark:border-slate-800">
@@ -1093,7 +1206,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                   return (
                     <tr key={q.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
-                      <td className="py-3.5 px-4 font-mono font-bold text-blue-700 dark:text-blue-400">
+                      <td className="py-3.5 px-4 font-mono font-bold text-blue-700 dark:text-blue-400 whitespace-nowrap">
                         {q.quoteNumber}
                       </td>
                       <td className="py-3.5 px-4">
@@ -1106,11 +1219,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-600 dark:text-slate-400">{q.date}</td>
-                      <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
+                      <td className="py-3.5 px-4 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{q.date}</td>
+                      <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
                         {q.items.length} ({totalUnits})
                       </td>
-                      <td className="py-3.5 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
+                      <td className="py-3.5 px-4 text-right font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {totalArea.toFixed(1)} sq.ft
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 dark:text-white text-sm">
@@ -1126,19 +1239,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        <div className="inline-grid grid-cols-3 items-center justify-items-center gap-1.5">
+                        <div className="inline-flex items-center justify-center gap-2.5">
                           <button
                             onClick={() => onViewQuote(q)}
-                            className="w-7 h-7 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/20 rounded-lg transition-colors cursor-pointer"
+                            className="w-8 h-8 flex items-center justify-center text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/20 hover:border-blue-200 rounded-lg transition-colors cursor-pointer"
                             title="Open in Builder"
+                            aria-label={`Open ${q.quoteNumber} in Builder`}
                             type="button"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => onSendWhatsApp(q)}
-                            className="w-7 h-7 flex items-center justify-center text-emerald-600 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/20 rounded-lg transition-colors cursor-pointer"
+                            className="w-8 h-8 flex items-center justify-center text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 rounded-lg transition-colors cursor-pointer"
                             title="Share on WhatsApp"
+                            aria-label={`Share ${q.quoteNumber} on WhatsApp`}
                             type="button"
                           >
                             <MessageSquare className="w-4 h-4" />
@@ -1146,14 +1261,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {workspaceMode !== 'quick' && q.status === 'confirmed' ? (
                             <button
                               onClick={() => setCutListQuote(q)}
-                              className="w-7 h-7 flex items-center justify-center text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 rounded-lg transition-colors cursor-pointer"
+                              className="w-8 h-8 flex items-center justify-center text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 rounded-lg transition-colors cursor-pointer"
                               title="Workshop Cut-List"
+                              aria-label={`Open Workshop Cut-List for ${q.quoteNumber}`}
                               type="button"
                             >
                               <Scissors className="w-4 h-4" />
                             </button>
                           ) : (
-                            <span className="w-7 h-7 inline-block" aria-hidden="true" />
+                            <span className="w-8 h-8 inline-block" aria-hidden="true" />
                           )}
                         </div>
                       </td>
