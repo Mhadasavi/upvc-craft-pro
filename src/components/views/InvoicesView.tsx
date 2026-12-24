@@ -11,6 +11,7 @@ import {
   WorkspaceMode,
 } from '../../types';
 import { formatINR, isInvoiceEditLocked, roundCurrency } from '../../utils/calculations';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
 import { GenerateEWayBillModal } from '../modals/GenerateEWayBillModal';
 import { CreateNoteModal } from '../modals/CreateNoteModal';
@@ -115,6 +116,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [noteTargetInvoice, setNoteTargetInvoice] = useState<Invoice | null>(null);
   const [showMultiReceiptModal, setShowMultiReceiptModal] = useState(false);
 
+  useRegisterBackDismiss(Boolean(selectedInvoice), () => setSelectedInvoice(null));
+  useRegisterBackDismiss(Boolean(ewayTargetInvoice), () => setEwayTargetInvoice(null));
+  useRegisterBackDismiss(Boolean(noteTargetInvoice), () => setNoteTargetInvoice(null));
+  useRegisterBackDismiss(showMultiReceiptModal, () => setShowMultiReceiptModal(false));
+  useRegisterBackDismiss(Boolean(invoiceToCancel), () => setInvoiceToCancel(null));
+  useRegisterBackDismiss(Boolean(invoiceToDelete), () => setInvoiceToDelete(null));
+
   // Auto-open requested invoice (e.g. freshly generated from quotation)
   useEffect(() => {
     if (initialSelectedInvoiceId) {
@@ -211,7 +219,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   };
 
   return (
-    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
       {/* Header with Title and Create Button */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -278,10 +286,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
       {/* Search & Filter Bar */}
       <div className="bg-white rounded-xl p-3.5 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[260px]">
+        <div className="relative flex-1 min-w-0 w-full sm:min-w-[240px]">
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
           <input
             type="text"
+            aria-label="Search invoices by number, customer, GSTIN, or phone"
             placeholder="Search by invoice #, customer name, company, GSTIN, or phone..."
             className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-slate-50 focus:bg-white transition-all"
             value={searchQuery}
@@ -290,7 +299,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
 
         {/* Status Filters */}
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 max-w-full">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wide mr-1.5 hidden sm:inline">
             Status:
           </span>
@@ -318,10 +327,210 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         </div>
       </div>
 
-      {/* Invoices Master Table */}
+      {/* Invoices Master List (Mobile Cards + Desktop Table) */}
       <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
         {filteredInvoices.length > 0 ? (
-          <table className="w-full text-left text-xs border-collapse">
+          <>
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredInvoices.map((inv) => {
+                const statusColors: Record<string, string> = {
+                  draft: 'bg-slate-200 text-slate-800 font-bold border border-slate-300',
+                  paid: 'bg-emerald-100 text-emerald-800 font-bold border border-emerald-200',
+                  partially_paid: 'bg-amber-100 text-amber-800 font-bold border border-amber-200',
+                  pending: 'bg-red-100 text-red-800 font-bold border border-red-200',
+                  cancelled: 'bg-rose-100 text-rose-700 font-bold border border-rose-300 line-through',
+                };
+                const rowLock = isInvoiceEditLocked(inv, invoiceSettings, businessProfile);
+
+                return (
+                  <div
+                    key={inv.id}
+                    onClick={() => handleRowClick(inv)}
+                    className="p-4 flex flex-col gap-3 hover:bg-blue-50/30 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-bold text-blue-700 text-sm">{inv.invoiceNumber}</span>
+                          {inv.quoteNumber && (
+                            <span className="text-[10px] font-mono text-slate-400">Ref: {inv.quoteNumber}</span>
+                          )}
+                        </div>
+                        <div className="font-bold text-slate-900 text-sm truncate mt-0.5">
+                          {inv.customer.companyName || inv.customer.name}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 truncate">
+                          {inv.customer.mobile} {inv.customer.gstin ? `• ${inv.customer.gstin}` : ''}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] uppercase font-mono shrink-0 ${
+                          statusColors[inv.status] || 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {inv.status.replace('_', ' ')}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 bg-slate-50 rounded-lg p-2.5 border border-slate-100 text-[11px]">
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Total</span>
+                        <span className="font-mono font-bold text-slate-900">{formatINR(inv.totalAmount)}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Received</span>
+                        <span className="font-mono font-semibold text-emerald-700">{formatINR(inv.advanceReceived)}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Balance</span>
+                        <span className="font-mono font-bold text-amber-700">{formatINR(inv.balanceDue)}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                      <span>Issued: {inv.date}</span>
+                      <span>Due: {inv.dueDate}</span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => {
+                          setSelectedInvoice(inv);
+                          setOpenInEditMode(false);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                        type="button"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Open</span>
+                      </button>
+                      {!rowLock.locked ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onEditInvoice) {
+                              onEditInvoice(inv);
+                            } else {
+                              setSelectedInvoice(inv);
+                              setOpenInEditMode(true);
+                            }
+                          }}
+                          className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                          type="button"
+                          title="Edit Invoice"
+                          aria-label={`Edit ${inv.invoiceNumber}`}
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <span
+                          className="w-8 h-8 flex items-center justify-center text-amber-500 bg-amber-50 rounded-lg"
+                          title={rowLock.reason || 'Locked by CA Audit Policy'}
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                      {inv.balanceDue > 0 && (
+                        <button
+                          onClick={(e) => handleOpenRecordPayment(inv, e)}
+                          className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                          type="button"
+                        >
+                          + Pay
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => handleQuickPrint(inv, e)}
+                        className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                        title="Print / Save Tax Invoice"
+                        aria-label={`Print ${inv.invoiceNumber}`}
+                        type="button"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEwayTargetInvoice(inv);
+                        }}
+                        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                          inv.eWayBillNumber
+                            ? 'text-emerald-700 bg-emerald-50'
+                            : inv.totalAmount > 50000
+                            ? 'text-amber-700 bg-amber-50'
+                            : 'text-slate-600 bg-slate-100'
+                        }`}
+                        title={inv.eWayBillNumber ? `E-Way Bill: ${inv.eWayBillNumber}` : 'Generate / Attach E-Way Bill'}
+                        aria-label={`E-Way Bill for ${inv.invoiceNumber}`}
+                        type="button"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDuplicateInvoice(inv);
+                        }}
+                        className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                        title="Duplicate Invoice"
+                        aria-label={`Duplicate ${inv.invoiceNumber}`}
+                        type="button"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      {onAddNote && inv.status !== 'draft' && inv.status !== 'cancelled' && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNoteTargetInvoice(inv);
+                          }}
+                          className="w-8 h-8 flex items-center justify-center text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer"
+                          title="Issue Credit / Debit Note"
+                          aria-label={`Issue note for ${inv.invoiceNumber}`}
+                          type="button"
+                        >
+                          <FileMinus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {onCancelInvoice && inv.status !== 'draft' && inv.status !== 'cancelled' && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInvoiceToCancel(inv);
+                            setCancelReasonText('');
+                          }}
+                          className="w-8 h-8 flex items-center justify-center text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-lg transition-colors cursor-pointer"
+                          title="Cancel Invoice"
+                          aria-label={`Cancel ${inv.invoiceNumber}`}
+                          type="button"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {(!rowLock.locked || inv.status === 'draft' || inv.isDraft) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInvoiceToDelete(inv);
+                          }}
+                          className="w-8 h-8 ml-auto flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                          title="Delete Invoice"
+                          aria-label={`Delete ${inv.invoiceNumber}`}
+                          type="button"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full min-w-[940px] text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
                 <th className="py-3 px-4">Invoice #</th>
@@ -378,7 +587,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                       </div>
                     </td>
 
-                    <td className="py-3.5 px-4 font-mono text-slate-600">
+                    <td className="py-3.5 px-4 font-mono text-slate-600 whitespace-nowrap">
                       <div>{inv.date}</div>
                       <span className="text-[10.5px] text-slate-400 font-normal">
                         Due: {inv.dueDate}
@@ -568,7 +777,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                 );
               })}
             </tbody>
-          </table>
+              </table>
+            </div>
+          </>
         ) : (
           <div className="p-12 text-center flex flex-col items-center justify-center gap-3">
             <FileText className="w-10 h-10 text-slate-300" />

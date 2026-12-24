@@ -53,10 +53,12 @@ export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
     'nav.invoices': 'Invoices & Payments',
     'nav.invoicesSimple': 'Invoices',
     'nav.payments': 'Payments',
+    'nav.workshop': 'Workshop & Challans',
     'nav.customers': 'Customers',
     'nav.productsRates': 'Products & Rates',
     'nav.reports': 'CA Reports & ITC',
     'nav.settings': 'Settings',
+    'nav.admin': 'Admin Console',
 
     // Header
     'header.searchPlaceholder': 'Search quotes, invoices, customers, mobile...',
@@ -222,10 +224,12 @@ export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
     'nav.invoices': 'इनवॉइस एवं भुगतान',
     'nav.invoicesSimple': 'इनवॉइस',
     'nav.payments': 'भुगतान',
+    'nav.workshop': 'वर्कशॉप एवं चालान',
     'nav.customers': 'ग्राहक',
     'nav.productsRates': 'उत्पाद एवं दरें',
     'nav.reports': 'CA रिपोर्ट एवं ITC',
     'nav.settings': 'दुकान सेटिंग्स',
+    'nav.admin': 'एडमिन कंसोल',
 
     // Header
     'header.searchPlaceholder': 'कोटेशन, इनवॉइस, ग्राहक, मोबाइल नंबर खोजें...',

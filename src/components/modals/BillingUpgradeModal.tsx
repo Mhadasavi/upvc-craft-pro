@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SubscriptionTier } from '../../types';
 import {
   FREE_TIER_QUOTATION_MONTHLY_LIMIT,
@@ -27,6 +27,15 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
 }) => {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -189,15 +198,15 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
                         : 'bg-slate-900 hover:bg-slate-800 text-white'
                     }`}
                   >
-                    <CreditCard className="w-3.5 h-3.5" />
-                    <span>
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span className="whitespace-nowrap">
                       {isCurrent
                         ? 'Active Plan'
                         : isLocalOrDemo
-                        ? `Switch to ${plan.name}`
+                        ? `Use ${plan.name.split(' ')[0]} Plan`
                         : price === 0
                         ? 'Downgrade to Free'
-                        : `Pay ₹${price.toLocaleString('en-IN')} via Razorpay`}
+                        : `Pay ₹${price.toLocaleString('en-IN')}`}
                     </span>
                   </button>
                 </div>

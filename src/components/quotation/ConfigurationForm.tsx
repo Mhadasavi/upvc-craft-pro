@@ -280,7 +280,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             </svg>
             Measurement Unit
           </span>
-          <div className="inline-flex flex-wrap rounded-lg bg-white p-0.5 border border-slate-200 text-xs font-semibold shadow-2xs">
+          <div className="grid grid-cols-3 sm:inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-xs font-semibold shadow-2xs w-full sm:w-auto">
             {(
               [
                 { id: 'in', label: 'Inches (in)' },
@@ -294,7 +294,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               <button
                 key={opt.id}
                 onClick={() => handleUnitChange(opt.id)}
-                className={`px-2.5 py-1 rounded transition-all cursor-pointer ${
+                className={`px-2 py-1 rounded transition-all whitespace-nowrap cursor-pointer ${
                   unit === opt.id ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
                 }`}
                 type="button"
@@ -316,13 +316,14 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           {/* Width Input */}
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-xs">
-              <label className="font-bold text-slate-800">Width (W)</label>
+              <label htmlFor="cfg-width-input" className="font-bold text-slate-800">Width (W)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{wMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5">
                 <div className="relative flex items-center">
                   <input
+                    id="cfg-width-input"
                     className="w-full h-11 sm:h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
@@ -358,6 +359,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             ) : (
               <div className="relative flex items-center">
                 <input
+                  id="cfg-width-input"
                   className="w-full h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                   type="number"
                   inputMode="decimal"
@@ -376,13 +378,14 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           {/* Height Input */}
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-xs">
-              <label className="font-bold text-slate-800">Height (H)</label>
+              <label htmlFor="cfg-height-input" className="font-bold text-slate-800">Height (H)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{hMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5">
                 <div className="relative flex items-center">
                   <input
+                    id="cfg-height-input"
                     className="w-full h-11 sm:h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
@@ -418,6 +421,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             ) : (
               <div className="relative flex items-center">
                 <input
+                  id="cfg-height-input"
                   className="w-full h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                   type="number"
                   inputMode="decimal"
@@ -435,27 +439,30 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
           {/* Quantity Stepper */}
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-bold text-slate-800">Quantity</label>
+            <label htmlFor="cfg-qty-input" className="text-xs font-bold text-slate-800">Quantity</label>
             <div className="flex items-center h-11 sm:h-10 bg-white rounded-lg border border-slate-300 shadow-2xs overflow-hidden">
               <button
                 onClick={() => onUpdateQuantity(Math.max(1, quantity - 1))}
-                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors"
+                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
                 type="button"
+                aria-label="Decrease quantity"
               >
                 <Minus className="w-4 h-4" />
               </button>
               <input
+                id="cfg-qty-input"
                 className="w-full text-center font-mono text-sm font-bold text-slate-900 bg-transparent focus:outline-none"
                 type="number"
                 inputMode="decimal"
                 min="1"
                 value={quantity}
-                onChange={(e) => onUpdateQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                onChange={(e) => onUpdateQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
               />
               <button
                 onClick={() => onUpdateQuantity(quantity + 1)}
-                className="w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors"
+                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
                 type="button"
+                aria-label="Increase quantity"
               >
                 <Plus className="w-4 h-4" />
               </button>
@@ -836,6 +843,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         <div className="relative">
           <MapPin className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
           <input
+            aria-label="Location Tag"
             className="w-full h-10 pl-9 pr-3 rounded-lg bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600 placeholder:text-slate-400"
             placeholder="Location Tag (e.g. Living Room Balcony, Master Bed, Kitchen)"
             type="text"
@@ -862,7 +870,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           type="button"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
-          <span>{isEditing ? 'Update Quotation Item' : '+ Add Item to Current Quotation'}</span>
+          <span>{isEditing ? 'Update Quotation Item' : 'Add Item to Current Quotation'}</span>
           <kbd className="hidden sm:inline-block ml-1 px-1.5 py-0.5 text-[11px] font-mono bg-white/20 text-white rounded">
             Ctrl + Enter
           </kbd>

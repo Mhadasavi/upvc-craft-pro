@@ -17,6 +17,7 @@ import { COMMON_HSN_CODES } from '../../utils/gstLookup';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { OcrImportModal } from '../modals/OcrImportModal';
 import { OcrExtractedRow } from '../../services/geminiOcrService';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus, Camera } from 'lucide-react';
 
 interface ProductsRatesViewProps {
@@ -45,6 +46,9 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
   const [showAddCatalogItem, setShowAddCatalogItem] = useState(false);
+
+  useRegisterBackDismiss(isOcrOpen, () => setIsOcrOpen(false));
+  useRegisterBackDismiss(showAddCatalogItem, () => setShowAddCatalogItem(false));
   const [newItemName, setNewItemName] = useState('');
   const [newItemSku, setNewItemSku] = useState('');
   const [newItemType, setNewItemType] = useState<RateSheetItemType>('finished_goods');
@@ -199,7 +203,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   );
 
   return (
-    <div className="max-w-[1520px] w-full mx-auto p-6 flex flex-col gap-6">
+    <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -639,10 +643,11 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
         </div>
 
         {/* Live Search Input */}
-        <div className="relative min-w-[240px]">
+        <div className="relative w-full sm:w-auto sm:min-w-[240px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
           <input
             type="text"
+            aria-label="Search catalog typologies, SKU, or HSN"
             placeholder="Search typology name..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -651,9 +656,165 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
         </div>
       </div>
 
-      {/* Rates Table */}
-      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse min-w-[980px]">
+      {/* Rates List (Mobile Cards + Desktop Table) */}
+      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {filteredRates.length === 0 ? (
+            <div className="py-12 px-4 text-center text-slate-400">
+              <p className="font-semibold text-sm">No catalog items found</p>
+              <p className="text-xs mt-1">Try clearing your search query or selecting a different category filter.</p>
+            </div>
+          ) : (
+            filteredRates.map((item, index) => {
+              const benchmark = INITIAL_RATE_SHEET.find((i) => i.typologyId === item.typologyId)?.baseRatePerSqFt || item.baseRatePerSqFt;
+              const isModified = item.baseRatePerSqFt !== benchmark;
+              const itemPricing = item.defaultPricingMode || 'auto';
+
+              return (
+                <div key={item.id} className="p-4 flex flex-col gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="shrink-0">
+                      <MiniDiagramThumbnail typologyId={item.typologyId} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-bold text-slate-400">
+                          #{String(index + 1).padStart(2, '0')}
+                        </span>
+                        {item.isCustom ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCustomCatalogItem(item.id)}
+                            className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                            title="Delete custom catalog item"
+                            aria-label={`Delete ${item.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-mono text-slate-400">Std</span>
+                        )}
+                      </div>
+                      <h4 className="font-bold text-slate-900 text-xs leading-snug">{item.name}</h4>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                        <span className="font-mono text-[9.5px] uppercase bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-semibold border border-slate-200/60">
+                          {item.category}
+                        </span>
+                        {item.itemType && item.itemType !== 'finished_goods' && (
+                          <span className="font-mono text-[9.5px] uppercase bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded font-semibold border border-blue-200">
+                            {item.itemType.replace('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">SKU</span>
+                      <input
+                        type="text"
+                        aria-label={`SKU for ${item.name}`}
+                        placeholder="SKU"
+                        value={item.sku || ''}
+                        onChange={(e) => handleFieldChange(item.id, 'sku', e.target.value.toUpperCase())}
+                        className="w-full h-8 px-2 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] uppercase text-slate-700"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">HSN / SAC</span>
+                      <input
+                        type="text"
+                        aria-label={`HSN/SAC for ${item.name}`}
+                        list="catalog-hsn-list"
+                        maxLength={8}
+                        value={item.defaultHsnSac || '39252000'}
+                        onChange={(e) =>
+                          handleFieldChange(item.id, 'defaultHsnSac', e.target.value.replace(/[^0-9A-Za-z]/g, '').slice(0, 8))
+                        }
+                        className="w-full h-8 px-2 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">UQC &amp; GST %</span>
+                      <div className="flex items-center gap-1">
+                        <select
+                          aria-label={`UQC for ${item.name}`}
+                          value={item.uqc || 'SQF'}
+                          onChange={(e) => handleFieldChange(item.id, 'uqc', e.target.value)}
+                          className="h-8 px-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800"
+                        >
+                          <option value="SQF">SQF</option>
+                          <option value="SQM">SQM</option>
+                          <option value="NOS">NOS</option>
+                          <option value="MTR">MTR</option>
+                          <option value="KGS">KGS</option>
+                          <option value="SET">SET</option>
+                          <option value="OTH">OTH</option>
+                        </select>
+                        <select
+                          aria-label={`GST rate for ${item.name}`}
+                          value={item.defaultTaxCategory === 'taxable' || !item.defaultTaxCategory ? (item.defaultGstRate ?? 18) : 0}
+                          disabled={Boolean(item.defaultTaxCategory && item.defaultTaxCategory !== 'taxable')}
+                          onChange={(e) => handleFieldChange(item.id, 'defaultGstRate', Number(e.target.value))}
+                          className="flex-1 h-8 px-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800 disabled:opacity-50"
+                        >
+                          <option value={0}>0%</option>
+                          <option value={5}>5%</option>
+                          <option value={12}>12%</option>
+                          <option value={18}>18%</option>
+                          <option value={28}>28%</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">Pricing Mode</span>
+                      <select
+                        aria-label={`Pricing mode for ${item.name}`}
+                        value={itemPricing}
+                        onChange={(e) => handleFieldChange(item.id, 'defaultPricingMode', e.target.value as PricingMode)}
+                        className="w-full h-8 px-1.5 rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-800"
+                      >
+                        <option value="auto">Auto</option>
+                        <option value="custom_sqft">Per Sq.Ft</option>
+                        <option value="fixed_unit">Fixed / Unit</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {showCostRates && (
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        Base Rate (₹/{itemPricing === 'fixed_unit' ? (item.uqc || 'unit') : 'sq.ft'})
+                      </span>
+                      <div className="inline-flex items-center gap-1">
+                        <span className="text-slate-500 font-mono font-bold">₹</span>
+                        <input
+                          type="number"
+                          aria-label={`Base rate for ${item.name}`}
+                          min="0"
+                          step="10"
+                          className={`w-24 h-8 px-2 rounded-lg border font-mono text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                            isModified
+                              ? 'border-blue-400 bg-blue-50/30 text-blue-700'
+                              : 'border-slate-300 bg-slate-50 focus:bg-white text-slate-800'
+                          }`}
+                          value={item.baseRatePerSqFt}
+                          onChange={(e) => handleRateChange(item.id, parseFloat(e.target.value) || 0)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse min-w-[860px]">
           <thead>
             <tr className="bg-slate-50 text-slate-700 font-semibold uppercase text-[11px] border-b border-slate-200">
               <th className="py-3 px-3 w-10 text-center">#</th>
@@ -704,6 +865,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                       <div className="flex items-center gap-2 mt-1">
                         <input
                           type="text"
+                          aria-label={`SKU for ${item.name}`}
                           placeholder="SKU"
                           value={item.sku || ''}
                           onChange={(e) => handleFieldChange(item.id, 'sku', e.target.value.toUpperCase())}
@@ -717,6 +879,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                     </td>
                     <td className="py-2.5 px-2">
                       <select
+                        aria-label={`UQC for ${item.name}`}
                         value={item.uqc || 'SQF'}
                         onChange={(e) => handleFieldChange(item.id, 'uqc', e.target.value)}
                         className="h-7 px-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] font-bold text-slate-800"
@@ -733,6 +896,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                     <td className="py-2.5 px-2">
                       <input
                         type="text"
+                        aria-label={`HSN/SAC for ${item.name}`}
                         list="catalog-hsn-list"
                         maxLength={8}
                         value={item.defaultHsnSac || '39252000'}
@@ -745,6 +909,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                     <td className="py-2.5 px-2">
                       <div className="flex items-center gap-1">
                         <select
+                          aria-label={`GST rate for ${item.name}`}
                           value={item.defaultTaxCategory === 'taxable' || !item.defaultTaxCategory ? (item.defaultGstRate ?? 18) : 0}
                           disabled={Boolean(item.defaultTaxCategory && item.defaultTaxCategory !== 'taxable')}
                           onChange={(e) => handleFieldChange(item.id, 'defaultGstRate', Number(e.target.value))}
@@ -757,6 +922,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                           <option value={28}>28%</option>
                         </select>
                         <select
+                          aria-label={`Tax category for ${item.name}`}
                           value={item.defaultTaxCategory || 'taxable'}
                           onChange={(e) => handleFieldChange(item.id, 'defaultTaxCategory', e.target.value as TaxCategory)}
                           className="h-7 px-1 rounded border border-slate-200 bg-white text-[10.5px] font-semibold text-slate-700"
@@ -770,6 +936,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                     </td>
                     <td className="py-2.5 px-2">
                       <select
+                        aria-label={`Pricing mode for ${item.name}`}
                         value={itemPricing}
                         onChange={(e) => handleFieldChange(item.id, 'defaultPricingMode', e.target.value as PricingMode)}
                         className="h-7 px-1.5 rounded border border-slate-200 bg-white text-[11px] font-semibold text-slate-800"
@@ -785,6 +952,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                           <span className="text-slate-500 font-mono font-bold">₹</span>
                           <input
                             type="number"
+                            aria-label={`Base rate for ${item.name}`}
                             min="0"
                             step="10"
                             className={`w-24 h-8 px-2 rounded-lg border font-mono text-xs font-bold text-right focus:outline-none focus:ring-2 focus:ring-blue-600 ${
@@ -821,6 +989,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       <OcrImportModal

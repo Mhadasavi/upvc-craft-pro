@@ -18,6 +18,10 @@ import {
   Wrench,
   Wallet,
   X,
+  Sun,
+  Moon,
+  Languages,
+  LogOut,
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
 import { SubscriptionTier, WorkspaceMode } from '../../types';
@@ -47,6 +51,7 @@ interface SidebarProps {
   onToggleCollapse?: () => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
+  onSignOut?: () => void;
   isAdmin?: boolean;
   workspaceMode?: WorkspaceMode;
   subscriptionTier?: SubscriptionTier;
@@ -63,13 +68,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
   theme = 'light',
   onToggleTheme,
+  onSignOut,
   isAdmin = false,
   workspaceMode = 'pro',
   subscriptionTier = 'business',
   mobileOpen = false,
   onCloseMobile,
 }) => {
-  const { t } = useLanguage();
+  const { language, toggleLanguage, t } = useLanguage();
 
   const navItems =
     workspaceMode === 'quick'
@@ -87,13 +93,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           { id: 'create-invoice' as NavTab, label: t('nav.createInvoice'), icon: Receipt },
           { id: 'quotations' as NavTab, label: t('nav.quotations'), icon: Files },
           { id: 'invoices' as NavTab, label: t('nav.invoices'), icon: CreditCard },
-          { id: 'workshop' as NavTab, label: 'Workshop & Challans', icon: Wrench },
+          { id: 'workshop' as NavTab, label: t('nav.workshop'), icon: Wrench },
           { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
           { id: 'products-rates' as NavTab, label: t('nav.productsRates'), icon: Tags },
           { id: 'reports' as NavTab, label: t('nav.reports'), icon: FileSpreadsheet },
           { id: 'settings' as NavTab, label: t('nav.settings'), icon: Settings },
           ...(isAdmin
-            ? [{ id: 'admin' as NavTab, label: 'Admin Console', icon: ShieldCheck }]
+            ? [{ id: 'admin' as NavTab, label: t('nav.admin'), icon: ShieldCheck }]
             : []),
         ];
 
@@ -327,8 +333,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </nav>
             </div>
 
-            <div className="p-3 bg-black/20 border-t border-white/10">
-              <div className="flex items-center justify-between text-xs">
+            <div className="p-3 bg-black/20 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={toggleLanguage}
+                  className="flex-1 h-9 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Languages className="w-3.5 h-3.5 text-blue-300" />
+                  <span>{language === 'hi' ? 'English' : 'हिंदी'}</span>
+                </button>
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="flex-1 h-9 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 text-slate-100 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {theme === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-blue-200" />}
+                    <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+                  </button>
+                )}
+                {onSignOut && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCloseMobile?.();
+                      onSignOut();
+                    }}
+                    aria-label="Sign Out"
+                    title="Sign Out"
+                    className="h-9 px-2.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-200 text-xs font-semibold flex items-center justify-center cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center justify-between text-xs pt-1 border-t border-white/10">
                 <span className="font-bold text-white truncate">{shopName}</span>
                 <span className="font-mono text-[10px] text-emerald-300 bg-emerald-900/60 px-1.5 py-0.5 rounded shrink-0">
                   {shopCity}

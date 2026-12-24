@@ -532,7 +532,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return {
       success: false,
-      error: 'Password reset via email requires Supabase Cloud Auth to be configured in .env.',
+      error: 'Password reset via email is unavailable while working in offline mode.',
     };
   };
 
@@ -557,7 +557,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return {
       success: false,
-      error: 'Email verification requires Supabase Cloud Auth to be configured.',
+      error: 'Email verification is unavailable while working in offline mode.',
     };
   };
 
