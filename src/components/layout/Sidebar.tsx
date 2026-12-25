@@ -247,7 +247,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {shopCity}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">Quick Fab Rate Tier 1 • Active</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {workspaceMode === 'quick' ? 'Quick Shop' : 'Workshop Pro'} •{' '}
+                {subscriptionTier.charAt(0).toUpperCase() + subscriptionTier.slice(1)}
+              </p>
             </div>
 
             <div className="flex items-center justify-between text-slate-400 text-[11px] px-1">

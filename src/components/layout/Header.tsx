@@ -5,10 +5,7 @@ import {
   Sun,
   Moon,
   ChevronRight,
-  Info,
   X,
-  ExternalLink,
-  SlidersHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   FileText,
@@ -74,6 +71,7 @@ interface HeaderProps {
   pendingSyncQueue?: PendingSyncMutation[];
   isSyncing?: boolean;
   onRetrySync?: () => void;
+  showSyncStatus?: boolean;
   onOpenMobileMenu?: () => void;
 }
 
@@ -120,9 +118,9 @@ export const Header: React.FC<HeaderProps> = ({
   pendingSyncQueue = [],
   isSyncing = false,
   onRetrySync,
+  showSyncStatus,
   onOpenMobileMenu,
 }) => {
-  const [showRateInfoModal, setShowRateInfoModal] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
@@ -501,38 +499,43 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right: Sync Badge, Global Search, Language, Theme, Notifications & User */}
         <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-          {/* Offline / Cloud Sync Status Badge */}
-          <button
-            type="button"
-            onClick={() => {
-              if (!syncBadge.isOffline && syncBadge.pendingCount > 0 && onRetrySync) {
-                onRetrySync();
+          {/* Offline / Cloud Sync Status Badge (always shown on Capacitor Android native app; shown on Web only if offline/syncing/queued) */}
+          {((showSyncStatus ?? Capacitor.isNativePlatform()) ||
+            syncBadge.isOffline ||
+            syncBadge.pendingCount > 0 ||
+            syncBadge.isSyncing) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!syncBadge.isOffline && syncBadge.pendingCount > 0 && onRetrySync) {
+                  onRetrySync();
+                }
+              }}
+              title={
+                syncBadge.isOffline
+                  ? syncBadge.label
+                  : syncBadge.pendingCount > 0
+                  ? 'Click to retry cloud sync now'
+                  : 'All changes synced'
               }
-            }}
-            title={
-              syncBadge.isOffline
-                ? syncBadge.label
-                : syncBadge.pendingCount > 0
-                ? 'Click to retry cloud sync now'
-                : 'All changes synced'
-            }
-            className={`inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-all whitespace-nowrap ${
-              syncBadge.isOffline
-                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
-                : syncBadge.pendingCount > 0
-                ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700 cursor-pointer'
-                : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-            }`}
-          >
-            {syncBadge.isSyncing ? (
-              <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
-            ) : syncBadge.isOffline ? (
-              <WifiOff className="w-3 h-3 shrink-0" />
-            ) : (
-              <Wifi className="w-3 h-3 shrink-0" />
-            )}
-            <span>{syncBadge.label}</span>
-          </button>
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[10px] sm:text-[11px] font-bold border transition-all whitespace-nowrap ${
+                syncBadge.isOffline
+                  ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                  : syncBadge.pendingCount > 0
+                  ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-700 cursor-pointer'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+              }`}
+            >
+              {syncBadge.isSyncing ? (
+                <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+              ) : syncBadge.isOffline ? (
+                <WifiOff className="w-3 h-3 shrink-0" />
+              ) : (
+                <Wifi className="w-3 h-3 shrink-0" />
+              )}
+              <span>{syncBadge.label}</span>
+            </button>
+          )}
 
           {/* Mobile Search Toggle (< sm) */}
           <button
@@ -559,7 +562,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Search className="w-4 h-4 absolute left-3 text-slate-400 pointer-events-none" />
             <input
-              className="w-full sm:w-44 md:w-48 xl:w-64 pl-9 pr-8 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-blue-600/30 border border-transparent focus:border-blue-600 transition-all"
+              className="w-full sm:w-56 md:w-64 lg:w-72 xl:w-[360px] 2xl:w-[400px] pl-9 pr-8 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-blue-600/30 border border-transparent focus:border-blue-600 transition-all"
               placeholder={t('header.searchPlaceholder')}
               aria-label="Global search for quotes, invoices, and customers"
               type="text"
@@ -739,23 +742,6 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
           </div>
-
-          {/* Interactive Rate Sheet Pill (full text on 2xl+) */}
-          <button
-            onClick={() => setShowRateInfoModal(true)}
-            className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-100 hover:bg-emerald-50 text-xs border border-slate-200 hover:border-emerald-300 transition-all cursor-pointer shadow-2xs group"
-            type="button"
-            title="Click to view details about the Active Standard Fab Rate Sheet"
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
-            <span className="font-mono text-slate-600 text-[11px] group-hover:text-emerald-900">
-              Standard Fab Rate Sheet:
-            </span>
-            <span className="text-[11px] font-bold text-emerald-800 uppercase font-mono group-hover:text-emerald-700">
-              Active (INR ₹)
-            </span>
-            <Info className="w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-700 ml-0.5" />
-          </button>
 
           {/* Hindi / English Language Switch Toggle Button (md+ header; also in Mobile Drawer & Profile Sheet) */}
           <button
@@ -1188,85 +1174,6 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* Educational Explanation Popover Modal for Rate Sheet */}
-      {showRateInfoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col">
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-blue-900 to-indigo-900 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500 text-white flex items-center justify-center font-bold">
-                  ₹
-                </div>
-                <div>
-                  <h3 className="font-bold text-sm tracking-tight text-white">Standard Fab Rate Sheet</h3>
-                  <p className="text-[11px] text-blue-200 font-mono">Master Price Engine • Active Status (INR ₹)</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowRateInfoModal(false)}
-                className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-                type="button"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-4 text-xs text-slate-600 leading-relaxed overflow-y-auto max-h-[75vh]">
-              <div>
-                <h4 className="font-bold text-slate-900 text-sm mb-1">What is this rate sheet?</h4>
-                <p>
-                  The <strong>Standard Fab Rate Sheet</strong> is your active pricing book. It defines the base fabrication cost per square foot for every UPVC window, door, and ventilator typology (e.g., 2-Track Sliding Window at ₹380/sq.ft, Casement Door at ₹480/sq.ft).
-                </p>
-              </div>
-
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
-                <div className="flex items-center gap-2 font-bold text-emerald-900">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                  <span>Why does it show &quot;Active (INR ₹)&quot;?</span>
-                </div>
-                <p className="text-emerald-800 text-[11.5px]">
-                  It confirms that all live price calculations in the <strong>New Quotation Builder</strong>, <strong>Invoice Generator</strong>, and <strong>Workshop Schedules</strong> are automatically calculated using Indian Rupees (₹) from this verified catalog.
-                </p>
-              </div>
-
-              <div>
-                <h4 className="font-bold text-slate-900 mb-1">What factors does it calculate?</h4>
-                <ul className="list-disc pl-5 space-y-1 text-slate-700">
-                  <li><strong>Base Profile &amp; Sash Extrusions</strong>: Multi-chamber Kommerling / Deceuninck profiles.</li>
-                  <li><strong>Glazing Options</strong>: 5mm Toughened Clear, 24mm DGU Soundproof, Frosted.</li>
-                  <li><strong>Hardware &amp; Rollers</strong>: Heavy-duty brass tandem rollers, multi-point transmission gear locks.</li>
-                  <li><strong>18% GST Compliance</strong>: Automatic CGST (9%) + SGST (9%) or IGST (18%) tax schedules.</li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-              <button
-                onClick={() => setShowRateInfoModal(false)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100 transition-colors text-xs"
-                type="button"
-              >
-                Close
-              </button>
-
-              {onSelectTab && (
-                <button
-                  onClick={() => {
-                    setShowRateInfoModal(false);
-                    onSelectTab('products-rates');
-                  }}
-                  className="px-4 py-2 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700 transition-colors text-xs flex items-center gap-1.5 shadow-xs"
-                  type="button"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Customize Rate Sheet</span>
-                  <ExternalLink className="w-3 h-3 ml-0.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 };

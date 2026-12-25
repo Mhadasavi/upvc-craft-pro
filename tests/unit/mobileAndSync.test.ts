@@ -82,7 +82,26 @@ test('Header displays offline queued badge and Synced indicator accurately', () 
   );
   assert.match(offlineHtml, /Offline — 2 quotes queued/);
 
-  const syncedHtml = renderToStaticMarkup(
+  const nativeSyncedHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(Header, {
+        activeTab: 'dashboard',
+        quoteNumber: 'QUO-2026-101',
+        onSearchChange: () => {},
+        searchQuery: '',
+        ownerName: 'Rakesh Sharma',
+        ownerRole: 'Owner',
+        isOnline: true,
+        pendingSyncQueue: [],
+        showSyncStatus: true,
+      })
+    )
+  );
+  assert.match(nativeSyncedHtml, /Synced/);
+
+  const webOnlineHtml = renderToStaticMarkup(
     React.createElement(
       LanguageProvider,
       null,
@@ -98,7 +117,7 @@ test('Header displays offline queued badge and Synced indicator accurately', () 
       })
     )
   );
-  assert.match(syncedHtml, /Synced/);
+  assert.equal(webOnlineHtml.includes('Synced'), false);
 });
 
 test('ConfigurationForm dimension inputs set inputMode="decimal" for mobile keypads', () => {

@@ -73,6 +73,9 @@ test('Header hides mobile-crowding utility controls behind md+ breakpoints while
   assert.ok(html.includes('hidden md:inline-flex'));
   // Notification bell badge anchored inside corner instead of overlapping outer header edge
   assert.ok(html.includes('top-0.5 right-0.5'));
+  // Global header omits static "Standard Fab Rate Sheet" status clutter and gives search wider xl+ space
+  assert.equal(html.includes('Standard Fab Rate Sheet'), false);
+  assert.ok(html.includes('xl:w-[360px]'));
 });
 
 test('Sidebar localizes Workshop and Admin labels and exposes mobile drawer quick utility controls', () => {
@@ -103,6 +106,8 @@ test('Sidebar localizes Workshop and Admin labels and exposes mobile drawer quic
   assert.ok(html.includes('Admin Console'));
   assert.ok(html.includes('Sign Out'));
   assert.ok(html.includes('Dark'));
+  assert.equal(html.includes('Quick Fab Rate Tier 1'), false);
+  assert.ok(html.includes('Workshop Pro • Business'));
 });
 
 test('QuotationsView, InvoicesView, ProductsRatesView, and QuotationTable render dual mobile cards (md:hidden) and scrollable desktop tables', () => {
