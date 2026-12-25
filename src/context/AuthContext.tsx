@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { AdminUserAccount, AuthUser, OrgRole, SubscriptionStatus, SubscriptionTier } from '../types';
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { getScopedKey, setActiveStorageUser, STORAGE_KEYS } from '../utils/storage';
+import { addOperationBreadcrumb, reportOperationFailure } from '../lib/monitoring';
 
 interface SignUpParams {
   email: string;
@@ -394,11 +395,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (isSupabaseConfigured && supabase) {
+      addOperationBreadcrumb({ category: 'auth', message: 'Supabase email sign-in started' });
       const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
       if (error) {
+        const isExpectedCreds = /invalid login credentials|email not confirmed/i.test(error.message || '');
+        reportOperationFailure({
+          errorCode: 'AUTH_OPERATION_FAILED',
+          operation: 'auth.sign_in',
+          screen: 'auth',
+          error: new Error(error.message || 'Sign-in failed'),
+          isExpectedValidation: isExpectedCreds,
+          severity: 'warning',
+        });
         return { success: false, error: error.message };
       }
       if (data.user) {
@@ -444,6 +455,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     if (isSupabaseConfigured && supabase) {
+      addOperationBreadcrumb({ category: 'auth', message: 'Supabase account registration started' });
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
         password,
@@ -456,6 +468,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
       });
       if (error) {
+        const isExpectedInput = /already registered|password|valid email/i.test(error.message || '');
+        reportOperationFailure({
+          errorCode: 'AUTH_OPERATION_FAILED',
+          operation: 'auth.sign_up',
+          screen: 'auth',
+          error: new Error(error.message || 'Sign-up failed'),
+          isExpectedValidation: isExpectedInput,
+          severity: 'warning',
+        });
         return { success: false, error: error.message };
       }
       if (data.session && data.user) {

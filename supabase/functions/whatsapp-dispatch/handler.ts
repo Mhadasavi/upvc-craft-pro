@@ -6,6 +6,7 @@ import {
   sanitizeProviderError,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import { safeUpstreamFetch, type FetchLike } from '../_shared/ssrfAndProviders.ts';
 import {
   BackendDatabaseError,
@@ -25,7 +26,7 @@ export interface WhatsappDispatchDeps {
 export function createWhatsappDispatchHandler(deps: WhatsappDispatchDeps) {
   const { env, fetchImpl = fetch } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('whatsapp-dispatch', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (!cors.allowed) {
       return errorResponse('CORS_ORIGIN_FORBIDDEN', 'Origin is not permitted.', 403, cors.headers);
@@ -177,5 +178,5 @@ export function createWhatsappDispatchHandler(deps: WhatsappDispatchDeps) {
     });
 
     return jsonResponse({ ok: true, dispatched: true }, 200, cors.headers);
-  };
+  }, fetchImpl);
 }

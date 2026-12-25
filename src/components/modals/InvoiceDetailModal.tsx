@@ -607,7 +607,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         setTimeout(() => setShareFeedback(null), 7000);
       }
     } catch (err: any) {
-      setShareFeedback(err?.message || 'Failed to generate invoice PDF.');
+      const refId = err?.diagnosticEventId ? ` (Ref: ${err.diagnosticEventId})` : '';
+      setShareFeedback(`Could not share invoice PDF${refId}. Please retry.`);
     } finally {
       setIsSharingPdf(false);
     }
@@ -741,7 +742,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 2500);
     } catch (err: any) {
-      setShareFeedback(err?.message || 'Failed to generate PDF.');
+      const refId = err?.diagnosticEventId ? ` (Ref: ${err.diagnosticEventId})` : '';
+      setShareFeedback(`Could not generate invoice PDF${refId}. Please retry.`);
     } finally {
       setIsDownloadingPdf(false);
     }

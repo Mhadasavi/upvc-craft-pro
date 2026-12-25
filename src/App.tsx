@@ -31,6 +31,11 @@ import {
   WorkspaceMode,
 } from './types';
 import { canCreateQuotation } from './utils/subscription';
+import {
+  addOperationBreadcrumb,
+  reportOperationFailure,
+  setMonitoringScreenContext,
+} from './lib/monitoring';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import {
@@ -560,6 +565,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     if (!useCloud) return;
     const pending = loadPendingSyncQueue(user.id);
     if (pending.length === 0) return;
+    addOperationBreadcrumb({
+      category: 'sync.queue',
+      message: `Flushing ${pending.length} queued offline mutations`,
+      data: { queuedCount: pending.length },
+    });
     setIsSyncingQueue(true);
     try {
       for (const m of pending) {
@@ -586,8 +596,25 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           const ld = leads.find((x) => x.id === m.payloadId);
           ok = ld ? await dbSaveLead(user.id, ld) : true;
         }
-        if (ok) clearSyncMutation(m.entity, m.payloadId, user.id);
+        if (ok) {
+          clearSyncMutation(m.entity, m.payloadId, user.id);
+        } else {
+          reportOperationFailure({
+            errorCode: 'SYNC_OPERATION_FAILED',
+            operation: `sync.flush.${m.entity}`,
+            error: new Error(`Cloud sync flush failed for ${m.entity}`),
+            severity: 'warning',
+            metadata: { entityType: m.entity, queuedCount: pending.length },
+          });
+        }
       }
+    } catch (err) {
+      reportOperationFailure({
+        errorCode: 'SYNC_OPERATION_FAILED',
+        operation: 'sync.flush_queue',
+        error: err,
+        metadata: { queuedCount: pending.length },
+      });
     } finally {
       setPendingSyncQueue(loadPendingSyncQueue(user.id));
       setIsSyncingQueue(false);
@@ -618,11 +645,34 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       enqueueSyncMutation(entity, payloadId, user.id);
       return false;
     }
-    const ok = await saveFn();
-    if (!ok) {
+    try {
+      const ok = await saveFn();
+      if (!ok) {
+        enqueueSyncMutation(entity, payloadId, user.id);
+        reportOperationFailure({
+          errorCode:
+            entity === 'invoice'
+              ? 'INVOICE_CREATE_FAILED'
+              : entity === 'challan' || entity === 'job'
+              ? 'WORKSHOP_OPERATION_FAILED'
+              : 'SYNC_OPERATION_FAILED',
+          operation: `cloud.persist.${entity}`,
+          error: new Error(`Cloud save returned false for ${entity}`),
+          severity: 'warning',
+          metadata: { entityType: entity },
+        });
+      }
+      return ok;
+    } catch (err) {
       enqueueSyncMutation(entity, payloadId, user.id);
+      reportOperationFailure({
+        errorCode: 'SYNC_OPERATION_FAILED',
+        operation: `cloud.persist.${entity}`,
+        error: err,
+        metadata: { entityType: entity },
+      });
+      return false;
     }
-    return ok;
   };
 
   // Auto-sync collections to user-scoped localStorage cache
@@ -1602,10 +1652,22 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       };
       updatedQuotes = quotations.map((q, idx) => (idx === existingIndex ? updated : q));
       setQuotations(updatedQuotes);
+      addOperationBreadcrumb({
+        category: 'quotation.update',
+        message: 'Saving updated quotation',
+        data: { itemCount: updated.items.length, status: updated.status },
+      });
       if (useCloud) {
         const ok = await dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
         if (!ok) {
           enqueueSyncMutation('quotation', updated.id, user.id);
+          reportOperationFailure({
+            errorCode: 'QUOTE_UPDATE_FAILED',
+            operation: 'quotation.update',
+            error: new Error('Cloud quotation update failed while saving'),
+            severity: 'warning',
+            metadata: { itemCount: updated.items.length, isOnline },
+          });
           showToast('Saved locally & queued for cloud sync when online.');
         } else {
           showToast(`Quotation ${activeQuoteNumber} updated successfully!`);
@@ -1636,10 +1698,22 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       };
       updatedQuotes = [newQuote, ...quotations];
       setQuotations(updatedQuotes);
+      addOperationBreadcrumb({
+        category: 'quotation.create',
+        message: 'Creating new quotation',
+        data: { itemCount: newQuote.items.length, status: newQuote.status },
+      });
       if (useCloud) {
         const ok = await dbSaveQuotation(user.id, newQuote, appSettings.invoice.defaultGstRate);
         if (!ok) {
           enqueueSyncMutation('quotation', newQuote.id, user.id);
+          reportOperationFailure({
+            errorCode: 'QUOTE_SAVE_FAILED',
+            operation: 'quotation.create',
+            error: new Error('Cloud quotation save failed'),
+            severity: 'warning',
+            metadata: { itemCount: newQuote.items.length, isOnline },
+          });
           showToast('Saved locally & queued for cloud sync when online.');
         } else {
           showToast(`Quotation ${activeQuoteNumber} saved to database!`);
@@ -1684,12 +1758,18 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     showToast(`Duplicated as new quotation ${nextNumber}!`);
   };
 
-  // Always reset viewport scroll to the top when switching routes/tabs
+  // Always reset viewport scroll to the top when switching routes/tabs and track screen context
   useEffect(() => {
+    setMonitoringScreenContext(activeTab);
+    addOperationBreadcrumb({
+      category: 'navigation',
+      message: `Navigated to ${activeTab}`,
+      data: { screen: activeTab, workspaceMode },
+    });
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     }
-  }, [activeTab]);
+  }, [activeTab, workspaceMode]);
 
   // Register top-level app overlays with the LIFO Android hardware Back dismissal stack
   useRegisterBackDismiss(mobileMenuOpen, () => setMobileMenuOpen(false));

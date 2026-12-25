@@ -74,7 +74,9 @@ export function evaluateCors(req: Request, env: EnvReader): {
     headers: {
       ...baseHeaders,
       'Access-Control-Allow-Origin': normalizedOrigin,
-      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-idempotency-key',
+      'Access-Control-Allow-Headers':
+        'authorization, x-client-info, apikey, content-type, x-idempotency-key, x-correlation-id',
+      'Access-Control-Expose-Headers': 'x-correlation-id',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Max-Age': '3600',
     },

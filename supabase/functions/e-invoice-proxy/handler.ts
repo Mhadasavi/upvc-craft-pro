@@ -6,6 +6,7 @@ import {
   parseJsonBodyStrict,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import {
   resolveProviderEnvironment,
   resolveSupportedProvider,
@@ -29,7 +30,7 @@ export interface EInvoiceProxyDeps {
 export function createEInvoiceProxyHandler(deps: EInvoiceProxyDeps) {
   const { env, fetchImpl = fetch } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('e-invoice-proxy', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (!cors.allowed) {
       return errorResponse('CORS_ORIGIN_FORBIDDEN', 'Origin is not permitted.', 403, cors.headers);
@@ -283,5 +284,5 @@ export function createEInvoiceProxyHandler(deps: EInvoiceProxyDeps) {
       cors.headers,
       { operationId }
     );
-  };
+  }, fetchImpl);
 }

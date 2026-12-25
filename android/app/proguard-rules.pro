@@ -12,9 +12,14 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Capacitor custom diagnostic plugin class & methods intact under R8 minification
+-keep class com.upvccraftpro.app.NativeDiagnosticsPlugin { *; }
+-keepclassmembers class com.upvccraftpro.app.NativeDiagnosticsPlugin {
+    @com.getcapacitor.PluginMethod <methods>;
+}
+
+# Preserve line numbers for stack trace diagnostics
+-keepattributes SourceFile,LineNumberTable
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

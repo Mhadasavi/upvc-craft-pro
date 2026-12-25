@@ -1,5 +1,10 @@
 import { compressDataUrl, compressImageToDataUrl } from './mediaStorageService';
 import { isSupabaseConfigured, supabase } from '../utils/supabaseClient';
+import {
+  addOperationBreadcrumb,
+  createCorrelationId,
+  reportOperationFailure,
+} from '../lib/monitoring';
 
 export type OcrDocumentKind = 'measurement_sheet' | 'rate_card';
 export type OcrMeasurementUnit = 'in' | 'in-soot' | 'soot' | 'mm' | 'cm' | 'ft';
@@ -46,8 +51,18 @@ async function invokeGeminiOcrEdge(params: {
     };
   }
 
+  const correlationId = createCorrelationId();
+  addOperationBreadcrumb({
+    category: 'ocr.extract',
+    message: `Invoking Gemini OCR (${params.documentKind})`,
+    data: { correlationId, documentKind: params.documentKind },
+  });
+
   try {
     const { data, error } = await supabase.functions.invoke('gemini-ocr-extract', {
+      headers: {
+        'x-correlation-id': correlationId,
+      },
       body: {
         orgId: params.orgId || undefined,
         documentKind: params.documentKind,
@@ -74,6 +89,13 @@ async function invokeGeminiOcrEdge(params: {
         detailedMessage =
           'Could not reach Supabase Edge Function `gemini-ocr-extract`. Deploy it (`npx supabase functions deploy gemini-ocr-extract`), set `GEMINI_API_KEY`, and check `ALLOWED_ORIGINS` (or click Add Row below to enter items manually).';
       }
+      reportOperationFailure({
+        errorCode: 'OCR_EXTRACTION_FAILED',
+        operation: 'ocr.gemini_extract',
+        error: new Error(detailedMessage),
+        correlationId,
+        metadata: { upstreamCode: detailedCode, documentKind: params.documentKind },
+      });
       return {
         ok: false,
         items: [],
@@ -84,6 +106,13 @@ async function invokeGeminiOcrEdge(params: {
 
     const payload = data as { ok?: boolean; items?: OcrExtractedRow[]; error?: string; code?: string } | null;
     if (!payload?.ok) {
+      reportOperationFailure({
+        errorCode: 'OCR_EXTRACTION_FAILED',
+        operation: 'ocr.gemini_extract',
+        error: new Error(payload?.error || 'OCR payload error'),
+        correlationId,
+        metadata: { upstreamCode: payload?.code || 'OCR_FAILED', documentKind: params.documentKind },
+      });
       return {
         ok: false,
         items: [],
@@ -97,6 +126,13 @@ async function invokeGeminiOcrEdge(params: {
       items: Array.isArray(payload.items) ? payload.items : [],
     };
   } catch (err: any) {
+    reportOperationFailure({
+      errorCode: 'OCR_EXTRACTION_FAILED',
+      operation: 'ocr.gemini_extract',
+      error: err,
+      correlationId,
+      metadata: { documentKind: params.documentKind },
+    });
     return {
       ok: false,
       items: [],

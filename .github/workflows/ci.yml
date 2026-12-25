@@ -28,8 +28,20 @@ jobs:
       - name: Run unit, GST compliance, and security test suite
         run: npm test
 
-      - name: Build production Vite bundle
-        run: npm run build
+      - name: Build production Vite bundle (and upload private Sentry source maps if configured)
+        env:
+          VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+          VITE_APP_ENV: ${{ vars.VITE_APP_ENV || 'production' }}
+          VITE_APP_RELEASE: upvc-craft-pro@${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+        run: |
+          npm run build
+          if find dist -name '*.map' | grep -q .; then
+            echo "ERROR: Unstripped .map source maps found in dist/!"
+            exit 1
+          fi
 
       - name: Guard against --no-verify-jwt or hardcoded secrets regressions
         run: |

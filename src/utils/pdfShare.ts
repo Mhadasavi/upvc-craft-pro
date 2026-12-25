@@ -1,6 +1,11 @@
 import { Capacitor } from '@capacitor/core';
 import { buildDocumentBaseTitle } from './printDocument';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
+import {
+  addOperationBreadcrumb,
+  createCorrelationId,
+  reportOperationFailure,
+} from '../lib/monitoring';
 
 export interface SharePdfWhatsAppParams {
   htmlContent: string;
@@ -123,6 +128,13 @@ export async function generatePdfFileFromHtml(
   customerName: string | undefined,
   docNumber: string
 ): Promise<File> {
+  const correlationId = createCorrelationId();
+  addOperationBreadcrumb({
+    category: 'pdf.export',
+    message: 'Started PDF generation from document HTML',
+    data: { correlationId, htmlLength: htmlContent.length },
+  });
+
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas'),
     import('jspdf'),
@@ -202,6 +214,24 @@ export async function generatePdfFileFromHtml(
 
     const blob = pdf.output('blob');
     return new File([blob], pdfFilename, { type: 'application/pdf' });
+  } catch (err) {
+    const reported = reportOperationFailure({
+      errorCode: 'PDF_EXPORT_FAILED',
+      operation: 'pdf.generate_from_html',
+      error: err,
+      correlationId,
+      metadata: {
+        htmlLength: htmlContent.length,
+        isNative: Capacitor.isNativePlatform(),
+      },
+    });
+    if (err instanceof Error) {
+      (err as Error & { diagnosticEventId?: string }).diagnosticEventId = reported.eventId;
+      throw err;
+    }
+    const wrapped = new Error(`PDF export failed (Ref: ${reported.eventId})`);
+    (wrapped as Error & { diagnosticEventId?: string }).diagnosticEventId = reported.eventId;
+    throw wrapped;
   } finally {
     if (iframe.parentNode) {
       iframe.parentNode.removeChild(iframe);
@@ -265,6 +295,13 @@ async function shareFileWithCapacitor(
       return 'cancelled';
     }
     console.warn('[Capacitor Share] Native PDF share failed, falling back:', err);
+    reportOperationFailure({
+      errorCode: 'FILE_SHARE_FAILED',
+      operation: 'pdf.capacitor_share',
+      error: err,
+      severity: 'warning',
+      metadata: { platform: Capacitor.getPlatform() },
+    });
     return 'unsupported';
   }
 }
@@ -404,8 +441,17 @@ export async function dispatchWhatsAppCloudApi(params: {
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, code: 'OFFLINE', error: 'Supabase Cloud Auth is required for WhatsApp Cloud API dispatch.' };
   }
+  const correlationId = createCorrelationId();
   try {
+    addOperationBreadcrumb({
+      category: 'whatsapp.dispatch',
+      message: `Dispatching WhatsApp Cloud message (${params.docType})`,
+      data: { correlationId, docType: params.docType },
+    });
     const { data, error } = await supabase.functions.invoke('whatsapp-dispatch', {
+      headers: {
+        'x-correlation-id': correlationId,
+      },
       body: {
         orgId: params.orgId,
         recipientPhone: params.recipientPhone,
@@ -423,6 +469,13 @@ export async function dispatchWhatsAppCloudApi(params: {
         if (ctxBody?.message) msg = ctxBody.message;
         if (ctxBody?.code) code = ctxBody.code;
       } catch {}
+      reportOperationFailure({
+        errorCode: 'API_REQUEST_FAILED',
+        operation: 'whatsapp.dispatch',
+        error: new Error(msg),
+        correlationId,
+        metadata: { upstreamCode: code, docType: params.docType },
+      });
       return { ok: false, code, error: msg };
     }
     if (data?.ok) {
@@ -430,6 +483,13 @@ export async function dispatchWhatsAppCloudApi(params: {
     }
     return { ok: false, code: data?.code || 'DISPATCH_FAILED', error: data?.message || 'Unexpected WhatsApp API response.' };
   } catch (err: any) {
+    reportOperationFailure({
+      errorCode: 'API_REQUEST_FAILED',
+      operation: 'whatsapp.dispatch',
+      error: err,
+      correlationId,
+      metadata: { docType: params.docType },
+    });
     return { ok: false, code: 'NETWORK_ERROR', error: err?.message || 'Failed calling WhatsApp dispatch.' };
   }
 }
