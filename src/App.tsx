@@ -1858,7 +1858,13 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     if (useCloud) {
       const res = await dbSaveBusinessProfile(user.id, sanitized, user.orgId);
       if (!res.success) {
-        showToast(`Cloud save failed: ${res.error || 'Check connection or database permissions.'}`);
+        reportOperationFailure({
+          errorCode: 'SYNC_OPERATION_FAILED',
+          operation: 'profile.save',
+          error: new Error(res.error || 'Could not sync shop profile'),
+          severity: 'warning',
+        });
+        showToast('Could not sync shop profile right now. Saved locally — please check your internet connection.');
         return;
       }
     }
@@ -2114,7 +2120,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 showToast(
                   useCloud
                     ? 'Copied customer quote approval portal link!'
-                    : 'Local portal link copied (same browser only; connect Supabase Cloud for external customer access).'
+                    : 'Local preview link copied (works in this browser; sign in online to share with customers).'
                 );
               }}
               onOpenSharePortal={async (q) => {

@@ -1752,7 +1752,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-blue-900 text-[11px]">
-                <strong>Security Notice:</strong> API keys and NIC credentials are never stored in browser localStorage or frontend settings. Deploy Edge Functions with JWT verification enabled (<code className="font-mono font-bold">supabase functions deploy eway-bill-proxy gst-integration-config</code>) and set server secret <code className="font-mono font-bold">GST_CREDENTIALS_ENCRYPTION_KEY</code>. Offline NIC JSON export on <code className="font-mono">ewaybillgst.gov.in</code> always remains available.
+                <strong>Security Notice:</strong> API keys and NIC portal credentials are encrypted securely on the server and never stored in browser settings. Offline NIC JSON export on <code className="font-mono">ewaybillgst.gov.in</code> always remains available.
               </div>
             </div>
           </div>
@@ -2947,7 +2947,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {teamMsg && <div className="text-[11px] font-semibold text-blue-800">{teamMsg}</div>}
                 {orgMembers.length === 0 ? (
                   <p className="text-[11px] text-slate-500">
-                    Connect Supabase Cloud + run Migration 0001 to manage multi-user organization memberships.
+                    Sign in online with your shop workspace account to invite and manage team members.
                   </p>
                 ) : (
                   <div className="divide-y divide-slate-200 bg-white rounded-lg border border-slate-200">

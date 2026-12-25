@@ -906,7 +906,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     disabled={isSharingPdf}
                     className="h-8 px-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                     type="button"
-                    title="Send automated invoice update via Meta WhatsApp Cloud API Edge Function"
+                    title="Send automated invoice update via WhatsApp"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span className="hidden md:inline">Cloud WA</span>

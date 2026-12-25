@@ -44,14 +44,14 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
     if (isLocalOrDemo && onSelectPlanPreview) {
       onSelectPlanPreview(tier);
       setCheckoutNotice(
-        `Switched local workspace preview to ${tier.toUpperCase()} plan. Live Razorpay Subscriptions activate automatically when RAZORPAY_KEY_ID & RAZORPAY_WEBHOOK_SECRET are configured.`
+        `Switched local workspace preview to ${tier.toUpperCase()} plan. Online billing requires a signed-in shop account.`
       );
       return;
     }
     setCheckoutNotice(
-      `Razorpay Checkout for ${tier.toUpperCase()} (₹${priceInr.toLocaleString('en-IN')}/${
+      `${tier.toUpperCase()} plan (₹${priceInr.toLocaleString('en-IN')}/${
         billingCycle === 'monthly' ? 'mo' : 'yr'
-      }) is ready — configure VITE_RAZORPAY_KEY_ID and RAZORPAY_WEBHOOK_SECRET to enable live recurring UPI/Card billing.`
+      }) selected — online Razorpay UPI/Card billing is not enabled for this workspace yet. Contact support to activate.`
     );
   };
 

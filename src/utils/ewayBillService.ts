@@ -465,7 +465,7 @@ export async function generateEwayBillViaGsp(params: {
       success: false,
       status: 'failed',
       message:
-        'Supabase authenticated cloud session is required for Live E-Way Bill generation. Use "Download NIC JSON" in offline/local mode.',
+        'Please sign in while online to generate a live E-Way Bill. Use "Download NIC JSON" when working offline.',
       payload,
     };
   }
@@ -506,7 +506,7 @@ export async function generateEwayBillViaGsp(params: {
         rawMsg.includes('Failed to send a request') ||
         rawMsg.includes('FunctionsFetchError') ||
         rawMsg.includes('Failed to fetch');
-      reportOperationFailure({
+      const reported = reportOperationFailure({
         errorCode: 'GST_COMPLIANCE_FAILED',
         operation: 'gst.eway_bill.generate',
         error: new Error(rawMsg || 'eway-bill-proxy invocation failed'),
@@ -517,8 +517,8 @@ export async function generateEwayBillViaGsp(params: {
         success: false,
         status: 'failed',
         message: isPreflightOrFetchError
-          ? 'Could not reach authenticated Edge Function "eway-bill-proxy". Ensure it is deployed with JWT verification enabled (`supabase functions deploy eway-bill-proxy`) and CORS ALLOWED_ORIGINS includes this app origin.'
-          : rawMsg || 'Supabase Edge Function "eway-bill-proxy" returned an error.',
+          ? `Could not connect to the live E-Way Bill service right now (Ref: ${reported.eventId}). Check your internet connection or use "Download NIC JSON" below.`
+          : `Could not generate E-Way Bill automatically (Ref: ${reported.eventId}). Please verify your GST details or use "Download NIC JSON" below.`,
         payload,
       };
     }
@@ -578,7 +578,7 @@ export async function generateEwayBillViaGsp(params: {
       payload,
     };
   } catch (err: any) {
-    reportOperationFailure({
+    const reported = reportOperationFailure({
       errorCode: 'GST_COMPLIANCE_FAILED',
       operation: 'gst.eway_bill.generate',
       error: err,
@@ -588,9 +588,7 @@ export async function generateEwayBillViaGsp(params: {
     return {
       success: false,
       status: 'failed',
-      message:
-        err?.message ||
-        'Network error reaching GSP Proxy. You can download the NIC EWB JSON below to generate on ewaybillgst.gov.in.',
+      message: `Could not connect to the E-Way Bill service right now (Ref: ${reported.eventId}). Please check your internet connection or download the NIC JSON below.`,
       payload,
     };
   }
@@ -606,9 +604,11 @@ export async function reconcileEwayBillOperation(params: {
   validUpto?: string;
 }): Promise<{ ok: boolean; message: string }> {
   if (!isSupabaseConfigured || !supabase) {
-    return { ok: false, message: 'Supabase cloud connection is required to reconcile server operations.' };
+    return { ok: false, message: 'Online account sign-in is required to update E-Way Bill status.' };
   }
+  const correlationId = createCorrelationId();
   const { data, error } = await supabase.functions.invoke('eway-bill-proxy', {
+    headers: { 'x-correlation-id': correlationId },
     body: {
       action: 'reconcile',
       orgId: params.orgId,
@@ -621,7 +621,13 @@ export async function reconcileEwayBillOperation(params: {
     },
   });
   if (error || !data?.ok) {
-    return { ok: false, message: data?.error || error?.message || 'Reconciliation failed.' };
+    const reported = reportOperationFailure({
+      errorCode: 'GST_COMPLIANCE_FAILED',
+      operation: 'gst.eway_bill.reconcile',
+      error: new Error(data?.error || error?.message || 'E-Way Bill reconciliation failed'),
+      correlationId,
+    });
+    return { ok: false, message: `Could not update E-Way Bill status right now (Ref: ${reported.eventId}). Please try again.` };
   }
   return {
     ok: true,
