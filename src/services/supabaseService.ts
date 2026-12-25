@@ -843,7 +843,7 @@ export async function dbSaveBusinessProfile(
   orgId?: string
 ): Promise<{ success: boolean; error?: string }> {
   if (!isSupabaseConfigured || !supabase || !userId) {
-    return { success: false, error: 'Supabase cloud auth is not configured.' };
+    return { success: false, error: 'Online account session is not active.' };
   }
   try {
     const cleanGstin = (profile.gstin || '').trim().toUpperCase().slice(0, 15);
@@ -1556,10 +1556,10 @@ export async function dbAddOrgMemberByEmail(
       },
       { onConflict: 'org_id,user_id' }
     );
-    if (error) return { success: false, error: error.message };
+    if (error) return { success: false, error: 'Could not add team member right now. Please check permissions and try again.' };
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed adding team member.' };
+  } catch {
+    return { success: false, error: 'Could not add team member right now. Please check your internet connection.' };
   }
 }
 
@@ -1677,10 +1677,10 @@ export async function dbApprovePublicQuoteByToken(
       p_signature_url: signatureUrl || null,
       p_site_photos: sitePhotos && sitePhotos.length > 0 ? sitePhotos : null,
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: 'Could not confirm quotation approval right now. Please try again.' };
     return data || { ok: false, error: 'Unexpected portal response' };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'Approval failed' };
+  } catch {
+    return { ok: false, error: 'Could not connect to approve quotation. Please check your internet connection and try again.' };
   }
 }
 
@@ -1696,10 +1696,10 @@ export async function dbAttachPublicQuotePhotosByToken(
       p_token: token,
       p_site_photos: sitePhotos.slice(0, 3),
     });
-    if (error) return { ok: false, error: error.message };
+    if (error) return { ok: false, error: 'Could not upload site photos right now. Please try again.' };
     return data || { ok: false, error: 'Unexpected portal response' };
-  } catch (err: any) {
-    return { ok: false, error: err?.message || 'Could not save site photos' };
+  } catch {
+    return { ok: false, error: 'Could not connect to save site photos. Please check your internet connection and try again.' };
   }
 }
 

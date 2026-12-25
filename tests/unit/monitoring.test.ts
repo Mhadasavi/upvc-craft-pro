@@ -22,6 +22,9 @@ import {
   withEdgeObservability,
 } from '../../supabase/functions/_shared/telemetry.ts';
 import { evaluateCors, type EnvReader } from '../../supabase/functions/_shared/security.ts';
+import { extractItemsFromDataUrlViaEdge } from '../../src/services/geminiOcrService.ts';
+import { dispatchWhatsAppCloudApi } from '../../src/utils/pdfShare.ts';
+import { fetchGstIntegrationStatuses } from '../../src/services/gstVaultService.ts';
 
 function makeMemoryStorage() {
   const store = new Map<string, string>();
@@ -264,4 +267,51 @@ test('Edge Function telemetry propagates safe X-Correlation-ID, formats Sentry e
   assert.ok(!capturedPosts[0].body.includes('09AAACR5055K1Z7'));
   assert.ok(!capturedPosts[0].body.includes('9876543210'));
   assert.ok(sanitizeEdgeErrorText('Test 09AAACR5055K1Z7').includes('[REDACTED_GSTIN]'));
+});
+
+test('Photo OCR service returns friendly non-technical messages offline and when unconfigured', async () => {
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { onLine: false },
+    });
+    const offlineRes = await extractItemsFromDataUrlViaEdge({
+      dataUrl: 'data:image/jpeg;base64,AA==',
+      documentKind: 'measurement_sheet',
+    });
+    assert.equal(offlineRes.ok, false);
+    assert.equal(offlineRes.code, 'OFFLINE');
+    assert.ok(!/gemini-ocr-extract|GEMINI_API_KEY|ALLOWED_ORIGINS|npx supabase/i.test(offlineRes.error || ''));
+    assert.ok(/offline/i.test(offlineRes.error || ''));
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { onLine: true },
+    });
+    const localRes = await extractItemsFromDataUrlViaEdge({
+      dataUrl: 'data:image/jpeg;base64,AA==',
+      documentKind: 'rate_card',
+    });
+    assert.equal(localRes.ok, false);
+    assert.ok(!/gemini-ocr-extract|GEMINI_API_KEY|ALLOWED_ORIGINS|npx supabase/i.test(localRes.error || ''));
+
+    const waRes = await dispatchWhatsAppCloudApi({
+      recipientPhone: '9876543210',
+      docType: 'quotation',
+      docId: 'q1',
+      docNumber: 'QUO-1',
+      message: 'test',
+    });
+    assert.equal(waRes.ok, false);
+    assert.ok(!/Supabase|Edge Function|whatsapp-dispatch/i.test(waRes.error || ''));
+
+    const vaultRes = await fetchGstIntegrationStatuses({});
+    assert.equal(vaultRes.ok, false);
+    assert.ok(!/Supabase|Edge Function|gst-integration-config/i.test(vaultRes.error || ''));
+  } finally {
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    }
+  }
 });

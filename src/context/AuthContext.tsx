@@ -260,7 +260,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       if (orgMemQuery.error) {
         console.warn('[Auth] Failed querying organization_members:', orgMemQuery.error.message);
-        setProfileSyncWarning(`Organization lookup error (${orgMemQuery.error.code || 'RLS'}): ${orgMemQuery.error.message}`);
+        reportOperationFailure({
+          errorCode: 'AUTH_OPERATION_FAILED',
+          operation: 'auth.org_lookup',
+          error: new Error(orgMemQuery.error.message),
+          severity: 'warning',
+          metadata: { upstreamCode: orgMemQuery.error.code || 'ORG_QUERY_ERROR' },
+        });
+        setProfileSyncWarning('Could not sync workspace permissions right now. Some settings may appear in local mode.');
       }
       const orgMems = orgMemQuery.data;
       if (Array.isArray(orgMems) && orgMems.length > 0) {
@@ -289,7 +296,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err: any) {
       console.warn('[Auth] Could not fetch profile metadata:', err);
-      setProfileSyncWarning(err?.message || 'Unexpected error reading profiles table.');
+      reportOperationFailure({
+        errorCode: 'AUTH_OPERATION_FAILED',
+        operation: 'auth.profile_lookup',
+        error: err,
+        severity: 'warning',
+      });
+      setProfileSyncWarning('Could not sync your shop profile right now. Changes stay saved locally.');
     }
 
     return {

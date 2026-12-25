@@ -439,7 +439,7 @@ export async function dispatchWhatsAppCloudApi(params: {
   message: string;
 }): Promise<{ ok: boolean; messageId?: string; error?: string; code?: string }> {
   if (!isSupabaseConfigured || !supabase) {
-    return { ok: false, code: 'OFFLINE', error: 'Supabase Cloud Auth is required for WhatsApp Cloud API dispatch.' };
+    return { ok: false, code: 'OFFLINE', error: 'Please sign in while online to send automated WhatsApp updates.' };
   }
   const correlationId = createCorrelationId();
   try {
@@ -469,27 +469,34 @@ export async function dispatchWhatsAppCloudApi(params: {
         if (ctxBody?.message) msg = ctxBody.message;
         if (ctxBody?.code) code = ctxBody.code;
       } catch {}
-      reportOperationFailure({
+      const reported = reportOperationFailure({
         errorCode: 'API_REQUEST_FAILED',
         operation: 'whatsapp.dispatch',
         error: new Error(msg),
         correlationId,
         metadata: { upstreamCode: code, docType: params.docType },
       });
-      return { ok: false, code, error: msg };
+      const friendlyError = /failed to send a request|functionsfetcherror|failed to fetch/i.test(msg)
+        ? `Could not connect to automated WhatsApp service (Ref: ${reported.eventId}). Check your internet or use Share PDF directly.`
+        : `Could not send WhatsApp update right now (Ref: ${reported.eventId}). Please try Share PDF directly.`;
+      return { ok: false, code, error: friendlyError };
     }
     if (data?.ok) {
       return { ok: true, messageId: data.messageId };
     }
-    return { ok: false, code: data?.code || 'DISPATCH_FAILED', error: data?.message || 'Unexpected WhatsApp API response.' };
+    return { ok: false, code: data?.code || 'DISPATCH_FAILED', error: 'WhatsApp service did not confirm delivery. Please try Share PDF directly.' };
   } catch (err: any) {
-    reportOperationFailure({
+    const reported = reportOperationFailure({
       errorCode: 'API_REQUEST_FAILED',
       operation: 'whatsapp.dispatch',
       error: err,
       correlationId,
       metadata: { docType: params.docType },
     });
-    return { ok: false, code: 'NETWORK_ERROR', error: err?.message || 'Failed calling WhatsApp dispatch.' };
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: `Could not connect to automated WhatsApp service (Ref: ${reported.eventId}). Check your internet connection or use Share PDF directly.`,
+    };
   }
 }

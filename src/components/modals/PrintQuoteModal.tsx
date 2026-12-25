@@ -447,7 +447,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   disabled={isSharingPdf}
                   className="h-8 px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                   type="button"
-                  title="Send automated text notification via Meta WhatsApp Cloud API Edge Function"
+                  title="Send automated text update via WhatsApp"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
                   <span className="hidden md:inline">Cloud WA</span>

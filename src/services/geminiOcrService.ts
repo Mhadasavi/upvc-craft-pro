@@ -32,12 +32,29 @@ async function invokeGeminiOcrEdge(params: {
   documentKind: OcrDocumentKind;
   orgId?: string;
 }): Promise<OcrExtractResponse> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    addOperationBreadcrumb({
+      category: 'ocr.extract',
+      message: 'Skipped AI scan because device is offline',
+      level: 'info',
+      data: { documentKind: params.documentKind },
+    });
+    return {
+      ok: false,
+      items: [],
+      code: 'OFFLINE',
+      error:
+        'You appear to be offline. Connect to the internet to scan photos with AI, or tap Add Row below to enter items manually.',
+    };
+  }
+
   if (!isSupabaseConfigured || !supabase) {
     return {
       ok: false,
       items: [],
       code: 'CLOUD_NOT_CONFIGURED',
-      error: 'Connect Supabase Cloud & configure GEMINI_API_KEY in Edge Function secrets to scan sheets with Gemini AI.',
+      error:
+        'AI photo scanning is currently unavailable on this setup. Please tap Add Row below to enter items manually.',
     };
   }
 
@@ -47,7 +64,7 @@ async function invokeGeminiOcrEdge(params: {
       ok: false,
       items: [],
       code: 'AUTH_REQUIRED',
-      error: 'Please sign in with your Supabase Cloud account before scanning a sheet.',
+      error: 'Please sign in to your account to scan photos, or tap Add Row below to enter items manually.',
     };
   }
 
@@ -84,29 +101,33 @@ async function invokeGeminiOcrEdge(params: {
           // Ignore unparseable body
         }
       }
-      if (/failed to send a request|failed to fetch/i.test(detailedMessage)) {
+      const isConnectivityError = /failed to send a request|failed to fetch|network/i.test(detailedMessage);
+      if (isConnectivityError) {
         detailedCode = 'EDGE_UNREACHABLE';
-        detailedMessage =
-          'Could not reach Supabase Edge Function `gemini-ocr-extract`. Deploy it (`npx supabase functions deploy gemini-ocr-extract`), set `GEMINI_API_KEY`, and check `ALLOWED_ORIGINS` (or click Add Row below to enter items manually).';
       }
-      reportOperationFailure({
+      const reported = reportOperationFailure({
         errorCode: 'OCR_EXTRACTION_FAILED',
         operation: 'ocr.gemini_extract',
         error: new Error(detailedMessage),
         correlationId,
+        isExpectedValidation: isConnectivityError && typeof navigator !== 'undefined' && navigator.onLine === false,
         metadata: { upstreamCode: detailedCode, documentKind: params.documentKind },
       });
       return {
         ok: false,
         items: [],
         code: detailedCode,
-        error: detailedMessage,
+        error: isConnectivityError
+          ? 'Could not connect to the photo scanning service right now. Please check your internet connection and try again, or tap Add Row below to enter items manually.'
+          : detailedCode === 'RATE_LIMITED'
+          ? 'Too many scans in a short time. Please wait a minute and try again, or tap Add Row below.'
+          : `Could not read items from this photo right now (Ref: ${reported.eventId}). Please try a clearer photo or tap Add Row below to enter items manually.`,
       };
     }
 
     const payload = data as { ok?: boolean; items?: OcrExtractedRow[]; error?: string; code?: string } | null;
     if (!payload?.ok) {
-      reportOperationFailure({
+      const reported = reportOperationFailure({
         errorCode: 'OCR_EXTRACTION_FAILED',
         operation: 'ocr.gemini_extract',
         error: new Error(payload?.error || 'OCR payload error'),
@@ -117,7 +138,7 @@ async function invokeGeminiOcrEdge(params: {
         ok: false,
         items: [],
         code: payload?.code || 'OCR_FAILED',
-        error: payload?.error || 'Gemini OCR did not return extracted items.',
+        error: `Could not recognize items from this photo (Ref: ${reported.eventId}). Please try a clearer photo or tap Add Row below to enter items manually.`,
       };
     }
 
@@ -126,7 +147,7 @@ async function invokeGeminiOcrEdge(params: {
       items: Array.isArray(payload.items) ? payload.items : [],
     };
   } catch (err: any) {
-    reportOperationFailure({
+    const reported = reportOperationFailure({
       errorCode: 'OCR_EXTRACTION_FAILED',
       operation: 'ocr.gemini_extract',
       error: err,
@@ -137,10 +158,7 @@ async function invokeGeminiOcrEdge(params: {
       ok: false,
       items: [],
       code: 'NETWORK_ERROR',
-      error:
-        'Could not reach Supabase Edge Function `gemini-ocr-extract` (' +
-        (err?.message || 'network error') +
-        '). Ensure the Edge Function is deployed and `GEMINI_API_KEY` is set.',
+      error: `Could not connect to the photo scanning service right now (Ref: ${reported.eventId}). Please check your internet connection and try again, or tap Add Row below to enter items manually.`,
     };
   }
 }

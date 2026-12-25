@@ -219,7 +219,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
                     : 'Upload or capture a photo of a handwritten window measurement sheet'}
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Images are compressed client-side and processed via authenticated Supabase Edge Function.
+                  Images are automatically compressed for fast scanning.
                 </div>
               </div>
             </div>
@@ -273,7 +273,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
-                <div className="font-bold">OCR Notice</div>
+                <div className="font-bold">Could Not Scan Photo</div>
                 <div>{errorMsg}</div>
               </div>
             </div>

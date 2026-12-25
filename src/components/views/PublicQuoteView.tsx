@@ -146,8 +146,8 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({ token, onExitP
         } else {
           setErrorMsg(
             isSupabaseConfigured
-              ? 'Quotation link is invalid, expired, or has not been synced to Supabase Cloud yet.'
-              : 'Quotation link not found in this browser (external customer sharing requires Supabase Cloud Auth).'
+              ? 'This quotation link is invalid, expired, or not yet synced by the shop.'
+              : 'Quotation link was not found in this browser (shareable customer links require online sign-in).'
           );
         }
       }
@@ -188,8 +188,8 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({ token, onExitP
       if (!quote.isLocalPreview && isSupabaseConfigured) {
         await dbAttachPublicQuotePhotosByToken(token, nextPhotos);
       }
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to compress and attach site photo.');
+    } catch {
+      setErrorMsg('Could not process this photo. Please try a smaller image.');
     } finally {
       setUploadingPhoto(false);
     }

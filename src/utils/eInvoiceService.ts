@@ -561,7 +561,7 @@ export async function submitEInvoiceViaProxy(params: {
       success: false,
       status: 'failed',
       message:
-        'Live IRP submission requires authenticated Supabase Edge Function connectivity. Download NIC JSON v1.1 for manual upload on einvoice1.gst.gov.in.',
+        'Live E-Invoice registration requires signing in while online. Download the NIC JSON file below to upload manually on einvoice1.gst.gov.in.',
       payload,
     };
   }
@@ -588,7 +588,7 @@ export async function submitEInvoiceViaProxy(params: {
   });
 
   if (error || !data?.ok) {
-    reportOperationFailure({
+    const reported = reportOperationFailure({
       errorCode: 'GST_COMPLIANCE_FAILED',
       operation: 'gst.e_invoice.submit',
       error: new Error(data?.error || error?.message || 'E-Invoice IRP submission failed'),
@@ -604,10 +604,7 @@ export async function submitEInvoiceViaProxy(params: {
       success: false,
       status: 'failed',
       operationId: data?.operationId,
-      message:
-        data?.error ||
-        error?.message ||
-        'Live IRP submission is unavailable without certified GSP onboarding. Use NIC Offline JSON export.',
+      message: `Live E-Invoice registration is unavailable right now (Ref: ${reported.eventId}). You can download the NIC Offline JSON file below.`,
       payload,
     };
   }

@@ -152,8 +152,8 @@ export function restoreDatabaseBackup(
       return { success: false, restoredKeys: [], error: 'Backup JSON did not contain recognizable app collections.' };
     }
     return { success: true, restoredKeys };
-  } catch (err: any) {
-    return { success: false, restoredKeys: [], error: err?.message || 'Failed to parse backup JSON file.' };
+  } catch {
+    return { success: false, restoredKeys: [], error: 'The selected file is not a valid backup file.' };
   }
 }
 
