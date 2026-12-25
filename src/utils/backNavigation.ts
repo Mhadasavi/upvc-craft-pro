@@ -40,6 +40,13 @@ export function dismissTopOverlayIfAny(): boolean {
   return true;
 }
 
+/**
+ * Returns true if any modal, sheet, popover, or mobile drawer is currently registered as open.
+ */
+export function hasActiveBackOverlay(): boolean {
+  return activeOverlayStack.length > 0;
+}
+
 /** Test-only helper to clear any lingering overlay handlers between assertions. */
 export function _resetBackOverlayStackForTest(): void {
   activeOverlayStack.length = 0;

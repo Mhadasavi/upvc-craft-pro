@@ -60,6 +60,8 @@ import {
   Zap,
   Wrench,
   Crown,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
@@ -73,6 +75,7 @@ import {
   resolveEInvoiceConfig,
 } from '../../utils/calculations';
 import { exportDatabaseBackup, clearAllStorageData, setStoredWorkspaceMode } from '../../utils/storage';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ThemeMode } from '../../utils/theme';
 import { parseGstinStructure } from '../../utils/gstLookup';
 import { uploadOrEncodeProfileMedia } from '../../services/mediaStorageService';
@@ -172,6 +175,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [orgGstins, setOrgGstins] = useState<OrgGstinRecord[]>([]);
   const [newBranchGstin, setNewBranchGstin] = useState('');
   const [newBranchTradeName, setNewBranchTradeName] = useState('');
+  const [showAdvancedTeamSection, setShowAdvancedTeamSection] = useState(false);
 
   const loadVaultStatus = async () => {
     const res = await fetchGstIntegrationStatuses({ orgId, integrationKind: 'eway_bill' });
@@ -253,6 +257,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   const handleRestoreFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -274,14 +279,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleResetData = () => {
-    if (
-      window.confirm(
-        'Are you sure you want to reset all records to default demo data? This will clear locally stored custom quotes, invoices, and settings.'
-      )
-    ) {
-      clearAllStorageData();
-      window.location.reload();
-    }
+    setShowResetConfirm(true);
+  };
+
+  const confirmResetData = () => {
+    clearAllStorageData();
+    window.location.reload();
   };
 
   // Test date picker state for quotation date exploration
@@ -303,7 +306,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      alert('File size exceeds 5MB limit. Please choose a smaller image.');
+      setRestoreFeedback('Logo file size exceeds 5MB limit. Please choose a smaller image.');
       return;
     }
     const res = await uploadOrEncodeProfileMedia({
@@ -333,7 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      alert('File size exceeds 5MB limit. Please choose a smaller image.');
+      setRestoreFeedback('Avatar file size exceeds 5MB limit. Please choose a smaller image.');
       return;
     }
     const res = await uploadOrEncodeProfileMedia({
@@ -2724,13 +2727,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
-            {/* Team Accounts, Roles (RBAC), Multi-GSTIN Branches & Industry Profile */}
+            {/* Team Accounts, Roles (RBAC), Multi-GSTIN Branches & Industry Profile (Collapsible for clarity) */}
             <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-4 lg:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedTeamSection((v) => !v)}
+                aria-expanded={showAdvancedTeamSection}
+                className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
+              >
                 <div className="flex items-center gap-2">
                   <Users className="w-4 h-4 text-blue-600" />
-                  <h3 className="text-sm font-bold text-slate-900">Organization Team, Multi-GSTIN &amp; Industry Module</h3>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Team Access, Multi-GSTIN Branches &amp; Industry Module
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {orgMembers.length} team {orgMembers.length === 1 ? 'member' : 'members'} • {orgGstins.length} branch GSTINs • Role: {orgRole.toUpperCase()}
+                    </p>
+                  </div>
                 </div>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">
+                  <span>{showAdvancedTeamSection ? 'Hide' : 'Manage'}</span>
+                  {showAdvancedTeamSection ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </span>
+              </button>
+
+              {showAdvancedTeamSection && (
+              <>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
                 <div className="flex flex-wrap items-center gap-2">
                   {organizations.length > 1 && (
                     <select
@@ -2989,10 +3013,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 )}
               </div>
+              </>
+              )}
             </div>
           </form>
         )}
       </div>
+
+      <ConfirmDialog
+        isOpen={showResetConfirm}
+        onClose={() => setShowResetConfirm(false)}
+        onConfirm={confirmResetData}
+        title="Reset Local Demo Data?"
+        message="This clears locally stored custom quotations, invoices, customers, and settings in this browser and restores default sample data."
+        confirmLabel="Reset Data"
+        tone="danger"
+      />
     </div>
   );
 };

@@ -11,7 +11,9 @@ import {
   WorkspaceMode,
 } from '../../types';
 import { formatINR, isInvoiceEditLocked, roundCurrency } from '../../utils/calculations';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
+import { useLanguage } from '../../context/LanguageContext';
 import { InvoiceDetailModal } from '../modals/InvoiceDetailModal';
 import { GenerateEWayBillModal } from '../modals/GenerateEWayBillModal';
 import { CreateNoteModal } from '../modals/CreateNoteModal';
@@ -40,6 +42,7 @@ import {
   FileMinus,
   Layers,
   Lock,
+  MoreHorizontal,
 } from 'lucide-react';
 
 interface InvoicesViewProps {
@@ -99,6 +102,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   workspaceMode = 'pro',
   paymentsMode = false,
 }) => {
+  const { t } = useLanguage();
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [openInEditMode, setOpenInEditMode] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
@@ -115,8 +119,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   const [ewayTargetInvoice, setEwayTargetInvoice] = useState<Invoice | null>(null);
   const [noteTargetInvoice, setNoteTargetInvoice] = useState<Invoice | null>(null);
   const [showMultiReceiptModal, setShowMultiReceiptModal] = useState(false);
+  const [openMenuInvoiceId, setOpenMenuInvoiceId] = useState<string | null>(null);
 
   useRegisterBackDismiss(Boolean(selectedInvoice), () => setSelectedInvoice(null));
+  useRegisterBackDismiss(Boolean(openMenuInvoiceId), () => setOpenMenuInvoiceId(null));
   useRegisterBackDismiss(Boolean(ewayTargetInvoice), () => setEwayTargetInvoice(null));
   useRegisterBackDismiss(Boolean(noteTargetInvoice), () => setNoteTargetInvoice(null));
   useRegisterBackDismiss(showMultiReceiptModal, () => setShowMultiReceiptModal(false));
@@ -225,16 +231,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-              {paymentsMode ? 'Payments & Collections' : 'Invoices & Payment Ledger'}
+              {paymentsMode ? t('invoices.paymentsTitle') : t('invoices.title')}
             </h2>
             <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-              {invoices.length} Total
+              {invoices.length} {t('invoices.totalBadge')}
             </span>
           </div>
           <p className="text-xs text-slate-500 font-medium">
-            {paymentsMode
-              ? 'Record customer UPI / Cash / Bank receipts, allocate multi-invoice payments, and clear pending dues'
-              : 'Manage tax invoices, record milestone payments, view GST schedules, and track client balance receivables'}
+            {paymentsMode ? t('invoices.paymentsSubtitle') : t('invoices.subtitle')}
           </p>
         </div>
 
@@ -246,7 +250,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
             title="Allocate one lump-sum receipt across multiple open invoices or log a GSTR-1 Table 11 Service Advance"
           >
             <Layers className="w-4 h-4" />
-            <span>Multi-Invoice Receipt</span>
+            <span>{t('invoices.multiReceipt')}</span>
           </button>
           {onOpenCreateInvoice && (
             <button
@@ -255,7 +259,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
               type="button"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
-              <span>Create New Tax Invoice</span>
+              <span>{t('invoices.newBtn')}</span>
             </button>
           )}
         </div>
@@ -264,23 +268,23 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       {/* KPI Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col">
-          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Total Billed Invoices</span>
+          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">{t('invoices.kpiTotalBilled')}</span>
           <span className="font-mono text-2xl font-bold text-slate-900 mt-1">{formatINR(totalInvoiced)}</span>
-          <span className="text-[11px] text-slate-500 mt-1">{invoices.length} official tax invoices generated</span>
+          <span className="text-[11px] text-slate-500 mt-1">{invoices.length} {t('invoices.kpiTotalBilledSub')}</span>
         </div>
 
         <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col">
-          <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Payments Collected</span>
+          <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">{t('invoices.kpiCollected')}</span>
           <span className="font-mono text-2xl font-bold text-emerald-700 mt-1">{formatINR(totalReceived)}</span>
           <span className="text-[11px] text-emerald-800 font-semibold mt-1">
-            {((totalReceived / (totalInvoiced || 1)) * 100).toFixed(0)}% overall collection rate
+            {((totalReceived / (totalInvoiced || 1)) * 100).toFixed(0)}% {t('invoices.kpiCollectionRate')}
           </span>
         </div>
 
         <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col">
-          <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">Outstanding Balance Due</span>
+          <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">{t('invoices.kpiBalanceDue')}</span>
           <span className="font-mono text-2xl font-bold text-amber-700 mt-1">{formatINR(totalBalanceDue)}</span>
-          <span className="text-[11px] text-slate-500 mt-1">Pending milestone dispatch/installation</span>
+          <span className="text-[11px] text-slate-500 mt-1">{t('invoices.kpiBalanceDueSub')}</span>
         </div>
       </div>
 
@@ -291,7 +295,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
           <input
             type="text"
             aria-label="Search invoices by number, customer, GSTIN, or phone"
-            placeholder="Search by invoice #, customer name, company, GSTIN, or phone..."
+            placeholder={t('invoices.searchPlaceholder')}
             className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 bg-slate-50 focus:bg-white transition-all"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -301,15 +305,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         {/* Status Filters */}
         <div className="flex flex-wrap items-center gap-1 max-w-full">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wide mr-1.5 hidden sm:inline">
-            Status:
+            {t('invoices.statusLabel')}
           </span>
           {[
-            { id: 'all', label: 'All' },
-            { id: 'draft', label: 'Drafts' },
-            { id: 'pending', label: 'Pending' },
-            { id: 'partially_paid', label: 'Partially Paid' },
-            { id: 'paid', label: 'Paid' },
-            { id: 'cancelled', label: 'Cancelled' },
+            { id: 'all', label: t('invoices.statusAll') },
+            { id: 'draft', label: t('invoices.statusDrafts') },
+            { id: 'pending', label: t('invoices.statusPending') },
+            { id: 'partially_paid', label: t('invoices.statusPartial') },
+            { id: 'paid', label: t('invoices.statusPaid') },
+            { id: 'cancelled', label: t('invoices.statusCancelled') },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -328,12 +332,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
       </div>
 
       {/* Invoices Master List (Mobile Cards + Desktop Table) */}
-      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-xl shadow-xs border border-slate-200">
         {filteredInvoices.length > 0 ? (
           <>
             {/* Mobile Card View */}
             <div className="md:hidden divide-y divide-slate-100">
-              {filteredInvoices.map((inv) => {
+              {filteredInvoices.map((inv, idx) => {
                 const statusColors: Record<string, string> = {
                   draft: 'bg-slate-200 text-slate-800 font-bold border border-slate-300',
                   paid: 'bg-emerald-100 text-emerald-800 font-bold border border-emerald-200',
@@ -375,37 +379,45 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
 
                     <div className="grid grid-cols-3 gap-2 bg-slate-50 rounded-lg p-2.5 border border-slate-100 text-[11px]">
                       <div>
-                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Total</span>
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('invoices.cardTotal')}</span>
                         <span className="font-mono font-bold text-slate-900">{formatINR(inv.totalAmount)}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Received</span>
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('invoices.cardReceived')}</span>
                         <span className="font-mono font-semibold text-emerald-700">{formatINR(inv.advanceReceived)}</span>
                       </div>
                       <div className="text-right">
-                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">Balance</span>
+                        <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('invoices.cardBalance')}</span>
                         <span className="font-mono font-bold text-amber-700">{formatINR(inv.balanceDue)}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
-                      <span>Issued: {inv.date}</span>
-                      <span>Due: {inv.dueDate}</span>
+                      <span>{t('invoices.issuedPrefix')} {inv.date}</span>
+                      <span>{t('invoices.duePrefix')} {inv.dueDate}</span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5 relative" onClick={(e) => e.stopPropagation()}>
                       <button
                         onClick={() => {
                           setSelectedInvoice(inv);
                           setOpenInEditMode(false);
                         }}
-                        className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
                         type="button"
                       >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Open</span>
+                        <Eye className="w-4 h-4" />
+                        <span>{t('invoices.btnOpen')}</span>
                       </button>
-                      {!rowLock.locked ? (
+                      {inv.balanceDue > 0 ? (
+                        <button
+                          onClick={(e) => handleOpenRecordPayment(inv, e)}
+                          className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors cursor-pointer"
+                          type="button"
+                        >
+                          {t('invoices.btnPay')}
+                        </button>
+                      ) : !rowLock.locked ? (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -416,112 +428,155 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                               setOpenInEditMode(true);
                             }
                           }}
-                          className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                          className="min-h-[40px] px-3.5 rounded-xl text-slate-700 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           type="button"
-                          title="Edit Invoice"
-                          aria-label={`Edit ${inv.invoiceNumber}`}
                         >
                           <Edit2 className="w-3.5 h-3.5" />
+                          <span>{t('invoices.btnEdit')}</span>
                         </button>
                       ) : (
                         <span
-                          className="w-8 h-8 flex items-center justify-center text-amber-500 bg-amber-50 rounded-lg"
+                          className="min-h-[40px] px-2.5 inline-flex items-center gap-1 text-amber-700 bg-amber-50 rounded-xl text-[11px] font-bold"
                           title={rowLock.reason || 'Locked by CA Audit Policy'}
                         >
                           <Lock className="w-3.5 h-3.5" />
+                          <span>{t('invoices.btnLocked')}</span>
                         </span>
-                      )}
-                      {inv.balanceDue > 0 && (
-                        <button
-                          onClick={(e) => handleOpenRecordPayment(inv, e)}
-                          className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
-                          type="button"
-                        >
-                          + Pay
-                        </button>
                       )}
                       <button
                         onClick={(e) => handleQuickPrint(inv, e)}
-                        className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl text-slate-700 bg-slate-100 hover:text-blue-700 hover:bg-blue-50 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                         title="Print / Save Tax Invoice"
                         aria-label={`Print ${inv.invoiceNumber}`}
                         type="button"
                       >
-                        <Printer className="w-3.5 h-3.5" />
+                        <Printer className="w-4 h-4" />
+                        <span>{t('invoices.btnPdf')}</span>
                       </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEwayTargetInvoice(inv);
-                        }}
-                        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-                          inv.eWayBillNumber
-                            ? 'text-emerald-700 bg-emerald-50'
-                            : inv.totalAmount > 50000
-                            ? 'text-amber-700 bg-amber-50'
-                            : 'text-slate-600 bg-slate-100'
-                        }`}
-                        title={inv.eWayBillNumber ? `E-Way Bill: ${inv.eWayBillNumber}` : 'Generate / Attach E-Way Bill'}
-                        aria-label={`E-Way Bill for ${inv.invoiceNumber}`}
-                        type="button"
-                      >
-                        <Truck className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDuplicateInvoice(inv);
-                        }}
-                        className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                        title="Duplicate Invoice"
-                        aria-label={`Duplicate ${inv.invoiceNumber}`}
-                        type="button"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      {onAddNote && inv.status !== 'draft' && inv.status !== 'cancelled' && (
+
+                      <div className="ml-auto relative">
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setNoteTargetInvoice(inv);
+                            setOpenMenuInvoiceId((prev) => (prev === inv.id ? null : inv.id));
                           }}
-                          className="w-8 h-8 flex items-center justify-center text-amber-700 bg-amber-50 hover:bg-amber-100 rounded-lg transition-colors cursor-pointer"
-                          title="Issue Credit / Debit Note"
-                          aria-label={`Issue note for ${inv.invoiceNumber}`}
-                          type="button"
+                          aria-label={`More actions for ${inv.invoiceNumber}`}
+                          aria-expanded={openMenuInvoiceId === inv.id}
+                          className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <FileMinus className="w-3.5 h-3.5" />
+                          <MoreHorizontal className="w-4 h-4" />
+                          <span>{t('common.more')}</span>
                         </button>
-                      )}
-                      {onCancelInvoice && inv.status !== 'draft' && inv.status !== 'cancelled' && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInvoiceToCancel(inv);
-                            setCancelReasonText('');
-                          }}
-                          className="w-8 h-8 flex items-center justify-center text-orange-700 bg-orange-50 hover:bg-orange-100 rounded-lg transition-colors cursor-pointer"
-                          title="Cancel Invoice"
-                          aria-label={`Cancel ${inv.invoiceNumber}`}
-                          type="button"
-                        >
-                          <Ban className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                      {(!rowLock.locked || inv.status === 'draft' || inv.isDraft) && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInvoiceToDelete(inv);
-                          }}
-                          className="w-8 h-8 ml-auto flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                          title="Delete Invoice"
-                          aria-label={`Delete ${inv.invoiceNumber}`}
-                          type="button"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+
+                        {openMenuInvoiceId === inv.id && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-20"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuInvoiceId(null);
+                              }}
+                              aria-hidden="true"
+                            />
+                            <div
+                              className={`absolute right-0 ${
+                                idx === 0 ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                              } w-52 max-h-[65vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-30 flex flex-col`}
+                            >
+                            {!rowLock.locked && inv.balanceDue > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuInvoiceId(null);
+                                  if (onEditInvoice) {
+                                    onEditInvoice(inv);
+                                  } else {
+                                    setSelectedInvoice(inv);
+                                    setOpenInEditMode(true);
+                                  }
+                                }}
+                                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
+                              >
+                                <Edit2 className="w-4 h-4 shrink-0" />
+                                <span>{t('invoices.menuEdit')}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuInvoiceId(null);
+                                setEwayTargetInvoice(inv);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <Truck className="w-4 h-4 shrink-0" />
+                              <span>{inv.eWayBillNumber ? t('invoices.menuViewEwb') : t('invoices.menuGenEwb')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuInvoiceId(null);
+                                onDuplicateInvoice(inv);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <Copy className="w-4 h-4 shrink-0" />
+                              <span>{t('invoices.menuDuplicate')}</span>
+                            </button>
+                            {onAddNote && inv.status !== 'draft' && inv.status !== 'cancelled' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuInvoiceId(null);
+                                  setNoteTargetInvoice(inv);
+                                }}
+                                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-amber-700 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
+                              >
+                                <FileMinus className="w-4 h-4 shrink-0" />
+                                <span>{t('invoices.menuNote')}</span>
+                              </button>
+                            )}
+                            {onCancelInvoice && inv.status !== 'draft' && inv.status !== 'cancelled' && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenuInvoiceId(null);
+                                  setInvoiceToCancel(inv);
+                                  setCancelReasonText('');
+                                }}
+                                className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-orange-700 hover:bg-orange-50 flex items-center gap-2.5 cursor-pointer"
+                              >
+                                <Ban className="w-4 h-4 shrink-0" />
+                                <span>{t('invoices.menuCancel')}</span>
+                              </button>
+                            )}
+                            {(!rowLock.locked || inv.status === 'draft' || inv.isDraft) && (
+                              <>
+                                <div className="my-1 border-t border-slate-100" />
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setOpenMenuInvoiceId(null);
+                                    setInvoiceToDelete(inv);
+                                  }}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4 shrink-0" />
+                                  <span>{t('invoices.menuDelete')}</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -529,18 +584,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
             </div>
 
             {/* Desktop Table View */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden md:block overflow-x-auto rounded-xl">
               <table className="w-full min-w-[940px] text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[11px] border-b border-slate-200">
-                <th className="py-3 px-4">Invoice #</th>
-                <th className="py-3 px-4">Customer &amp; Project</th>
-                <th className="py-3 px-4">Issue Date</th>
-                <th className="py-3 px-4 text-right">Invoice Total (₹)</th>
-                <th className="py-3 px-4 text-right">Advance Received (₹)</th>
-                <th className="py-3 px-4 text-right">Balance Due (₹)</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-center">Actions</th>
+                <th className="py-3 px-4">{t('invoices.colInvoiceNo')}</th>
+                <th className="py-3 px-4">{t('invoices.colCustomerProject')}</th>
+                <th className="py-3 px-4">{t('invoices.colIssueDate')}</th>
+                <th className="py-3 px-4 text-right">{t('invoices.colTotal')}</th>
+                <th className="py-3 px-4 text-right">{t('invoices.colAdvance')}</th>
+                <th className="py-3 px-4 text-right">{t('invoices.colBalance')}</th>
+                <th className="py-3 px-4 text-center">{t('invoices.colStatus')}</th>
+                <th className="py-3 px-4 text-center">{t('invoices.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -783,21 +838,35 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         ) : (
           <div className="p-12 text-center flex flex-col items-center justify-center gap-3">
             <FileText className="w-10 h-10 text-slate-300" />
-            <span className="text-sm font-bold text-slate-700">No Invoices Found</span>
+            <span className="text-sm font-bold text-slate-700">{t('invoices.emptyTitle')}</span>
             <p className="text-xs text-slate-500 max-w-sm">
               {searchQuery
                 ? `No invoices match "${searchQuery}". Try searching with a different term.`
-                : 'No invoices have been generated yet. Create an invoice or finalize any quotation.'}
+                : t('invoices.emptyFreshHint')}
             </p>
-            {onOpenCreateInvoice && (
-              <button
-                onClick={onOpenCreateInvoice}
-                className="mt-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs"
-                type="button"
-              >
-                + Create Tax Invoice
-              </button>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+              {(searchQuery || statusFilter !== 'all') && (
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('all');
+                  }}
+                  className="h-9 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
+                  type="button"
+                >
+                  {t('invoices.clearFilters')}
+                </button>
+              )}
+              {onOpenCreateInvoice && (
+                <button
+                  onClick={onOpenCreateInvoice}
+                  className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer"
+                  type="button"
+                >
+                  + {t('invoices.newBtn')}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1028,46 +1097,25 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
         />
       )}
 
-      {invoiceToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 flex flex-col gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
-                <AlertCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Delete Invoice</h3>
-                <span className="text-xs text-slate-500 font-mono">{invoiceToDelete.invoiceNumber}</span>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to delete tax invoice <strong>{invoiceToDelete.invoiceNumber}</strong> for{' '}
-              <strong>{invoiceToDelete.customer.companyName || invoiceToDelete.customer.name}</strong>? All recorded payments ({invoiceToDelete.payments.length}) will also be removed.
-            </p>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setInvoiceToDelete(null)}
-                className="h-9 px-4 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteInvoice(invoiceToDelete.id);
-                  setInvoiceToDelete(null);
-                }}
-                className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-xs"
-              >
-                Yes, Delete Invoice
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={Boolean(invoiceToDelete)}
+        onClose={() => setInvoiceToDelete(null)}
+        onConfirm={() => {
+          if (invoiceToDelete) {
+            onDeleteInvoice(invoiceToDelete.id);
+            setInvoiceToDelete(null);
+          }
+        }}
+        title={t('invoices.deleteTitle')}
+        message={
+          invoiceToDelete
+            ? `Are you sure you want to delete tax invoice ${invoiceToDelete.invoiceNumber} for ${invoiceToDelete.customer.companyName || invoiceToDelete.customer.name}? All recorded payments (${invoiceToDelete.payments.length}) will also be removed.`
+            : ''
+        }
+        confirmLabel={t('invoices.deleteConfirmLabel')}
+        cancelLabel={t('common.cancel')}
+        tone="danger"
+      />
 
       {/* Quick Record Payment Modal from Table */}
       {quickPayInvoice && (

@@ -16,8 +16,13 @@ interface LanguageContextType {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
-export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [language, setLangState] = useState<AppLanguage>(getInitialLanguage);
+export const LanguageProvider: React.FC<{
+  children?: React.ReactNode;
+  initialLanguage?: AppLanguage;
+}> = ({ children, initialLanguage }) => {
+  const [language, setLangState] = useState<AppLanguage>(
+    () => initialLanguage ?? getInitialLanguage()
+  );
 
   useEffect(() => {
     applyLanguage(language);

@@ -124,7 +124,7 @@ export const CutListModal: React.FC<CutListModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs printable-modal-overlay">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col printable-modal-container">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90dvh] overflow-hidden flex flex-col printable-modal-container">
         {/* Header */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-200 bg-slate-50 no-print">
           <div className="flex items-center gap-3">

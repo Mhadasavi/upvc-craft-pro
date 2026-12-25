@@ -48,6 +48,8 @@ import {
   sharePdfDocumentViaWhatsApp,
 } from '../../utils/pdfShare';
 import { isSupabaseConfigured } from '../../utils/supabaseClient';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   X,
   Printer,
@@ -74,6 +76,9 @@ import {
   Lock,
   Ban,
   FileMinus,
+  MoreHorizontal,
+  SlidersHorizontal,
+  ChevronDown,
 } from 'lucide-react';
 
 interface InvoiceDetailModalProps {
@@ -153,6 +158,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [showEwayModal, setShowEwayModal] = useState(false);
+  const [itemIndexToDelete, setItemIndexToDelete] = useState<number | null>(null);
+  const [showMoreActions, setShowMoreActions] = useState(false);
+  const [showMobilePrintOpts, setShowMobilePrintOpts] = useState(false);
+
+  useRegisterBackDismiss(showMoreActions, () => setShowMoreActions(false));
 
   // Payment recording states
   const [payAmount, setPayAmount] = useState<number>(invoice.balanceDue);
@@ -474,20 +484,20 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   // Save changes
   const handleSaveInvoiceEdits = () => {
     if (!custName.trim()) {
-      alert('Please enter a valid customer name.');
+      setShareFeedback('Please enter a valid customer name.');
       return;
     }
     if (!custMobile.trim()) {
-      alert('Please enter a valid mobile number.');
+      setShareFeedback('Please enter a valid mobile number.');
       return;
     }
     if (editItems.length === 0) {
-      alert('An invoice must contain at least one line item.');
+      setShareFeedback('An invoice must contain at least one line item.');
       return;
     }
     const cleanEway = editEWayBillNumber.trim();
     if (cleanEway && !isValidEWayBillNumber(cleanEway)) {
-      alert('E-Way Bill No. must be an exact 12-digit numeric code (e.g. 181000012345).');
+      setShareFeedback('E-Way Bill No. must be an exact 12-digit numeric code (e.g. 181000012345).');
       return;
     }
 
@@ -540,11 +550,11 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     const cleanAmount = roundCurrency(payAmount);
     const maxPayable = roundCurrency(currentBalanceDue);
     if (cleanAmount <= 0) {
-      alert('Please enter a payment amount greater than zero.');
+      setShareFeedback('Please enter a payment amount greater than zero.');
       return;
     }
     if (cleanAmount > maxPayable) {
-      alert(`Payment amount (₹${cleanAmount.toLocaleString('en-IN')}) cannot exceed the remaining balance due (₹${maxPayable.toLocaleString('en-IN')}).`);
+      setShareFeedback(`Payment amount (₹${cleanAmount.toLocaleString('en-IN')}) cannot exceed the remaining balance due (₹${maxPayable.toLocaleString('en-IN')}).`);
       return;
     }
 
@@ -767,7 +777,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden flex flex-col my-auto max-h-[92vh] printable-modal-container"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl overflow-hidden flex flex-col my-auto max-h-[92dvh] printable-modal-container"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Control Header Bar */}
@@ -797,7 +807,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-slate-300 truncate">GST Tax Invoice &amp; Payment Ledger</p>
+                <p className="text-xs text-slate-300 truncate">
+                  {invoice.customer.companyName || invoice.customer.name} •{' '}
+                  <span className="font-mono font-bold text-white">{formatINR(invoice.totalAmount)}</span>
+                </p>
               </div>
             </div>
 
@@ -812,83 +825,53 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
             </button>
           </div>
 
-          {/* Action Buttons */}
+          {/* Clean Labeled Action Toolbar */}
           <div className="flex flex-wrap items-center gap-1.5 [&>button]:whitespace-nowrap [&>button]:shrink-0">
             {!isEditing ? (
               <>
-                <button
-                  onClick={() => {
-                    if (isEditLocked) {
-                      alert(editLockState.reason || 'Invoice is locked by CA Audit Policy.');
-                      return;
-                    }
-                    if (onEditInvoice) {
-                      onClose();
-                      onEditInvoice(invoice);
-                    } else {
-                      setIsEditing(true);
-                    }
-                  }}
-                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    isEditLocked
-                      ? 'bg-white/5 text-slate-400 cursor-not-allowed'
-                      : 'bg-white/10 hover:bg-white/20 text-white cursor-pointer'
-                  }`}
-                  type="button"
-                  title={isEditLocked ? editLockState.reason : 'Edit Invoice'}
-                >
-                  {isEditLocked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Edit2 className="w-3.5 h-3.5" />}
-                  <span>{isEditLocked ? 'Locked' : 'Edit Invoice'}</span>
-                </button>
-
-                <button
-                  onClick={() => setShowEwayModal(true)}
-                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    invoice.eWayBillNumber
-                      ? 'bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-600/30'
-                      : 'bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30'
-                  }`}
-                  type="button"
-                  title="Generate Live E-Way Bill via GSP API or Export NIC JSON"
-                >
-                  <Truck className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{invoice.eWayBillNumber ? 'E-Way Bill ✓' : 'E-Way Bill'}</span>
-                </button>
-
-                {showEInvoiceSection && (
-                  <button
-                    onClick={() => setShowIrnPanel((p) => !p)}
-                    className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      invoice.irn
-                        ? 'bg-emerald-600/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-600/30'
-                        : 'bg-blue-500/20 border border-blue-400/40 text-blue-200 hover:bg-blue-500/30'
-                    }`}
-                    type="button"
-                    title="Attach IRN / Signed QR or Download NIC e-Invoice JSON"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{invoice.irn ? 'e-Invoice ✓' : 'e-Invoice / IRN'}</span>
-                  </button>
-                )}
-
-                {roundCurrency(invoice.balanceDue) > 0 && (
+                {roundCurrency(invoice.balanceDue) > 0 ? (
                   <button
                     onClick={() => {
                       setPayAmount(roundCurrency(invoice.balanceDue));
                       setIsRecordingPayment((prev) => !prev);
                     }}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                    className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
                     type="button"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
-                    <span>+ Record Pay</span>
+                    <span>+ Pay</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      if (isEditLocked) {
+                        setShareFeedback(editLockState.reason || 'Invoice is locked by CA Audit Policy.');
+                        return;
+                      }
+                      if (onEditInvoice) {
+                        onClose();
+                        onEditInvoice(invoice);
+                      } else {
+                        setIsEditing(true);
+                      }
+                    }}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      isEditLocked
+                        ? 'bg-white/5 text-slate-400 cursor-not-allowed'
+                        : 'bg-white/10 hover:bg-white/20 text-white cursor-pointer'
+                    }`}
+                    type="button"
+                    title={isEditLocked ? editLockState.reason : 'Edit Invoice'}
+                  >
+                    {isEditLocked ? <Lock className="w-3.5 h-3.5 text-amber-400" /> : <Edit2 className="w-3.5 h-3.5" />}
+                    <span>{isEditLocked ? 'Locked' : 'Edit'}</span>
                   </button>
                 )}
 
                 <button
                   onClick={handleSendWhatsApp}
                   disabled={isSharingPdf}
-                  className="h-8 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="h-9 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   type="button"
                   title="Generate Invoice PDF and share via WhatsApp"
                 >
@@ -897,26 +880,13 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   ) : (
                     <MessageSquare className="w-3.5 h-3.5" />
                   )}
-                  <span className="hidden sm:inline">{isSharingPdf ? 'PDF...' : 'WhatsApp PDF'}</span>
+                  <span>{isSharingPdf ? 'PDF...' : 'WhatsApp'}</span>
                 </button>
-
-                {isSupabaseConfigured && (
-                  <button
-                    onClick={handleSendWhatsAppCloud}
-                    disabled={isSharingPdf}
-                    className="h-8 px-2.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                    type="button"
-                    title="Send automated invoice update via WhatsApp"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Cloud WA</span>
-                  </button>
-                )}
 
                 <button
                   onClick={handleDownloadPdf}
                   disabled={isDownloadingPdf}
-                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                  className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
                   type="button"
                   title="Download A4 PDF directly with all graphics & tables"
                 >
@@ -929,18 +899,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </button>
 
                 <button
-                  onClick={handleDownloadHtml}
-                  className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs"
-                  type="button"
-                  title="Download standalone printable HTML file"
-                >
-                  <Download className="w-3.5 h-3.5 text-blue-300" />
-                  <span className="hidden sm:inline">{downloadSuccess ? 'Saved!' : 'HTML'}</span>
-                </button>
-
-                <button
                   onClick={handlePrint}
-                  className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                  className="hidden sm:flex h-9 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
                   type="button"
                   title="Print Tax Invoice or Save as PDF"
                 >
@@ -948,61 +908,192 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                   <span>Print</span>
                 </button>
 
-                <button
-                  onClick={() => onDuplicateInvoice(invoice)}
-                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
-                  title="Duplicate Invoice"
-                  type="button"
-                >
-                  <Copy className="w-4 h-4" />
-                </button>
-
-                {onOpenCreateNote && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
+                {/* Labeled More Actions Overflow Menu */}
+                <div className="relative ml-auto">
                   <button
-                    onClick={() => onOpenCreateNote(invoice)}
-                    className="h-8 px-2.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 hover:bg-amber-500/30 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
-                    title="Issue Credit / Debit Note linked to this invoice"
                     type="button"
+                    onClick={() => setShowMoreActions((prev) => !prev)}
+                    aria-expanded={showMoreActions}
+                    aria-label="More invoice actions"
+                    className="h-9 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <FileMinus className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">+ Note</span>
+                    <MoreHorizontal className="w-4 h-4" />
+                    <span>More</span>
                   </button>
-                )}
 
-                {onCancelInvoice && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
-                  <button
-                    onClick={() => setShowCancelConfirm(true)}
-                    className="p-1.5 rounded-lg text-orange-300 hover:text-orange-200 hover:bg-orange-500/20 transition-colors cursor-pointer"
-                    title="Cancel Invoice (Audit-safe with reason)"
-                    type="button"
-                  >
-                    <Ban className="w-4 h-4" />
-                  </button>
-                )}
+                  {showMoreActions && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-20"
+                        onClick={() => setShowMoreActions(false)}
+                        aria-hidden="true"
+                      />
+                      <div className="absolute right-0 top-full mt-1.5 w-60 max-h-[65vh] overflow-y-auto rounded-xl bg-white text-slate-800 border border-slate-200 shadow-2xl py-1.5 z-30 flex flex-col">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            handlePrint();
+                          }}
+                          className="w-full sm:hidden px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Printer className="w-4 h-4 text-blue-600 shrink-0" />
+                          <span>Print</span>
+                        </button>
 
-                {(!isEditLocked || invoice.status === 'draft' || invoice.isDraft) && (
-                  <button
-                    onClick={() => setShowDeleteConfirm(true)}
-                    className="p-1.5 rounded-lg text-red-400 hover:text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
-                    title="Delete Invoice"
-                    type="button"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
+                        {roundCurrency(invoice.balanceDue) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreActions(false);
+                              if (isEditLocked) {
+                                setShareFeedback(editLockState.reason || 'Invoice is locked by CA Audit Policy.');
+                                return;
+                              }
+                              if (onEditInvoice) {
+                                onClose();
+                                onEditInvoice(invoice);
+                              } else {
+                                setIsEditing(true);
+                              }
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            {isEditLocked ? (
+                              <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                            ) : (
+                              <Edit2 className="w-4 h-4 text-blue-600 shrink-0" />
+                            )}
+                            <span>{isEditLocked ? 'Edit Locked (CA Policy)' : 'Edit Invoice'}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            setShowEwayModal(true);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Truck className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>{invoice.eWayBillNumber ? 'View / Update E-Way Bill' : 'Generate E-Way Bill'}</span>
+                        </button>
+
+                        {showEInvoiceSection && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreActions(false);
+                              setShowIrnPanel((p) => !p);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                            <span>{invoice.irn ? 'View / Edit e-Invoice (IRN)' : 'Attach e-Invoice (IRN / QR)'}</span>
+                          </button>
+                        )}
+
+                        {isSupabaseConfigured && (
+                          <button
+                            type="button"
+                            disabled={isSharingPdf}
+                            onClick={() => {
+                              setShowMoreActions(false);
+                              handleSendWhatsAppCloud();
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <MessageSquare className="w-4 h-4 shrink-0" />
+                            <span>Send Auto WhatsApp Alert</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            handleDownloadHtml();
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-slate-500 shrink-0" />
+                          <span>{downloadSuccess ? 'HTML Saved!' : 'Download Printable HTML'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            onDuplicateInvoice(invoice);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Copy className="w-4 h-4 text-slate-500 shrink-0" />
+                          <span>Duplicate Invoice</span>
+                        </button>
+
+                        {onOpenCreateNote && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreActions(false);
+                              onOpenCreateNote(invoice);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-amber-800 hover:bg-amber-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <FileMinus className="w-4 h-4 shrink-0" />
+                            <span>Credit / Debit Note</span>
+                          </button>
+                        )}
+
+                        {onCancelInvoice && invoice.status !== 'draft' && invoice.status !== 'cancelled' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreActions(false);
+                              setShowCancelConfirm(true);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-orange-700 hover:bg-orange-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Ban className="w-4 h-4 shrink-0" />
+                            <span>Cancel Invoice</span>
+                          </button>
+                        )}
+
+                        {(!isEditLocked || invoice.status === 'draft' || invoice.isDraft) && (
+                          <>
+                            <div className="my-1 border-t border-slate-100" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowMoreActions(false);
+                                setShowDeleteConfirm(true);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4 shrink-0" />
+                              <span>Delete Invoice</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               </>
             ) : (
               <>
                 <button
                   onClick={() => setIsEditing(false)}
-                  className="h-8 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 text-xs font-bold transition-colors"
+                  className="h-9 px-3 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 text-xs font-bold transition-colors cursor-pointer"
                   type="button"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={handleSaveInvoiceEdits}
-                  className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                  className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
                   type="button"
                 >
                   <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -1013,66 +1104,91 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
           </div>
         </div>
 
-        {/* Template Selector & Print Options Toolbar */}
+        {/* Template Selector & Print Options Toolbar (Collapsible on Mobile) */}
         {!isEditing && (
-          <div className="px-4 py-2 sm:px-6 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 no-print">
-            {/* Template Selector Pills */}
-            <div className="flex items-center gap-1.5 bg-slate-200/80 p-1 rounded-xl">
-              {INVOICE_TEMPLATES.map((tmpl) => {
-                const isActive = selectedTemplate === tmpl.id;
-                return (
-                  <button
-                    key={tmpl.id}
-                    onClick={() => setSelectedTemplate(tmpl.id)}
-                    className={`h-7 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-white text-blue-900 shadow-xs ring-1 ring-slate-300'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
-                    }`}
-                    type="button"
-                    title={tmpl.desc}
-                  >
-                    {tmpl.icon}
-                    <span>{tmpl.label}</span>
-                  </button>
-                );
-              })}
+          <div className="px-3.5 py-2 sm:px-6 bg-slate-100 border-b border-slate-200 shrink-0 no-print">
+            {/* Mobile Compact Summary Toggle */}
+            <div className="sm:hidden flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                <span className="text-xs font-bold text-slate-800 truncate">
+                  {INVOICE_TEMPLATES.find((t) => t.id === selectedTemplate)?.label}
+                </span>
+                <span className="text-[11px] font-mono text-slate-500">({dimensionUnit})</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobilePrintOpts((prev) => !prev)}
+                className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>{showMobilePrintOpts ? 'Hide Options' : 'Print Setup'}</span>
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMobilePrintOpts ? 'rotate-180' : ''}`} />
+              </button>
             </div>
 
-            {/* Print Options Toggles */}
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-              <label className="flex items-center gap-1.5 font-medium text-slate-700">
-                <span>Dimensions:</span>
-                <select
-                  value={dimensionUnit}
-                  onChange={(e) => setDimensionUnit(e.target.value as DimensionDisplayMode)}
-                  className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                >
-                  <option value="in-mm">Inches + mm</option>
-                  <option value="all">All (in + mm + ft)</option>
-                  <option value="in">Inches Only (in)</option>
-                  <option value="mm">Millimeters Only (mm)</option>
-                  <option value="ft">Feet Only (ft)</option>
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
-                <input
-                  type="checkbox"
-                  checked={showBankDetails}
-                  onChange={(e) => setShowBankDetails(e.target.checked)}
-                  className="rounded text-blue-600 focus:ring-blue-500"
-                />
-                <span>Bank Details</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
-                <input
-                  type="checkbox"
-                  checked={showPaymentHistory}
-                  onChange={(e) => setShowPaymentHistory(e.target.checked)}
-                  className="rounded text-blue-600 focus:ring-blue-500"
-                />
-                <span>Payment History</span>
-              </label>
+            <div
+              className={`${
+                showMobilePrintOpts ? 'flex mt-2.5 pt-2.5 border-t border-slate-200' : 'hidden sm:flex'
+              } flex-wrap items-center justify-between gap-2.5`}
+            >
+              {/* Template Selector Pills */}
+              <div className="flex flex-wrap items-center gap-1 bg-slate-200/80 p-1 rounded-xl w-full sm:w-auto">
+                {INVOICE_TEMPLATES.map((tmpl) => {
+                  const isActive = selectedTemplate === tmpl.id;
+                  return (
+                    <button
+                      key={tmpl.id}
+                      onClick={() => setSelectedTemplate(tmpl.id)}
+                      className={`flex-1 sm:flex-initial justify-center h-7 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-white text-blue-900 shadow-xs ring-1 ring-slate-300'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+                      }`}
+                      type="button"
+                      title={tmpl.desc}
+                    >
+                      {tmpl.icon}
+                      <span>{tmpl.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Print Options Toggles */}
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                <label className="flex items-center gap-1.5 font-medium text-slate-700">
+                  <span>Dimensions:</span>
+                  <select
+                    value={dimensionUnit}
+                    onChange={(e) => setDimensionUnit(e.target.value as DimensionDisplayMode)}
+                    className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  >
+                    <option value="in-mm">Inches + mm</option>
+                    <option value="all">All (in + mm + ft)</option>
+                    <option value="in">Inches Only (in)</option>
+                    <option value="mm">Millimeters Only (mm)</option>
+                    <option value="ft">Feet Only (ft)</option>
+                  </select>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={showBankDetails}
+                    onChange={(e) => setShowBankDetails(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Bank Details</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={showPaymentHistory}
+                    onChange={(e) => setShowPaymentHistory(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Payment History</span>
+                </label>
+              </div>
             </div>
           </div>
         )}
@@ -1272,10 +1388,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
         )}
 
         {/* Scrollable Invoice Sheet Body */}
-        <div className="p-6 overflow-y-auto space-y-6 text-slate-800 text-xs">
-          {/* GST e-Invoice (IRN / Signed QR / NIC JSON) Panel — Visible at Top for B2B/SEZ/Export */}
+        <div className="p-3 sm:p-6 overflow-y-auto space-y-4 sm:space-y-6 text-slate-800 text-xs">
+          {/* GST e-Invoice (IRN / Signed QR / NIC JSON) Panel — Compact strip */}
           {showEInvoiceSection && (
-            <div className="bg-blue-50/70 rounded-xl border border-blue-200 p-3.5 text-xs flex flex-col gap-2.5 no-print">
+            <div className="bg-blue-50/70 rounded-xl border border-blue-200 p-2.5 sm:p-3.5 text-xs flex flex-col gap-2 no-print">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-blue-700" />
@@ -1426,36 +1542,36 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
           )}
 
           {/* Official Tax Invoice Sheet Card */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs flex flex-col gap-6 printable-sheet">
+          <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-6 shadow-xs flex flex-col gap-4 sm:gap-6 printable-sheet">
             {/* Header: Seller Business Info & Invoice Meta */}
-            <div className="flex flex-wrap items-start justify-between gap-6 pb-5 border-b border-slate-200">
-              <div className="flex flex-col">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 sm:gap-6 pb-4 sm:pb-5 border-b border-slate-200">
+              <div className="flex flex-col items-start text-left">
                 {businessProfile.companyLogoUrl ? (
                   <img
                     src={businessProfile.companyLogoUrl}
                     alt={businessProfile.shopName}
-                    className="max-h-12 max-w-40 object-contain mb-2 display-block"
+                    className="max-h-12 max-w-40 object-contain mb-2 self-start"
                   />
                 ) : null}
-                <span className="font-bold text-lg text-slate-900 tracking-tight">{businessProfile.shopName}</span>
+                <span className="font-bold text-base sm:text-lg text-slate-900 tracking-tight">{businessProfile.shopName}</span>
                 <span className="text-xs text-blue-700 font-semibold">{businessProfile.tagline}</span>
                 <span className="text-[11px] text-slate-600 mt-1">{businessProfile.address}, {businessProfile.city}, {businessProfile.state} - {businessProfile.pinCode}</span>
-                <span className="text-[11px] font-mono text-slate-600">Mobile: {businessProfile.mobile} • Email: {businessProfile.email}</span>
-                <div className="mt-1 flex items-center gap-1.5">
+                <span className="text-[11px] font-mono text-slate-600 break-words">Mobile: {businessProfile.mobile} • Email: {businessProfile.email}</span>
+                <div className="mt-1.5 flex items-center gap-1.5">
                   <span className="font-mono text-[11px] font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                     GSTIN: {businessProfile.gstin}
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-col items-end text-right">
-                <span className="font-mono text-xs uppercase tracking-wider text-blue-800 font-bold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
+              <div className="flex flex-col items-start text-left sm:items-end sm:text-right w-full sm:w-auto pt-3 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                <span className="font-mono text-[11px] sm:text-xs uppercase tracking-wider text-blue-800 font-bold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
                   ORIGINAL TAX INVOICE
                 </span>
-                <span className="font-mono text-lg font-bold text-slate-900 mt-2">{invoice.invoiceNumber}</span>
+                <span className="font-mono text-base sm:text-lg font-bold text-slate-900 mt-2">{invoice.invoiceNumber}</span>
 
                 {!isEditing ? (
-                  <div className="flex flex-col text-right text-[11px] text-slate-600 font-mono mt-1 space-y-0.5">
+                  <div className="flex flex-col text-left sm:text-right text-[11px] text-slate-600 font-mono mt-1 space-y-0.5">
                     <span>Invoice Date: <strong>{invoice.date}</strong></span>
                     <span>Due Date: <strong>{invoice.dueDate}</strong></span>
                     <span>
@@ -1939,8 +2055,8 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                         {isEditing && (
                           <td className="py-3 px-3 text-center">
                             <button
-                              onClick={() => handleRemoveItem(idx)}
-                              className="text-red-500 hover:text-red-700 p-1"
+                              onClick={() => setItemIndexToDelete(idx)}
+                              className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
                               type="button"
                               title="Delete Item"
                             >
@@ -2416,6 +2532,25 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
           }}
         />
       )}
+
+      <ConfirmDialog
+        isOpen={itemIndexToDelete !== null}
+        onClose={() => setItemIndexToDelete(null)}
+        onConfirm={() => {
+          if (itemIndexToDelete !== null) {
+            handleRemoveItem(itemIndexToDelete);
+            setItemIndexToDelete(null);
+          }
+        }}
+        title="Delete Invoice Item?"
+        message={
+          itemIndexToDelete !== null && editItems[itemIndexToDelete]
+            ? `Remove "${editItems[itemIndexToDelete].name}" (${editItems[itemIndexToDelete].quantity} Qty, ${formatINR(editItems[itemIndexToDelete].itemTotal)}) from this invoice?`
+            : ''
+        }
+        confirmLabel="Delete Item"
+        tone="danger"
+      />
     </div>
   );
 };

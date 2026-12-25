@@ -232,6 +232,36 @@ html.dark header {
 :where(html.dark) :where(.text-purple-950:not(.printable-sheet, .printable-sheet *)) {
   color: #d8b4fe;
 }
+:where(html.dark) :where(.bg-teal-50:not(.printable-sheet, .printable-sheet *)) {
+  background-color: rgba(20, 184, 166, 0.15);
+}
+:where(html.dark) :where(.bg-orange-50:not(.printable-sheet, .printable-sheet *)) {
+  background-color: rgba(249, 115, 22, 0.15);
+}
+:where(html.dark) :where(.border-teal-200:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.border-orange-200:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.border-rose-200:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.border-rose-300:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.border-red-200:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.border-red-300:not(.printable-sheet, .printable-sheet *)) {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+:where(html.dark) :where(.text-teal-700:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-teal-800:not(.printable-sheet, .printable-sheet *)) {
+  color: #5eead4;
+}
+:where(html.dark) :where(.text-orange-700:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-orange-800:not(.printable-sheet, .printable-sheet *)) {
+  color: #fdba74;
+}
+:where(html.dark) :where(.text-rose-600:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-rose-700:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-rose-800:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-red-600:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-red-700:not(.printable-sheet, .printable-sheet *)),
+:where(html.dark) :where(.text-red-800:not(.printable-sheet, .printable-sheet *)) {
+  color: #fda4af;
+}
 
 /* Hover states for pastel buttons and rows in dark mode */
 :where(html.dark) :where(.hover\:bg-blue-50:hover:not(.printable-sheet, .printable-sheet *)) {

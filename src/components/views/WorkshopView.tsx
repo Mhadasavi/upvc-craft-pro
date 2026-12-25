@@ -27,6 +27,7 @@ import {
   optimizeBarCutting,
 } from '../../utils/workshopUtils';
 import { buildDocumentFilename, printDocument } from '../../utils/printDocument';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   Wrench,
   Truck,
@@ -98,6 +99,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   onRecordStockMovement,
   onSaveServiceTicket,
 }) => {
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<WorkshopTab>('jobs');
   const showCostAndMargin = canViewCostAndMargins(orgRole);
 
@@ -296,20 +298,20 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
             <Wrench className="w-5 h-5 text-blue-600" />
-            <span>Workshop Operations, Rule 55 Challans &amp; 6m Bar Nesting</span>
+            <span>{t('workshop.title')}</span>
           </h2>
           <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Track fabrication job cards separately from payment status, issue CGST Rule 55 Delivery Challans, optimize 6m bar cuts, and manage warranty visits.
+            {t('workshop.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {(
             [
-              ['jobs', `1. Job Cards (${jobs.length})`, Wrench],
-              ['challans', `2. Delivery Challans (${challans.length})`, Truck],
-              ['stock_nesting', `3. Stock & 1D 6m Optimizer${lowStockCount > 0 ? ` (${lowStockCount} Low)` : ''}`, Boxes],
-              ['warranty', `4. Warranty & Service (${serviceTickets.length})`, ShieldCheck],
+              ['jobs', `${t('workshop.tabJobs')} (${jobs.length})`, Wrench],
+              ['challans', `${t('workshop.tabChallans')} (${challans.length})`, Truck],
+              ['stock_nesting', `${t('workshop.tabStock')}${lowStockCount > 0 ? ` (${lowStockCount} Low)` : ''}`, Boxes],
+              ['warranty', `${t('workshop.tabWarranty')} (${serviceTickets.length})`, ShieldCheck],
             ] as [WorkshopTab, string, any][]
           ).map(([id, label, Icon]) => (
             <button
@@ -334,13 +336,13 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-end gap-3 text-xs">
             <div className="flex-1 min-w-[240px]">
-              <label className="font-bold text-slate-700 block mb-1">Convert Quotation into Fabrication Job Card</label>
+              <label className="font-bold text-slate-700 block mb-1">{t('workshop.convertQuoteLabel')}</label>
               <select
                 value={selectedQuoteIdForJob}
                 onChange={(e) => setSelectedQuoteIdForJob(e.target.value)}
                 className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
               >
-                <option value="">-- Select Quotation --</option>
+                <option value="">{t('workshop.selectQuoteOpt')}</option>
                 {quotations.map((q) => (
                   <option key={q.id} value={q.id}>
                     {q.quoteNumber} — {q.customer.companyName || q.customer.name} ({q.items.length} items)
@@ -349,7 +351,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
               </select>
             </div>
             <div>
-              <label className="font-bold text-slate-700 block mb-1">Assigned Workshop Team</label>
+              <label className="font-bold text-slate-700 block mb-1">{t('workshop.assignedTeamLabel')}</label>
               <input
                 type="text"
                 value={jobTeam}
@@ -364,14 +366,14 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
               className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Create Job Card</span>
+              <span>{t('workshop.createJobBtn')}</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 gap-4">
             {jobs.length === 0 ? (
               <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500">
-                No fabrication job cards yet. Select any quotation above to start tracking workshop stages &amp; profitability.
+                {t('workshop.emptyJobs')}
               </div>
             ) : (
               jobs.map((job) => {
@@ -427,7 +429,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                           onClick={() => setMeasureJobId(measureJobId === job.id ? null : job.id)}
                           className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
                         >
-                          + Site Measurement
+                          {t('workshop.siteMeasurementBtn')}
                         </button>
                         <button
                           type="button"
@@ -438,7 +440,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                           className="h-8 px-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-bold flex items-center gap-1 cursor-pointer"
                         >
                           <Scissors className="w-3.5 h-3.5" />
-                          <span>6m Bar Plan</span>
+                          <span>{t('workshop.barPlanBtn')}</span>
                         </button>
                         <button
                           type="button"
@@ -681,8 +683,17 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {challans.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-slate-400">
-                      No Delivery Challans recorded yet.
+                    <td colSpan={9} className="py-10 px-4 text-center">
+                      <div className="flex flex-col items-center gap-2">
+                        <span className="text-xs font-bold text-slate-600">No Delivery Challans recorded yet.</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowChallanForm(true)}
+                          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          + Create Delivery Challan
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ) : (
@@ -1079,8 +1090,17 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {serviceTickets.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-400">
-                      No service tickets logged yet.
+                    <td colSpan={6} className="py-10 px-4 text-center">
+                      <div className="flex flex-col items-center gap-2">
+                        <span className="text-xs font-bold text-slate-600">No service tickets logged yet.</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowTicketForm(true)}
+                          className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer"
+                        >
+                          + Log Service Ticket
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ) : (

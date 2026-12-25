@@ -70,7 +70,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onOpenInvoice,
   gstRate = 18,
 }) => {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<'customers' | 'leads'>('customers');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [isAdding, setIsAdding] = useState(false);
@@ -254,9 +254,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       {/* Header & Sub-Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">Customer Accounts &amp; Lead CRM</h2>
+          <h2 className="text-xl font-bold text-slate-900 tracking-tight">{t('customers.crmTitle')}</h2>
           <p className="text-xs text-slate-500 font-medium">
-            Manage builders, homeowners, quotation/invoice histories, and enquiry follow-up pipeline
+            {t('customers.crmSubtitle')}
           </p>
         </div>
 
@@ -275,7 +275,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>Customers ({customers.length})</span>
+              <span>{t('customers.tabDirectory')} ({customers.length})</span>
             </button>
             <button
               type="button"
@@ -290,7 +290,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               }`}
             >
               <Target className="w-3.5 h-3.5" />
-              <span>Lead Pipeline ({leads.length})</span>
+              <span>{t('customers.tabLeads')} ({leads.length})</span>
               {dueLeadsCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-mono leading-none">
                   {dueLeadsCount}
@@ -306,7 +306,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="button"
             >
               <UserPlus className="w-4 h-4" />
-              <span>{isAdding ? 'Close Form' : 'New Customer'}</span>
+              <span>{isAdding ? t('customers.closeForm') : t('customers.newCustomer')}</span>
             </button>
           ) : (
             <button
@@ -315,7 +315,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               type="button"
             >
               <UserPlus className="w-4 h-4" />
-              <span>{isAddingLead ? 'Close Lead Form' : 'New Lead'}</span>
+              <span>{isAddingLead ? t('customers.closeLeadForm') : t('customers.newLead')}</span>
             </button>
           )}
         </div>
@@ -327,14 +327,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             <form onSubmit={handleSaveLead} className="bg-white rounded-xl p-5 border border-emerald-200 shadow-md flex flex-col gap-4">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <h3 className="text-sm font-bold text-emerald-900">
-                  {editingLeadId ? 'Update Lead Details' : 'Add New Enquiry / Site Lead'}
+                  {editingLeadId ? t('leads.formTitleEdit') : t('leads.formTitleAdd')}
                 </h3>
-                <span className="text-xs text-slate-500 font-mono">* Required fields</span>
+                <span className="text-xs text-slate-500 font-mono">{t('customers.requiredFields')}</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Customer Name *</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.customerName')}</label>
                   <input
                     type="text"
                     required
@@ -345,7 +345,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Phone / WhatsApp *</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.phoneWhatsapp')}</label>
                   <input
                     type="tel"
                     inputMode="tel"
@@ -357,7 +357,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Site Area / Locality</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.siteArea')}</label>
                   <input
                     type="text"
                     placeholder="e.g. Indirapuram, Ghaziabad"
@@ -370,7 +370,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Estimated Sq.Ft</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.estSqft')}</label>
                   <input
                     type="number"
                     inputMode="decimal"
@@ -383,7 +383,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Pipeline Stage</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.pipelineStage')}</label>
                   <select
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold"
                     value={leadStage}
@@ -391,13 +391,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   >
                     {LEAD_STAGES.map((st) => (
                       <option key={st} value={st}>
-                        {st}
+                        {t(`leads.stage.${st}`)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-slate-800 block mb-1">Next Follow-Up Date</label>
+                  <label className="font-bold text-slate-800 block mb-1">{t('leads.nextFollowUp')}</label>
                   <input
                     type="date"
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900"
@@ -408,7 +408,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </div>
 
               <div className="text-xs">
-                <label className="font-bold text-slate-800 block mb-1">Requirement / Notes</label>
+                <label className="font-bold text-slate-800 block mb-1">{t('leads.notes')}</label>
                 <input
                   type="text"
                   placeholder="e.g. 4 balcony sliding doors + bathroom ventilators, wants walnut finish"
@@ -424,13 +424,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   onClick={resetLeadForm}
                   className="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  {editingLeadId ? 'Update Lead' : 'Save Lead'}
+                  {editingLeadId ? t('leads.updateLead') : t('leads.saveLead')}
                 </button>
               </div>
             </form>
@@ -443,14 +443,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search leads by name, phone, site area, or notes..."
+                  placeholder={t('leads.searchPlaceholder')}
                   className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-600"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
               </div>
               <div className="text-xs font-mono text-slate-500 font-semibold">
-                {dueLeadsCount > 0 ? `${dueLeadsCount} Follow-Up Due` : 'All follow-ups on track'}
+                {dueLeadsCount > 0 ? `${dueLeadsCount} ${t('leads.followUpDueCount')}` : t('leads.allOnTrack')}
               </div>
             </div>
 
@@ -464,7 +464,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                All ({leads.length})
+                {t('leads.allStages')} ({leads.length})
               </button>
               {LEAD_STAGES.map((stage) => (
                 <button
@@ -477,7 +477,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       : `${stageBadgeClass[stage]} hover:opacity-80`
                   }`}
                 >
-                  {stage} ({stageCounts[stage]})
+                  {t(`leads.stage.${stage}`)} ({stageCounts[stage]})
                 </button>
               ))}
             </div>
@@ -485,7 +485,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           {filteredLeads.length === 0 ? (
             <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-              No leads match the selected filter. Click <strong>+ New Lead</strong> to track an enquiry &amp; follow-up reminder.
+              {t('leads.emptyFiltered')}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -522,7 +522,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         >
                           {LEAD_STAGES.map((st) => (
                             <option key={st} value={st}>
-                              {st}
+                              {t(`leads.stage.${st}`)}
                             </option>
                           ))}
                         </select>
@@ -530,13 +530,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
                       <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-2.5 border border-slate-100">
                         <div>
-                          <div className="text-[10px] font-bold uppercase text-slate-400">Site Area</div>
+                          <div className="text-[10px] font-bold uppercase text-slate-400">{t('leads.siteAreaLabel')}</div>
                           <div className="font-semibold text-slate-800 truncate">{lead.siteArea || '—'}</div>
                         </div>
                         <div>
-                          <div className="text-[10px] font-bold uppercase text-slate-400">Est. Sq.Ft</div>
+                          <div className="text-[10px] font-bold uppercase text-slate-400">{t('leads.estSqftLabel')}</div>
                           <div className="font-mono font-bold text-slate-900">
-                            {lead.estimatedSqFt > 0 ? `${lead.estimatedSqFt} Sq.Ft` : '—'}
+                            {lead.estimatedSqFt > 0 ? `${lead.estimatedSqFt} ${t('common.sqft')}` : '—'}
                           </div>
                         </div>
                       </div>
@@ -544,11 +544,11 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="inline-flex items-center gap-1 font-mono text-slate-600">
                           <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Follow-up: {lead.nextFollowUpDate || 'Not set'}</span>
+                          <span>{t('leads.followUpPrefix')} {lead.nextFollowUpDate || t('leads.notSet')}</span>
                         </span>
                         {isDue && (
                           <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] border border-amber-300">
-                            Follow-Up Due
+                            {t('leads.dueBadge')}
                           </span>
                         )}
                       </div>
@@ -567,7 +567,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                       >
                         <MessageSquare className="w-3.5 h-3.5" />
-                        <span>Message on WhatsApp</span>
+                        <span>{t('leads.whatsappBtn')}</span>
                       </a>
 
                       <div className="flex items-center gap-1">
@@ -578,7 +578,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                             className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold cursor-pointer"
                             title="Create Quotation for this Lead"
                           >
-                            Quote
+                            {t('leads.quoteBtn')}
                           </button>
                         )}
                         <button
@@ -614,13 +614,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       {isAdding && (
         <form onSubmit={handleSaveNew} className="bg-white rounded-xl p-5 border border-blue-200 shadow-md flex flex-col gap-4 animate-in fade-in">
           <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-            <h3 className="text-sm font-bold text-blue-900">Add New Customer or Project Account</h3>
-            <span className="text-xs text-slate-500 font-mono">* Required fields</span>
+            <h3 className="text-sm font-bold text-blue-900">{t('customers.formTitle')}</h3>
+            <span className="text-xs text-slate-500 font-mono">{t('customers.requiredFields')}</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Contact Person Name *</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.contactPerson')}</label>
               <input
                 type="text"
                 required
@@ -631,7 +631,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Company / Project / Society</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.companyProject')}</label>
               <input
                 type="text"
                 placeholder="e.g. Sharma Residency"
@@ -641,7 +641,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('common.mobile')} *</label>
               <input
                 type="tel"
                 required
@@ -655,7 +655,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div>
-              <label className="font-bold text-slate-800 block mb-1">City / Region</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.cityRegion')}</label>
               <input
                 type="text"
                 placeholder="Pune"
@@ -665,13 +665,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Billing State</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.billingState')}</label>
               <select
                 value={stateName}
                 onChange={(e) => setStateName(e.target.value)}
                 className="w-full h-9 px-2.5 rounded-lg border border-slate-300 font-medium text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
               >
-                <option value="">-- Select State --</option>
+                <option value="">{t('customers.selectState')}</option>
                 {PLACE_OF_SUPPLY_OPTIONS.map((opt) => (
                   <option key={opt.code} value={opt.state}>
                     {opt.label}
@@ -680,7 +680,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               </select>
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Customer Tax Classification</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.taxType')}</label>
               <select
                 value={customerType}
                 onChange={(e) => setCustomerType(e.target.value as CustomerType)}
@@ -697,7 +697,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Optional GSTIN</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.optionalGstin')}</label>
               <input
                 type="text"
                 maxLength={15}
@@ -714,7 +714,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Opening Balance (₹)</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.openingBalance')}</label>
               <input
                 type="number"
                 step="0.01"
@@ -725,7 +725,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Credit Limit (₹)</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('customers.creditLimit')}</label>
               <input
                 type="number"
                 min="0"
@@ -736,7 +736,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               />
             </div>
             <div>
-              <label className="font-bold text-slate-800 block mb-1">Email</label>
+              <label className="font-bold text-slate-800 block mb-1">{t('common.email')}</label>
               <input
                 type="email"
                 placeholder="client@gmail.com"
@@ -748,7 +748,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           </div>
 
           <div>
-            <label className="font-bold text-slate-800 block mb-1 text-xs">Installation / Site Address</label>
+            <label className="font-bold text-slate-800 block mb-1 text-xs">{t('customers.siteAddress')}</label>
             <input
               type="text"
               placeholder="Full site location with building & street details"
@@ -764,13 +764,13 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               onClick={() => setIsAdding(false)}
               className="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
               className="px-5 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 shadow-xs"
             >
-              Save Customer
+              {t('customers.saveCustomer')}
             </button>
           </div>
         </form>
@@ -782,14 +782,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search by name, company, mobile, GSTIN or city..."
+            placeholder={t('customers.searchPlaceholder')}
             className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-blue-600"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
         <span className="text-xs text-slate-500 font-mono font-semibold shrink-0">
-          {filtered.length} Customer Accounts
+          {filtered.length} {t('customers.accountsCount')}
         </span>
       </div>
 
@@ -817,7 +817,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                       {customer.companyName || customer.name}
                     </h4>
                     {customer.companyName && (
-                      <p className="text-xs text-slate-600 font-medium truncate">Contact: {customer.name}</p>
+                      <p className="text-xs text-slate-600 font-medium truncate">{t('customers.contactPrefix')} {customer.name}</p>
                     )}
                   </div>
                   <div className="flex flex-col items-end gap-1 shrink-0">
@@ -844,7 +844,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     )}
                     {(customer.deliverySites?.length || 0) > 0 && (
                       <span className="font-mono text-[9.5px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                        {customer.deliverySites!.length} Sites
+                        {customer.deliverySites!.length} {t('customers.sitesLabel')}
                       </span>
                     )}
                   </div>
@@ -871,15 +871,15 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 <div className="mt-3.5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold whitespace-nowrap">
-                      {quotesCount} Quotes
+                      {quotesCount} {t('customers.quotesBadge')}
                     </span>
                     <span className="bg-slate-100 px-2 py-0.5 rounded text-slate-700 font-bold whitespace-nowrap">
-                      {linkedInvoices.length} Invoices
+                      {linkedInvoices.length} {t('customers.invoicesBadge')}
                     </span>
                   </div>
                   {balanceDue > 0 && (
                     <span className="text-red-600 font-bold bg-red-50 px-2 py-0.5 rounded border border-red-200 whitespace-nowrap">
-                      Due: {formatINR(balanceDue)}
+                      {t('customers.duePrefix')} {formatINR(balanceDue)}
                     </span>
                   )}
                 </div>
@@ -930,7 +930,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
                   type="button"
                 >
-                  <span>New Quote</span>
+                  <span>{t('customers.newQuoteBtn')}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -979,7 +979,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
 
             <div className="text-center">
-              <h3 className="text-base font-bold text-slate-900">Delete Customer Account?</h3>
+              <h3 className="text-base font-bold text-slate-900">{t('customers.deleteTitle')}</h3>
               <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
                 Are you sure you want to delete <strong>{customerToDelete.name}</strong>
                 {customerToDelete.companyName && ` (${customerToDelete.companyName})`}?
@@ -993,14 +993,14 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
                 type="button"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 onClick={handleConfirmDelete}
                 className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-xs"
                 type="button"
               >
-                Delete Customer
+                {t('customers.deleteConfirmLabel')}
               </button>
             </div>
           </div>

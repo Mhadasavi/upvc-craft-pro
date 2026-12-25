@@ -80,6 +80,7 @@ import {
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import { formatINR } from '../../utils/calculations';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface NewQuotationBuilderProps {
   quoteNumber: string;
@@ -166,7 +167,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   onFinalizeInvoice,
 }) => {
   // Workflow Step Management (Step 1: Customer Details, Step 2: Product & CAD Studio, Step 3: Review & Finalize)
+  const { t } = useLanguage();
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(initialStep);
+  const [builderError, setBuilderError] = useState<string | null>(null);
 
   // Customer Management Modals (View, Edit, Delete CRUD)
   const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
@@ -271,9 +274,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   // Directly construct full quotation and trigger GST invoice conversion
   const handleFinalizeFromSummary = () => {
     if (!items || items.length === 0) {
-      alert('Please add at least one window or door to the quotation before creating a GST invoice.');
+      setBuilderError('Please add at least one window or door to the quotation before creating a GST invoice.');
       return;
     }
+    setBuilderError(null);
     const currentQuoteObj: Quotation = {
       id: `quo-${quoteNumber}`,
       quoteNumber,
@@ -340,9 +344,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const handleCreateAndSelectCustomer = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!newName.trim() || !newMobile.trim()) {
-      alert('Please provide at least Customer Name and Mobile Number.');
+      setBuilderError('Please provide at least Customer Name and Mobile Number.');
       return;
     }
+    setBuilderError(null);
     const cleanGst = newGstin.trim().toUpperCase();
     const resolvedState = newStateName.trim() || profile.state || '';
     const created: Customer = {
@@ -1012,13 +1017,14 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             <button
               onClick={() => {
                 if (!isCustomerSelected) {
-                  alert('Please select or register a customer in Step 1 before saving the quotation.');
+                  setBuilderError('Please select or register a customer in Step 1 before saving the quotation.');
                   return;
                 }
                 if (!hasItems) {
-                  alert('Please add at least one window or door configuration in Step 2 before saving the quotation.');
+                  setBuilderError('Please add at least one window or door configuration in Step 2 before saving the quotation.');
                   return;
                 }
+                setBuilderError(null);
                 onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff);
               }}
               className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
@@ -1029,19 +1035,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               type="button"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Save Quote</span>
+              <span>{t('builder.saveQuote')}</span>
             </button>
           )}
           <button
             onClick={() => {
               if (!isCustomerSelected) {
-                alert('Please select a customer in Step 1 first before generating print preview.');
+                setBuilderError('Please select a customer in Step 1 first before generating print preview.');
                 return;
               }
               if (!hasItems) {
-                alert('Please add at least one window or door configuration before generating print preview.');
+                setBuilderError('Please add at least one window or door configuration before generating print preview.');
                 return;
               }
+              setBuilderError(null);
               setIsPrintQuoteOpen(true);
             }}
             className={`h-8 px-3 rounded-lg font-semibold flex items-center gap-1.5 transition-colors ${
@@ -1051,7 +1058,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             }`}
             type="button"
           >
-            <span>Print Preview</span>
+            <span>{t('builder.printPreview')}</span>
           </button>
         </div>
       </div>
@@ -1099,7 +1106,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   <span className="text-sm font-bold text-slate-900 truncate">
                     {isCustomerSelected
                       ? (customer.companyName ? `${customer.companyName}, ${customer.name}` : customer.name)
-                      : 'Select Client (Required)'}
+                      : t('builder.selectClientReq')}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 truncate">
                     {isCustomerSelected
@@ -1112,16 +1119,16 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               {isCustomerSelected ? (
                 currentStep === 1 ? (
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                    Selected ✓
+                    {t('builder.selected')}
                   </span>
                 ) : (
                   <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                    Change
+                    {t('builder.change')}
                   </span>
                 )
               ) : (
                 <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300 shrink-0 flex items-center gap-1">
-                  Required *
+                  {t('common.required')}
                 </span>
               )}
             </button>
@@ -1132,9 +1139,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               disabled={!canAccessStep2}
               onClick={() => {
                 if (!canAccessStep2) {
-                  alert('Please select or register a customer in Step 1 first before proceeding to Step 2.');
+                  setBuilderError('Please select or register a customer in Step 1 first before proceeding to Step 2.');
                   return;
                 }
+                setBuilderError(null);
                 setCurrentStep(2);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1182,7 +1190,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     Step 2 {currentStep === 2 ? '(Active Studio)' : ''}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    Product &amp; Parametric Configuration
+                    {t('builder.step2Name')}
                   </span>
                   <span className="text-xs text-slate-500 truncate">
                     {!canAccessStep2
@@ -1194,7 +1202,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
               {!canAccessStep2 ? (
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
-                  <Lock className="w-3 h-3" /> Locked
+                  <Lock className="w-3 h-3" /> {t('builder.locked')}
                 </span>
               ) : currentStep === 2 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
@@ -1211,13 +1219,14 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               disabled={!canAccessStep3}
               onClick={() => {
                 if (!isCustomerSelected) {
-                  alert('Please select or register a customer in Step 1 first.');
+                  setBuilderError('Please select or register a customer in Step 1 first.');
                   return;
                 }
                 if (!hasItems) {
-                  alert('Please add at least one window or door configuration in Step 2 before proceeding to Step 3.');
+                  setBuilderError('Please add at least one window or door configuration in Step 2 before proceeding to Step 3.');
                   return;
                 }
+                setBuilderError(null);
                 setCurrentStep(3);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1253,7 +1262,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     Step 3 {currentStep === 3 ? '(Active Review)' : ''}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    Review, GST &amp; Milestones
+                    {t('builder.step3Name')}
                   </span>
                   <span className="text-xs text-slate-500 truncate">
                     {!isCustomerSelected
@@ -1267,7 +1276,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
               {!canAccessStep3 ? (
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
-                  <Lock className="w-3 h-3" /> Locked
+                  <Lock className="w-3 h-3" /> {t('builder.locked')}
                 </span>
               ) : currentStep === 3 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
@@ -1279,6 +1288,21 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         </div>
       </div>
 
+      {builderError && (
+        <div className="max-w-[1520px] w-full mx-auto px-3 sm:px-6 pt-3">
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
+            <span>{builderError}</span>
+            <button
+              type="button"
+              onClick={() => setBuilderError(null)}
+              className="text-red-700 hover:text-red-900 font-bold underline cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ========================================================================= */}
       {/* STEP 1: CUSTOMER DETAILS (Opens automatically when creating new quote)     */}
       {/* ========================================================================= */}
@@ -1287,9 +1311,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           {/* Step 1 Header Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900">Step 1: Customer Details &amp; Job Information</h2>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900">{t('builder.step1Title')}</h2>
               <p className="text-xs text-slate-500 mt-1">
-                Please assign this quotation to a client. Choose an existing client from your database or enter new customer details.
+                {t('builder.step1Subtitle')}
               </p>
             </div>
             {isCustomerSelected && (
@@ -1319,7 +1343,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   }`}
                 >
                   <Users className="w-4 h-4 shrink-0" />
-                  <span>Existing Clients ({allCustomers.length})</span>
+                  <span>{t('builder.existingClients')} ({allCustomers.length})</span>
                 </button>
                 <button
                   type="button"
@@ -1331,7 +1355,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   }`}
                 >
                   <UserPlus className="w-4 h-4 shrink-0" />
-                  <span>New Customer</span>
+                  <span>{t('builder.newCustomer')}</span>
                 </button>
               </div>
 
@@ -1714,10 +1738,11 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       {/* STEP 2: PRODUCT & PARAMETRIC CONFIGURATION STUDIO                          */}
       {/* ========================================================================= */}
       {currentStep === 2 && (
-        <div className="max-w-[1520px] w-full mx-auto p-3 sm:p-6 flex flex-col gap-4 sm:gap-6">
+        <div className="max-w-[1520px] w-full mx-auto p-3 sm:p-6 pb-20 md:pb-6 flex flex-col gap-4 sm:gap-6">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="text-xs text-slate-500 font-medium">
               Select a product typology or scan a handwritten site measurement sheet with AI OCR.
+              <span className="hidden xl:inline text-slate-400 ml-1.5">(Tip: Ctrl+Enter adds current item)</span>
             </div>
             <button
               type="button"
@@ -1860,9 +1885,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               disabled={!hasItems}
               onClick={() => {
                 if (!hasItems) {
-                  alert('Please add at least one window or door configuration in the studio above to proceed to Step 3.');
+                  setBuilderError('Please add at least one window or door configuration in the studio above to proceed to Step 3.');
                   return;
                 }
+                setBuilderError(null);
                 setCurrentStep(3);
               }}
               className={`h-10 px-5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm ${
@@ -2490,6 +2516,27 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           onUpdateItems([...baseItems, ...newItems]);
         }}
       />
+
+      {currentStep === 2 && (
+        <div className="md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-3 shadow-lg">
+          <div className="min-w-0">
+            <div className="text-[10.5px] font-mono text-slate-500 truncate">
+              {totalAreaSqFt.toFixed(1)} sq.ft • {quantity} {quantity === 1 ? 'unit' : 'units'}
+            </div>
+            <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-slate-100">
+              {formatINR(costBreakdown.subtotal)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleAddOrUpdateItem}
+            className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>{editingItemId ? 'Update Item' : 'Add to Quote'}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

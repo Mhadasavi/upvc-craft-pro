@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   BusinessProfile,
   CreditDebitNote,
@@ -167,6 +168,36 @@ export function printDocument(
   const docTitle = safeFilename.replace(/\.html$/i, '').trim() || document.title;
   const previousTitle = document.title;
 
+  const enhancedHtml = htmlContent.includes('print-color-adjust')
+    ? htmlContent
+    : htmlContent.replace(
+        '</head>',
+        '<style>@media print{*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style></head>'
+      );
+
+  if (typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform()) {
+    try {
+      const nativePrint = registerPlugin<{
+        printHtml(options: { html: string; jobName: string }): Promise<{ printed: boolean }>;
+      }>('NativePrint');
+      void nativePrint.printHtml({ html: enhancedHtml, jobName: docTitle }).catch(() => {
+        downloadPrintableHtml(safeFilename, htmlContent);
+      });
+      return {
+        success: true,
+        fallbackDownloaded: false,
+        message: 'Opening Android print dialog...',
+      };
+    } catch {
+      downloadPrintableHtml(safeFilename, htmlContent);
+      return {
+        success: true,
+        fallbackDownloaded: true,
+        message: 'Document prepared for download.',
+      };
+    }
+  }
+
   try {
     let printContainer = document.getElementById('applet-print-container');
     if (!printContainer) {
@@ -174,14 +205,6 @@ export function printDocument(
       printContainer.id = 'applet-print-container';
       document.body.appendChild(printContainer);
     }
-
-    // Ensure print-color-adjust: exact is embedded even inside standalone HTML documents
-    const enhancedHtml = htmlContent.includes('print-color-adjust')
-      ? htmlContent
-      : htmlContent.replace(
-          '</head>',
-          '<style>@media print{*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important;}}</style></head>'
-        );
 
     // Populate printable content into the container and set document title for "Save as PDF" filename
     printContainer.innerHTML = enhancedHtml;

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { SubscriptionTier } from '../../types';
 import {
   FREE_TIER_QUOTATION_MONTHLY_LIMIT,
   SUBSCRIPTION_PLANS,
 } from '../../utils/subscription';
-import { Check, Crown, Sparkles, ShieldCheck, X, CreditCard, AlertCircle } from 'lucide-react';
+import { ModalShell } from '../common/ModalShell';
+import { Check, Crown, Sparkles, ShieldCheck, CreditCard, AlertCircle } from 'lucide-react';
 
 interface BillingUpgradeModalProps {
   isOpen: boolean;
@@ -28,15 +29,6 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
-
   if (!isOpen) return null;
 
   const handlePlanAction = (tier: SubscriptionTier, priceInr: number) => {
@@ -56,66 +48,49 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Subscription Plans and Razorpay Billing"
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
-      >
-        <div className="px-5 py-4 bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 text-white flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center text-amber-300">
-              <Crown className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="font-bold text-base tracking-tight">uPVC Craft Pro — Plans &amp; Razorpay Billing</h3>
-              <p className="text-[11.5px] text-blue-200">
-                Current Plan: <strong className="uppercase text-emerald-300">{currentTier}</strong>
-                {currentTier === 'free' &&
-                  ` • ${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} monthly quotes used`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="inline-flex rounded-xl bg-white/10 p-1 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setBillingCycle('monthly')}
-                className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
-                  billingCycle === 'monthly' ? 'bg-white text-slate-900' : 'text-blue-100 hover:text-white'
-                }`}
-              >
-                Monthly
-              </button>
-              <button
-                type="button"
-                onClick={() => setBillingCycle('annual')}
-                className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
-                  billingCycle === 'annual' ? 'bg-emerald-400 text-slate-950' : 'text-blue-100 hover:text-white'
-                }`}
-              >
-                Annual (2 Mos Free)
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close billing modal"
-              className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Subscription Plans and Razorpay Billing"
+      maxWidthClass="max-w-5xl"
+      headerClassName="bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 text-white"
+      bodyClassName="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1"
+      icon={
+        <div className="w-10 h-10 rounded-xl bg-amber-400/20 border border-amber-300/30 flex items-center justify-center text-amber-300">
+          <Crown className="w-5 h-5" />
         </div>
-
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+      }
+      title="uPVC Craft Pro — Plans & Razorpay Billing"
+      subtitle={
+        <span>
+          Current Plan: <strong className="uppercase text-emerald-300">{currentTier}</strong>
+          {currentTier === 'free' &&
+            ` • ${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} monthly quotes used`}
+        </span>
+      }
+      headerRight={
+        <div className="inline-flex rounded-xl bg-white/10 p-1 text-xs font-bold">
+          <button
+            type="button"
+            onClick={() => setBillingCycle('monthly')}
+            className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
+              billingCycle === 'monthly' ? 'bg-white text-slate-900' : 'text-blue-100 hover:text-white'
+            }`}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            onClick={() => setBillingCycle('annual')}
+            className={`px-3 py-1 rounded-lg cursor-pointer transition-colors ${
+              billingCycle === 'annual' ? 'bg-emerald-400 text-slate-950' : 'text-blue-100 hover:text-white'
+            }`}
+          >
+            Annual (2 Mos Free)
+          </button>
+        </div>
+      }
+    >
           {lockedFeatureLabel && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-center gap-2 font-semibold">
               <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
@@ -221,8 +196,6 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
             </span>
             <span className="font-mono">Plans: Free • ₹799 • ₹1,499 • ₹2,499</span>
           </div>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };
