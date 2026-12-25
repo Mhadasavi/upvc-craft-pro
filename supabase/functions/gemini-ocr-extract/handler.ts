@@ -7,6 +7,7 @@ import {
   sanitizeProviderError,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import type { FetchLike } from '../_shared/ssrfAndProviders.ts';
 import {
   BackendDatabaseError,
@@ -188,7 +189,7 @@ async function defaultGenerateWithGemini(params: {
 export function createGeminiOcrExtractHandler(deps: GeminiOcrDeps) {
   const { env, fetchImpl = fetch, generateJsonText = defaultGenerateWithGemini } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('gemini-ocr-extract', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (!cors.allowed) {
       return errorResponse('CORS_ORIGIN_FORBIDDEN', 'Origin is not permitted.', 403, cors.headers);
@@ -331,5 +332,5 @@ export function createGeminiOcrExtractHandler(deps: GeminiOcrDeps) {
       });
       return errorResponse('OCR_EXTRACTION_FAILED', msg, 502, cors.headers);
     }
-  };
+  }, fetchImpl);
 }

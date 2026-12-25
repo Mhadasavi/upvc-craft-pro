@@ -7,6 +7,7 @@ import {
   sanitizeProviderError,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import {
   executeEwayBillAdapter,
   executeEwayBillCancelAdapter,
@@ -34,7 +35,7 @@ export interface EwayProxyDeps {
 export function createEwayBillProxyHandler(deps: EwayProxyDeps) {
   const { env, fetchImpl = fetch, timeoutMs = 15000 } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('eway-bill-proxy', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (!cors.allowed) {
       return errorResponse('CORS_ORIGIN_FORBIDDEN', 'Origin is not permitted.', 403, cors.headers);
@@ -664,5 +665,5 @@ export function createEwayBillProxyHandler(deps: EwayProxyDeps) {
       cors.headers,
       { operationId }
     );
-  };
+  }, fetchImpl);
 }

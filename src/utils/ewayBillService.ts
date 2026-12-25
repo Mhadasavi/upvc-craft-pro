@@ -17,6 +17,11 @@ import {
 } from './calculations';
 import { INDIAN_GST_STATES, parseGstinStructure, verifyGstinChecksum } from './gstLookup';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
+import {
+  addOperationBreadcrumb,
+  createCorrelationId,
+  reportOperationFailure,
+} from '../lib/monitoring';
 
 export interface NicEwayBillItem {
   productName: string;
@@ -469,11 +474,18 @@ export async function generateEwayBillViaGsp(params: {
     gspConfig?.provider && gspConfig.provider !== 'custom' ? gspConfig.provider : 'sandbox';
   const environment = gspConfig?.environment || 'sandbox';
   const reqIdemKey = idempotencyKey || `ewb:${orgId || 'default'}:${invoice.id}:${environment}`;
+  const correlationId = createCorrelationId();
+  addOperationBreadcrumb({
+    category: 'gst.eway_bill',
+    message: `Submitting E-Way Bill via ${provider} (${environment})`,
+    data: { correlationId, provider, environment },
+  });
 
   try {
     const { data: fnData, error: fnError } = await supabase.functions.invoke('eway-bill-proxy', {
       headers: {
         'x-idempotency-key': reqIdemKey,
+        'x-correlation-id': correlationId,
       },
       body: {
         action: 'generate',
@@ -494,6 +506,13 @@ export async function generateEwayBillViaGsp(params: {
         rawMsg.includes('Failed to send a request') ||
         rawMsg.includes('FunctionsFetchError') ||
         rawMsg.includes('Failed to fetch');
+      reportOperationFailure({
+        errorCode: 'GST_COMPLIANCE_FAILED',
+        operation: 'gst.eway_bill.generate',
+        error: new Error(rawMsg || 'eway-bill-proxy invocation failed'),
+        correlationId,
+        metadata: { provider, environment, networkOrPreflight: isPreflightOrFetchError },
+      });
       return {
         success: false,
         status: 'failed',
@@ -505,6 +524,14 @@ export async function generateEwayBillViaGsp(params: {
     }
 
     if (data?.code === 'OUTCOME_UNKNOWN_RECONCILE_REQUIRED' || data?.status === 'outcome_unknown') {
+      reportOperationFailure({
+        errorCode: 'GST_COMPLIANCE_FAILED',
+        operation: 'gst.eway_bill.generate',
+        error: new Error('E-Way Bill outcome unknown'),
+        severity: 'warning',
+        correlationId,
+        metadata: { provider, environment, upstreamCode: 'OUTCOME_UNKNOWN_RECONCILE_REQUIRED' },
+      });
       return {
         success: false,
         status: 'outcome_unknown',
@@ -518,6 +545,14 @@ export async function generateEwayBillViaGsp(params: {
 
     const ebn = String(data?.ewayBillNo || '').replace(/\D/g, '');
     if (!data?.ok || !/^\d{12}$/.test(ebn)) {
+      reportOperationFailure({
+        errorCode: 'GST_COMPLIANCE_FAILED',
+        operation: 'gst.eway_bill.generate',
+        error: new Error(data?.error || 'Missing 12-digit E-Way Bill Number'),
+        severity: 'warning',
+        correlationId,
+        metadata: { provider, environment, upstreamCode: data?.code || 'EWB_FAILED' },
+      });
       return {
         success: false,
         status: 'failed',
@@ -543,6 +578,13 @@ export async function generateEwayBillViaGsp(params: {
       payload,
     };
   } catch (err: any) {
+    reportOperationFailure({
+      errorCode: 'GST_COMPLIANCE_FAILED',
+      operation: 'gst.eway_bill.generate',
+      error: err,
+      correlationId,
+      metadata: { provider, environment },
+    });
     return {
       success: false,
       status: 'failed',

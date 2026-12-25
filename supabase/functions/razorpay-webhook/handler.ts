@@ -5,6 +5,7 @@ import {
   parseJsonBodyStrict,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import type { FetchLike } from '../_shared/ssrfAndProviders.ts';
 import { SupabaseAdminRestGateway, type BackendGateway } from '../_shared/supabaseAdminClient.ts';
 
@@ -81,7 +82,7 @@ export function resolveStatusFromRazorpayEvent(eventName: string): RazorpayStatu
 export function createRazorpayWebhookHandler(deps: RazorpayWebhookDeps) {
   const { env, fetchImpl = fetch } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('razorpay-webhook', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (req.method === 'OPTIONS') {
       return new Response('ok', { status: 200, headers: cors.headers });
@@ -190,5 +191,5 @@ export function createRazorpayWebhookHandler(deps: RazorpayWebhookDeps) {
       200,
       cors.headers
     );
-  };
+  }, fetchImpl);
 }

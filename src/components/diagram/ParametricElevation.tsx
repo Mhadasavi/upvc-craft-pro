@@ -51,9 +51,11 @@ export const ParametricElevation: React.FC<ParametricElevationProps> = ({
   const [showLabels, setShowLabels] = useState(true);
   const [zoomLevel, setZoomLevel] = useState(1);
 
-  // Proportional dimensional math
-  const actualW = widthInInches > 0 ? widthInInches : 48;
-  const actualH = heightInInches > 0 ? heightInInches : 60;
+  // Proportional dimensional math (defensively normalized against non-finite inputs)
+  const rawW = Number.isFinite(widthInInches) && widthInInches > 0 ? widthInInches : 48;
+  const rawH = Number.isFinite(heightInInches) && heightInInches > 0 ? heightInInches : 60;
+  const actualW = Math.min(480, Math.max(1, rawW));
+  const actualH = Math.min(480, Math.max(1, rawH));
   const safeW = Math.max(12, actualW);
   const safeH = Math.max(12, actualH);
   const wMm = inchesToMm(actualW);

@@ -6,6 +6,7 @@ import {
   parseJsonBodyStrict,
   type EnvReader,
 } from '../_shared/security.ts';
+import { withEdgeObservability } from '../_shared/telemetry.ts';
 import {
   resolveProviderEnvironment,
   resolveSupportedProvider,
@@ -29,7 +30,7 @@ export interface ConfigHandlerDeps {
 export function createGstIntegrationConfigHandler(deps: ConfigHandlerDeps) {
   const { env, fetchImpl = fetch } = deps;
 
-  return async function handleRequest(req: Request): Promise<Response> {
+  return withEdgeObservability('gst-integration-config', env, async function handleRequest(req: Request): Promise<Response> {
     const cors = evaluateCors(req, env);
     if (!cors.allowed) {
       return errorResponse('CORS_ORIGIN_FORBIDDEN', 'Origin is not permitted.', 403, cors.headers);
@@ -237,5 +238,5 @@ export function createGstIntegrationConfigHandler(deps: ConfigHandlerDeps) {
 
     // Never return raw secret values — status metadata only
     return jsonResponse({ ok: true, config: saved }, 200, cors.headers);
-  };
+  }, fetchImpl);
 }

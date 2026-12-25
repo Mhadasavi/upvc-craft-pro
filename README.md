@@ -58,6 +58,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 | **E-Invoicing (IRN/QR) & E-Way Bill Lifecycle** | Per-shop E-Invoicing (`Disabled`, `Voluntary < ₹5 Cr`, `Mandatory ≥ ₹5 Cr`), NIC e-Invoice JSON (`v1.1`), pure-TS ISO 18004 QR rendering (`qrSvg.ts`), authenticated GSP proxy hooks for EWB generation / Part-B updates / cancellation, and transparent `501` guards when live GSP/IRP onboarding is pending. |
 | **CA Reports, Expenses Day Book & Bank Reconciliation** | Purchase ITC Ledger, GSTR-3B net liability, Rate-Wise GST, HSN Table 12, GSTR-1 & E-Invoice Register CSV exports, Non-GST Expenses Day Book, and Bank Statement CSV Reconciliation (`ReportsView.tsx`, `caReports.ts`). |
 | **Print Templates, WhatsApp PDF & Cloud API** | 4 quotation layouts & 3 invoice layouts, Rule 55 Delivery Challan PDFs, client-side PDF sharing + authenticated Meta WhatsApp Cloud API Edge Function dispatch (`whatsapp-dispatch`). |
+| **Production Error Monitoring & Observability** | Sentry React + Vite hidden source-map upload (`@sentry/react`, `@sentry/vite-plugin`), recoverable React `AppErrorBoundary`, PII/GSTIN-redacted business error codes, `X-Correlation-ID` tracing across all 6 Supabase Edge Functions ([`_shared/telemetry.ts`](supabase/functions/_shared/telemetry.ts)), Android native JVM crash bridge ([`NativeDiagnosticsPlugin.java`](android/app/src/main/java/com/upvccraftpro/app/NativeDiagnosticsPlugin.java)), and [`ERROR_MONITORING_IMPLEMENTATION.md`](ERROR_MONITORING_IMPLEMENTATION.md). |
 | **Bilingual UI, Mobile Field UX & Theme Engine** | Instant **English / हिंदी (Hindi)** switching across Dashboard, Header, Sidebar, Bottom Bar, and Settings, persistent **Light / Dark Mode**, responsive `360px–412px` mobile layout with a compact **4-action Mobile Bottom Navigation Bar** ([`MobileBottomNav.tsx`](src/components/layout/MobileBottomNav.tsx)), slide-over menu drawer, `inputMode="decimal"` mobile keypads on dimension/rate inputs, and a live Header offline sync badge (`Offline — N quotes queued` / `Synced`). |
 
 ---
@@ -179,4 +180,5 @@ The application is built using a modern web stack supporting both **Supabase Pos
 
 * Beginner-friendly, step-by-step operations manual (PDF): [uPVC_Craft_Pro_User_Guide.pdf](docs/uPVC_Craft_Pro_User_Guide.pdf)
 * Detailed technical architecture, cut-list math, GST rules, and SVG geometry: [architecture.md](architecture.md)
+* Production error monitoring, Sentry, Edge tracing & Android crash bridge: [ERROR_MONITORING_IMPLEMENTATION.md](ERROR_MONITORING_IMPLEMENTATION.md)
 * Release history and detailed fix log: [CHANGELOG.md](CHANGELOG.md)

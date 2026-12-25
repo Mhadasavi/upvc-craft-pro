@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../utils/supabaseClient';
+import { createCorrelationId, reportOperationFailure } from '../lib/monitoring';
 
 export interface GstIntegrationStatusRecord {
   id: string;
@@ -32,7 +33,9 @@ export async function fetchGstIntegrationStatuses(params: {
       error: 'Supabase authentication is required to manage encrypted server GST credentials.',
     };
   }
+  const correlationId = createCorrelationId();
   const { data, error } = await supabase.functions.invoke('gst-integration-config', {
+    headers: { 'x-correlation-id': correlationId },
     body: {
       action: 'status',
       orgId: params.orgId,
@@ -40,6 +43,13 @@ export async function fetchGstIntegrationStatuses(params: {
     },
   });
   if (error || !data?.ok) {
+    reportOperationFailure({
+      errorCode: 'API_REQUEST_FAILED',
+      operation: 'gst_vault.fetch_statuses',
+      error: new Error(data?.error || error?.message || 'Unable to load GST vault status'),
+      severity: 'warning',
+      correlationId,
+    });
     return {
       ok: false,
       configs: [],
@@ -75,7 +85,9 @@ export async function saveGstIntegrationCredentials(params: {
       error: 'Encrypted server vault requires Supabase Cloud configuration.',
     };
   }
+  const correlationId = createCorrelationId();
   const { data, error } = await supabase.functions.invoke('gst-integration-config', {
+    headers: { 'x-correlation-id': correlationId },
     body: {
       action: 'save',
       orgId: params.orgId,
@@ -89,6 +101,14 @@ export async function saveGstIntegrationCredentials(params: {
     },
   });
   if (error || !data?.ok) {
+    reportOperationFailure({
+      errorCode: 'API_REQUEST_FAILED',
+      operation: 'gst_vault.save_credentials',
+      error: new Error(data?.error || error?.message || 'Failed saving encrypted GST credentials'),
+      severity: 'warning',
+      correlationId,
+      metadata: { provider: params.provider, environment: params.environment },
+    });
     return {
       ok: false,
       error: data?.error || error?.message || 'Failed saving encrypted GST credentials.',
@@ -111,7 +131,9 @@ export async function disconnectGstIntegrationCredentials(params: {
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'Supabase Cloud configuration is required.' };
   }
+  const correlationId = createCorrelationId();
   const { data, error } = await supabase.functions.invoke('gst-integration-config', {
+    headers: { 'x-correlation-id': correlationId },
     body: {
       action: 'disconnect',
       orgId: params.orgId,
@@ -123,6 +145,13 @@ export async function disconnectGstIntegrationCredentials(params: {
     },
   });
   if (error || !data?.ok) {
+    reportOperationFailure({
+      errorCode: 'API_REQUEST_FAILED',
+      operation: 'gst_vault.disconnect',
+      error: new Error(data?.error || error?.message || 'Failed clearing stored GST credentials'),
+      severity: 'warning',
+      correlationId,
+    });
     return {
       ok: false,
       error: data?.error || error?.message || 'Failed clearing stored GST credentials.',

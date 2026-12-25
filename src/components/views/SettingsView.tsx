@@ -90,6 +90,11 @@ import {
   GstIntegrationStatusRecord,
   saveGstIntegrationCredentials,
 } from '../../services/gstVaultService';
+import {
+  getMonitoringConfig,
+  isMonitoringTestModeEnabled,
+  triggerControlledMonitoringTest,
+} from '../../lib/monitoring';
 
 type SettingsTab = 'quotation' | 'invoice' | 'product' | 'customer' | 'shop';
 
@@ -2859,6 +2864,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {isMonitoringTestModeEnabled() && (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-slate-800 text-xs">
+                      Staging Diagnostics Verification (Dev / Testing Only)
+                    </span>
+                    <span className="text-[10.5px] font-mono text-slate-500">
+                      {getMonitoringConfig().release} ({getMonitoringConfig().environment})
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Trigger controlled synthetic events to verify Sentry DSN delivery. Automatically hidden in default production builds.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = triggerControlledMonitoringTest('handled');
+                        setTeamMsg(`Synthetic handled error recorded (Ref: ${res.eventId}, Corr: ${res.correlationId}).`);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Test Handled Diagnostic Event
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = triggerControlledMonitoringTest('promise');
+                        setTeamMsg(`Synthetic promise rejection dispatched (Ref: ${res.eventId}).`);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Test Unhandled Rejection
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">

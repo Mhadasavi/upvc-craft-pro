@@ -35,6 +35,7 @@ import { ProductSelector } from '../quotation/ProductSelector';
 import { ConfigurationForm } from '../quotation/ConfigurationForm';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import { ParametricElevation } from '../diagram/ParametricElevation';
+import { SectionErrorBoundary } from '../common/AppErrorBoundary';
 import { LivePricingCard } from '../quotation/LivePricingCard';
 import { QuotationTable } from '../quotation/QuotationTable';
 import { SummaryBar } from '../quotation/SummaryBar';
@@ -1781,22 +1782,28 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
             {/* Right Column: Dynamic Parametric Vector CAD Elevation & Live Calculation (7 cols) */}
             <div className="xl:col-span-7 flex flex-col gap-4">
-              <ParametricElevation
-                typologyId={typologyId}
-                widthInInches={widthInInches}
-                heightInInches={heightInInches}
-                unit={unit}
-                trackCount={trackCount}
-                panelCount={panelCount}
-                openingDirection={openingDirection}
-                profileBrand={profileBrand}
-                colorFoil={colorFoil}
-                glassPackage={glassPackage}
-                hasMesh={accessories.mosquitoMesh}
-                hasRollers={accessories.heavyDutyRollers}
-                hasLock={accessories.crescentLock}
-                hasExhaustCutout={accessories.exhaustFanCutout}
-              />
+              <SectionErrorBoundary
+                errorCode="CAD_RENDER_FAILED"
+                operation="cad.parametric_elevation"
+                title="CAD elevation preview unavailable for this item"
+              >
+                <ParametricElevation
+                  typologyId={typologyId}
+                  widthInInches={widthInInches}
+                  heightInInches={heightInInches}
+                  unit={unit}
+                  trackCount={trackCount}
+                  panelCount={panelCount}
+                  openingDirection={openingDirection}
+                  profileBrand={profileBrand}
+                  colorFoil={colorFoil}
+                  glassPackage={glassPackage}
+                  hasMesh={accessories.mosquitoMesh}
+                  hasRollers={accessories.heavyDutyRollers}
+                  hasLock={accessories.crescentLock}
+                  hasExhaustCutout={accessories.exhaustFanCutout}
+                />
+              </SectionErrorBoundary>
 
               {/* Live Pricing Breakdown Card */}
               <LivePricingCard

@@ -12,6 +12,11 @@ import {
 } from './calculations';
 import { INDIAN_GST_STATES, verifyGstinChecksum } from './gstLookup';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
+import {
+  addOperationBreadcrumb,
+  createCorrelationId,
+  reportOperationFailure,
+} from '../lib/monitoring';
 
 export interface NicEInvoicePayload {
   Version: '1.1';
@@ -522,6 +527,12 @@ export async function submitEInvoiceViaProxy(params: {
   });
   const readiness = validateEInvoiceReadiness(params.invoice, params.profile);
   if (!readiness.valid) {
+    reportOperationFailure({
+      errorCode: 'GST_COMPLIANCE_FAILED',
+      operation: 'gst.e_invoice.readiness',
+      error: readiness.errors.join(' '),
+      isExpectedValidation: true,
+    });
     return {
       success: false,
       status: 'failed',
@@ -532,6 +543,11 @@ export async function submitEInvoiceViaProxy(params: {
 
   const recon = validateEInvoicePayloadReconciliation(payload);
   if (!recon.valid) {
+    reportOperationFailure({
+      errorCode: 'GST_COMPLIANCE_FAILED',
+      operation: 'gst.e_invoice.reconciliation',
+      error: recon.errors.join(' '),
+    });
     return {
       success: false,
       status: 'failed',
@@ -550,7 +566,17 @@ export async function submitEInvoiceViaProxy(params: {
     };
   }
 
+  const correlationId = createCorrelationId();
+  addOperationBreadcrumb({
+    category: 'gst.e_invoice',
+    message: `Submitting E-Invoice (${params.provider || 'sandbox'}/${params.environment || 'sandbox'})`,
+    data: { correlationId },
+  });
+
   const { data, error } = await supabase.functions.invoke('e-invoice-proxy', {
+    headers: {
+      'x-correlation-id': correlationId,
+    },
     body: {
       orgId: params.orgId,
       invoiceId: params.invoice.id,
@@ -562,6 +588,18 @@ export async function submitEInvoiceViaProxy(params: {
   });
 
   if (error || !data?.ok) {
+    reportOperationFailure({
+      errorCode: 'GST_COMPLIANCE_FAILED',
+      operation: 'gst.e_invoice.submit',
+      error: new Error(data?.error || error?.message || 'E-Invoice IRP submission failed'),
+      severity: 'warning',
+      correlationId,
+      metadata: {
+        provider: params.provider || 'sandbox',
+        environment: params.environment || 'sandbox',
+        upstreamCode: data?.code || 'EINV_FAILED',
+      },
+    });
     return {
       success: false,
       status: 'failed',

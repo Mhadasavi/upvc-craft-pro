@@ -289,7 +289,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 2500);
     } catch (err: any) {
-      setShareFeedback(err?.message || 'Failed to generate PDF file.');
+      const refId = err?.diagnosticEventId ? ` (Ref: ${err.diagnosticEventId})` : '';
+      setShareFeedback(`Could not export quotation PDF${refId}. Please retry.`);
     } finally {
       setIsDownloadingPdf(false);
     }
@@ -347,7 +348,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
         setTimeout(() => setShareFeedback(null), 7000);
       }
     } catch (err: any) {
-      setShareFeedback(err?.message || 'Failed to generate PDF for WhatsApp share.');
+      const refId = err?.diagnosticEventId ? ` (Ref: ${err.diagnosticEventId})` : '';
+      setShareFeedback(`Could not share quotation PDF${refId}. Please retry or download manually.`);
     } finally {
       setIsSharingPdf(false);
     }
