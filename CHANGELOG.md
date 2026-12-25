@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-25]
+
+### Changed
+- **Clean Web vs. Android Header Chrome**:
+  - Removed the static `"Standard Fab Rate Sheet: Active (INR ₹)"` pill/modal from [`Header.tsx`](src/components/layout/Header.tsx) and replaced `"Quick Fab Rate Tier 1 • Active"` in [`Sidebar.tsx`](src/components/layout/Sidebar.tsx) with the live workspace mode & plan tier (`Workshop Pro • ...` / `Quick Shop • ...`).
+  - Scoped the steady-state `"Synced"` status button in [`Header.tsx`](src/components/layout/Header.tsx) to native Capacitor Android (`Capacitor.isNativePlatform()`) so the web app header remains uncluttered while online, while still displaying sync/offline alerts if connectivity drops or items are queued, and widened the global search bar (`xl:w-[360px] 2xl:w-[400px]`) so its full placeholder displays cleanly without truncating.
+
+---
+
 ## [2026-12-24]
 
 ### Changed

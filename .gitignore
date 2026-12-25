@@ -18,6 +18,8 @@ Thumbs.db
 supabase/.temp/
 supabase/.branches/
 
+audit-screenshots/
+
 # IDE
 .idea/
 .vscode/
@@ -30,8 +32,6 @@ android/app/src/main/assets/public/
 android/app/src/main/assets/capacitor.config.json
 android/local.properties
 android/captures/
-audit-screenshots/
-./UI_UX_AUDIT_REPORT.md
 *.apk
 *.aab
 *.jks
