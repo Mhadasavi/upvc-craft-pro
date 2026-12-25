@@ -46,6 +46,7 @@ import {
   resolveBackTab,
   useRegisterBackDismiss,
 } from './utils/backNavigation';
+import { useDrawerEdgeSwipe } from './utils/drawerSwipe';
 import {
   DEFAULT_PROFILE_BRANDS,
   INITIAL_APP_SETTINGS,
@@ -1773,6 +1774,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
   // Register top-level app overlays with the LIFO Android hardware Back dismissal stack
   useRegisterBackDismiss(mobileMenuOpen, () => setMobileMenuOpen(false));
+  const mobileDrawerDragProgress = useDrawerEdgeSwipe({
+    isOpen: mobileMenuOpen,
+    onOpen: () => setMobileMenuOpen(true),
+    onClose: () => setMobileMenuOpen(false),
+  });
   useRegisterBackDismiss(Boolean(quoteToPrint), () => setQuoteToPrint(null));
   useRegisterBackDismiss(billingModalOpen, () => {
     setBillingModalOpen(false);
@@ -1898,6 +1904,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         workspaceMode={workspaceMode}
         subscriptionTier={effectiveSubscriptionTier}
         mobileOpen={mobileMenuOpen}
+        mobileDragProgress={mobileDrawerDragProgress}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 

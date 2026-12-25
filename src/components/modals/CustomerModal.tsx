@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Customer, CustomerSiteAddress, CustomerType } from '../../types';
 import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import {
   lookupGstDetails,
   parseGstinStructure,
@@ -82,6 +83,8 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     type: 'success' | 'info';
     message: string;
   } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
 
   if (!isOpen) return null;
 
@@ -158,12 +161,13 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!name.trim()) {
-      alert('Please enter customer name.');
+      setFormError('Please enter customer name.');
       return;
     }
     if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
-      alert('Please enter a valid 10-digit mobile number.');
+      setFormError('Please enter a valid 10-digit mobile number.');
       return;
     }
 
@@ -278,18 +282,14 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
   const handleDelete = (c: Customer, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (window.confirm(`Are you sure you want to permanently delete customer "${c.name}"?`)) {
-      if (onDeleteCustomer) {
-        onDeleteCustomer(c.id);
-      }
-    }
+    setDeleteTarget(c);
   };
 
   const directoryResults = searchGstDatabase(directorySearch);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100 bg-slate-50">
           <div className="flex items-center gap-2.5">
@@ -479,6 +479,11 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
           {tab === 'new' && (
             <form onSubmit={handleSubmitNew} className="space-y-3.5 text-xs">
+              {formError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold">
+                  {formError}
+                </div>
+              )}
               {/* GSTIN Input Card */}
               <div className="p-3.5 bg-blue-50/80 rounded-xl border-2 border-blue-300 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
@@ -774,6 +779,20 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget && onDeleteCustomer) {
+            onDeleteCustomer(deleteTarget.id);
+          }
+        }}
+        title="Delete Customer Record?"
+        message={`Are you sure you want to permanently delete customer "${deleteTarget?.name || ''}"?`}
+        confirmLabel="Delete"
+        tone="danger"
+      />
     </div>
   );
 };

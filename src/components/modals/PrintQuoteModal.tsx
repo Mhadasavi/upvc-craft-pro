@@ -400,7 +400,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs printable-modal-overlay">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96vh] overflow-hidden flex flex-col printable-modal-container">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96dvh] overflow-hidden flex flex-col printable-modal-container">
         {/* Top Controls Bar (Hidden on print) */}
         <div className="p-3 sm:px-5 sm:py-3.5 border-b border-slate-200 bg-slate-100 flex flex-col gap-2.5 shrink-0 no-print">
           {/* Main Action Bar */}

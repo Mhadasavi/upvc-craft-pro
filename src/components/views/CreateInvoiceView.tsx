@@ -25,6 +25,9 @@ import {
   WorkspaceMode,
 } from '../../types';
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { ProductCatalogModal } from '../modals/ProductCatalogModal';
+import { useLanguage } from '../../context/LanguageContext';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   downloadNicEwayBillJson,
@@ -94,6 +97,7 @@ import {
   Download,
   Loader2,
   AlertCircle,
+  ChevronDown,
 } from 'lucide-react';
 
 function formatInvoiceDimensionText(
@@ -148,6 +152,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   onNavigateToInvoices,
   workspaceMode = 'pro',
 }) => {
+  const { t } = useLanguage();
   const isEditMode = Boolean(initialInvoice);
   const gstRate = invoiceSettings?.defaultGstRate ?? 18;
   const hsnCode = (invoiceSettings?.hsnCode || '39252000').trim();
@@ -257,6 +262,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [autoRoundOff, setAutoRoundOff] = useState<boolean>(() =>
     initialInvoice ? Boolean(initialInvoice.roundOff && initialInvoice.roundOff !== 0) : true
   );
+  const [itemToDelete, setItemToDelete] = useState<(typeof invoiceItems)[number] | null>(null);
 
   // Customer & GST Auto-fill states
   const [gstinInput, setGstinInput] = useState(initialInvoice?.customer.gstin || '');
@@ -441,6 +447,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // New Custom item temporary inputs
   const [selectedProductId, setSelectedProductId] = useState('');
+  const [isProductPickerOpen, setIsProductPickerOpen] = useState(false);
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemHsn, setNewItemHsn] = useState(hsnCode);
   const [newItemUnit, setNewItemUnit] = useState<MeasurementUnit>(defaultUnit || 'in');
@@ -1091,40 +1098,34 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   // Submit and create/update invoice (as Draft or Official Issued Document)
   const handleGenerateInvoice = (saveAsDraft = false) => {
     if (editLockStatus.locked) {
-      alert(editLockStatus.reason || 'This issued invoice is locked by CA Audit Policy.');
+      setFormError(editLockStatus.reason || 'This issued invoice is locked by CA Audit Policy.');
       return;
     }
     if (!customerName.trim()) {
       setFormError('Please enter the customer / buyer name.');
-      alert('Please enter the customer / buyer name.');
       return;
     }
     if (!customerMobile.trim()) {
       setFormError('Please enter a valid mobile number for the customer.');
-      alert('Please enter a valid mobile number for the customer.');
       return;
     }
     if (invoiceItems.length === 0) {
       setFormError('Please add at least one line item before creating the invoice.');
-      alert('Please add at least one line item before creating the invoice.');
       return;
     }
     if (!saveAsDraft && requiresEwayAndVehicle && !vehicleNumber.trim()) {
       const msg = 'Vehicle No. is required for invoices above ₹50,000 (GST E-Way Bill rules).';
       setFormError(msg);
-      alert(msg);
       return;
     }
     if (!saveAsDraft && requiresEwayAndVehicle && !cleanEway) {
       const msg = 'E-Way Bill No. is required for invoices above ₹50,000 (CGST Rule 138).';
       setFormError(msg);
-      alert(msg);
       return;
     }
     if (cleanEway && !isValidEWayBillNumber(cleanEway)) {
       const msg = 'E-Way Bill No. must be an exact 12-digit number (e.g. 181000012345).';
       setFormError(msg);
-      alert(msg);
       return;
     }
     if (
@@ -1136,12 +1137,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       const msg =
         'Strict E-Invoicing Policy is active: Enter the 64-character IRP IRN before finalizing this B2B/SEZ/Export Tax Invoice (or save as Draft).';
       setFormError(msg);
-      alert(msg);
       return;
     }
     if (!isEditMode && advanceAmount > grandTotal) {
       setFormError(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
-      alert(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
       return;
     }
     setFormError(null);
@@ -1582,7 +1581,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     Step 1 {currentStep === 1 ? '(Active: Buyer & Dispatch)' : isCustomerReady ? '(Completed)' : '(Required)'}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    {isCustomerReady ? companyName || customerName : 'Buyer, GSTIN & Dispatch'}
+                    {isCustomerReady ? companyName || customerName : t('invoiceBuilder.step1Name')}
                   </span>
                   <span className="font-mono text-[11px] text-slate-500 truncate">
                     {isCustomerReady
@@ -1598,7 +1597,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 </span>
               ) : (
                 <span className="text-xs font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded border border-amber-300 shrink-0">
-                  Required *
+                  {t('common.required')}
                 </span>
               )}
             </button>
@@ -1609,9 +1608,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               disabled={!canAccessStep2}
               onClick={() => {
                 if (!canAccessStep2) {
-                  alert('Please enter customer name & mobile (or select a client/quote) in Step 1 first.');
+                  setFormError('Please enter customer name & mobile (or select a client/quote) in Step 1 first.');
                   return;
                 }
+                setFormError(null);
                 setCurrentStep(2);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1659,7 +1659,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     Step 2 {currentStep === 2 ? '(Active: Items)' : ''}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    Line Items &amp; Extra Charges
+                    {t('invoiceBuilder.step2Name')}
                   </span>
                   <span className="text-xs text-slate-500 truncate">
                     {!canAccessStep2
@@ -1671,7 +1671,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
               {!canAccessStep2 ? (
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
-                  <Lock className="w-3 h-3" /> Locked
+                  <Lock className="w-3 h-3" /> {t('builder.locked')}
                 </span>
               ) : currentStep === 2 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
@@ -1688,13 +1688,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               disabled={!canAccessStep3}
               onClick={() => {
                 if (!isCustomerReady) {
-                  alert('Please complete buyer details in Step 1 first.');
+                  setFormError('Please complete buyer details in Step 1 first.');
                   return;
                 }
                 if (!hasItems) {
-                  alert('Please add at least one line item in Step 2 first.');
+                  setFormError('Please add at least one line item in Step 2 first.');
                   return;
                 }
+                setFormError(null);
                 setCurrentStep(3);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1730,7 +1731,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     Step 3 {currentStep === 3 ? '(Active: Finalize)' : ''}
                   </span>
                   <span className="text-sm font-bold text-slate-900 truncate">
-                    GST Tax, Advance &amp; Issue Bill
+                    {t('invoiceBuilder.step3Name')}
                   </span>
                   <span className="text-xs text-slate-500 truncate">
                     {!isCustomerReady
@@ -1744,7 +1745,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
               {!canAccessStep3 ? (
                 <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded flex items-center gap-1 shrink-0">
-                  <Lock className="w-3 h-3" /> Locked
+                  <Lock className="w-3 h-3" /> {t('builder.locked')}
                 </span>
               ) : currentStep === 3 ? (
                 <span className="w-2.5 h-2.5 rounded-full bg-blue-600 animate-pulse shrink-0 mr-1" />
@@ -1790,9 +1791,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               type="button"
               onClick={() => {
                 if (!canAccessStep2) {
-                  alert('Please enter Contact Person Name and Mobile Number (or select a client/quotation) first.');
+                  setFormError('Please enter Contact Person Name and Mobile Number (or select a client/quotation) first.');
                   return;
                 }
+                setFormError(null);
                 setCurrentStep(2);
               }}
               className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-sm ${
@@ -2535,9 +2537,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (!hasItems) {
-                    alert('Please add at least one line item before proceeding to Step 3.');
+                    setFormError('Please add at least one line item before proceeding to Step 3.');
                     return;
                   }
+                  setFormError(null);
                   setCurrentStep(3);
                 }}
                 className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-sm transition-all ${
@@ -2731,7 +2734,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                         </td>
                         <td className="py-2.5 px-2 text-center">
                           <button
-                            onClick={() => handleDeleteItem(item.id)}
+                            onClick={() => setItemToDelete(item)}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors"
                             type="button"
                             title="Remove Item"
@@ -2761,33 +2764,36 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <label className="text-[10.5px] font-bold text-slate-600 uppercase block mb-1">
                     Select Product (From Product Catalog)
                   </label>
-                  <select
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-900 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    value={selectedProductId}
-                    onChange={(e) => handleSelectCatalogProduct(e.target.value)}
-                  >
-                    <option value="">-- Select Product or Custom --</option>
-                    {(['windows', 'doors', 'ventilators', 'custom'] as ProductCategory[]).map((cat) => {
-                      const catItems = rateSheet.filter((r) => r.category === cat);
-                      if (catItems.length === 0) return null;
-                      const catLabels: Record<ProductCategory, string> = {
-                        windows: 'Windows',
-                        doors: 'Doors',
-                        ventilators: 'Ventilators',
-                        custom: 'Partitions & Custom',
-                      };
-                      return (
-                        <optgroup key={cat} label={catLabels[cat]}>
-                          {catItems.map((prod) => (
-                            <option key={prod.id} value={prod.typologyId}>
-                              {prod.sku ? `[${prod.sku}] ` : ''}{prod.name} (₹{prod.baseRatePerSqFt}/{prod.defaultPricingMode === 'fixed_unit' ? (prod.uqc || 'unit') : 'sq.ft'})
-                            </option>
-                          ))}
-                        </optgroup>
-                      );
-                    })}
-                    <option value="__custom__">✎ Custom / Manual Item</option>
-                  </select>
+                  {(() => {
+                    const activeProd = selectedProductId && selectedProductId !== '__custom__'
+                      ? rateSheet.find((r) => r.typologyId === selectedProductId)
+                      : undefined;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setIsProductPickerOpen(true)}
+                        aria-label="Open product catalog picker"
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:border-blue-400 text-left flex items-center justify-between gap-2 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-xs text-slate-900 truncate">
+                            {activeProd
+                              ? activeProd.name
+                              : selectedProductId === '__custom__'
+                              ? '✎ Custom / Manual Item'
+                              : '-- Select Product or Custom --'}
+                          </div>
+                          {activeProd && (
+                            <div className="text-[10px] font-mono text-slate-500 truncate">
+                              {activeProd.sku ? `${activeProd.sku} • ` : ''}₹{activeProd.baseRatePerSqFt}/
+                              {activeProd.defaultPricingMode === 'fixed_unit' ? activeProd.uqc || 'unit' : 'sq.ft'}
+                            </div>
+                          )}
+                        </div>
+                        <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 <div className="sm:col-span-6">
@@ -3179,9 +3185,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (!hasItems) {
-                    alert('Please add at least one line item before proceeding to Step 3.');
+                    setFormError('Please add at least one line item before proceeding to Step 3.');
                     return;
                   }
+                  setFormError(null);
                   setCurrentStep(3);
                 }}
                 className={`h-11 px-6 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all ${
@@ -3847,10 +3854,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     <CheckCircle2 className="w-4 h-4 stroke-[2.5]" />
                     <span>
                       {isEditMode
-                        ? 'Save & Issue'
+                        ? t('invoiceBuilder.saveIssue')
                         : taxSnapshot.documentType === 'bill_of_supply'
-                        ? 'Issue Bill of Supply'
-                        : 'Issue Tax Invoice'}
+                        ? t('invoiceBuilder.issueBos')
+                        : t('invoiceBuilder.issueTax')}
                     </span>
                   </button>
                 </div>
@@ -3859,6 +3866,31 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </div>
         </div>
       )}
+      <ProductCatalogModal
+        isOpen={isProductPickerOpen}
+        onClose={() => setIsProductPickerOpen(false)}
+        rateSheet={rateSheet}
+        selectedProductId={selectedProductId}
+        onSelectProduct={handleSelectCatalogProduct}
+      />
+      <ConfirmDialog
+        isOpen={Boolean(itemToDelete)}
+        onClose={() => setItemToDelete(null)}
+        onConfirm={() => {
+          if (itemToDelete) {
+            handleDeleteItem(itemToDelete.id);
+            setItemToDelete(null);
+          }
+        }}
+        title="Delete Invoice Item?"
+        message={
+          itemToDelete
+            ? `Remove "${itemToDelete.description}" (${itemToDelete.quantity} Qty, ${formatINR(itemToDelete.amount)}) from this invoice?`
+            : ''
+        }
+        confirmLabel="Delete Item"
+        tone="danger"
+      />
     </div>
   );
 };

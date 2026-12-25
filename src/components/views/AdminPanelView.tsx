@@ -8,6 +8,8 @@ import {
   listLocalUsersForAdmin,
   updateLocalUserForAdmin,
 } from '../../context/AuthContext';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   ShieldCheck,
   Users,
@@ -30,6 +32,7 @@ interface AdminPanelViewProps {
 }
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onNotify }) => {
+  const { t } = useLanguage();
   const [accounts, setAccounts] = useState<AdminUserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -37,6 +40,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'pending' | 'suspended'>('all');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [copiedSql, setCopiedSql] = useState<'pending' | 'active' | null>(null);
+  const [roleConfirmTarget, setRoleConfirmTarget] = useState<{
+    user: AdminUserAccount;
+    nextRole: 'super_admin' | 'user';
+  } | null>(null);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -65,14 +72,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
     nextStatus: 'active' | 'pending' | 'suspended'
   ) => {
     if (target.id === currentUser.id && nextStatus !== 'active') {
-      alert('You cannot suspend or deactivate your own active admin account.');
+      setErrorMsg('You cannot suspend or deactivate your own active admin account.');
       return;
     }
+    setErrorMsg(null);
     setUpdatingId(target.id);
     if (!currentUser.isLocalMode) {
       const res = await dbUpdateAdminUserAccess(target.id, { status: nextStatus });
       if (!res.success) {
-        alert(`Failed updating status: ${res.error}`);
+        setErrorMsg(`Failed updating status: ${res.error}`);
         setUpdatingId(null);
         return;
       }
@@ -90,25 +98,22 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
 
   const handleToggleRole = async (target: AdminUserAccount) => {
     if (target.id === currentUser.id) {
-      alert('You cannot change your own admin role.');
+      setErrorMsg('You cannot change your own admin role.');
       return;
     }
+    setErrorMsg(null);
     const nextRole: 'super_admin' | 'user' = target.role === 'super_admin' ? 'user' : 'super_admin';
-    if (
-      !window.confirm(
-        nextRole === 'super_admin'
-          ? `Grant Main Admin access to ${target.email}? They will be able to manage all user accounts.`
-          : `Remove Admin access from ${target.email} and set them as a standard shop user?`
-      )
-    ) {
-      return;
-    }
+    setRoleConfirmTarget({ user: target, nextRole });
+  };
 
+  const executeToggleRole = async () => {
+    if (!roleConfirmTarget) return;
+    const { user: target, nextRole } = roleConfirmTarget;
     setUpdatingId(target.id);
     if (!currentUser.isLocalMode) {
       const res = await dbUpdateAdminUserAccess(target.id, { role: nextRole });
       if (!res.success) {
-        alert(`Failed updating role: ${res.error}`);
+        setErrorMsg(`Failed updating role: ${res.error}`);
         setUpdatingId(null);
         return;
       }
@@ -157,14 +162,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-amber-500" />
             <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-              Admin Console &amp; User Access
+              {t('admin.title')}
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-mono text-[10px] font-bold border border-amber-300/60 dark:border-amber-500/30">
               SUPER ADMIN
             </span>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-            Manage registered workshop accounts, approve new signups, suspend access, and monitor usage
+            {t('admin.subtitle')}
           </p>
         </div>
 
@@ -174,7 +179,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
           className="h-9 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh List</span>
+          <span>{t('admin.refreshBtn')}</span>
         </button>
       </div>
 
@@ -193,7 +198,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Workshops</span>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('admin.kpiTotal')}</span>
             <div className="font-mono text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5">
               {accounts.length}
             </div>
@@ -206,7 +211,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
         <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
-              Active Shops
+              {t('admin.kpiActive')}
             </span>
             <div className="font-mono text-2xl font-extrabold text-emerald-700 dark:text-emerald-400 mt-0.5">
               {activeCount}
@@ -220,7 +225,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
         <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-              Pending Approval
+              {t('admin.kpiPending')}
             </span>
             <div className="font-mono text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-0.5">
               {pendingCount}
@@ -234,7 +239,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
         <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
             <span className="text-[11px] font-bold text-red-700 dark:text-red-400 uppercase tracking-wider">
-              Suspended
+              {t('admin.kpiSuspended')}
             </span>
             <div className="font-mono text-2xl font-extrabold text-red-600 dark:text-red-400 mt-0.5">
               {suspendedCount}
@@ -453,6 +458,20 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(roleConfirmTarget)}
+        onClose={() => setRoleConfirmTarget(null)}
+        onConfirm={() => void executeToggleRole()}
+        title={roleConfirmTarget?.nextRole === 'super_admin' ? 'Grant Admin Access?' : 'Revoke Admin Access?'}
+        message={
+          roleConfirmTarget?.nextRole === 'super_admin'
+            ? `Grant Main Admin access to ${roleConfirmTarget.user.email}? They will be able to manage all user accounts.`
+            : `Remove Admin access from ${roleConfirmTarget?.user.email || ''} and set them as a standard shop user?`
+        }
+        confirmLabel={roleConfirmTarget?.nextRole === 'super_admin' ? 'Grant Admin' : 'Set as Shop User'}
+        tone="warning"
+      />
     </div>
   );
 };

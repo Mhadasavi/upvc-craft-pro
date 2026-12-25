@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Customer, DiscountType, PricingMode, QuotationItem, TaxCategory, TaxPricingMode } from '../../types';
 import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { formatDimension, formatINR } from '../../utils/calculations';
 import { Edit2, Copy, Trash2, Download, Printer, Table, Check, X } from 'lucide-react';
 
@@ -38,6 +39,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
   const [inlinePriceItemId, setInlinePriceItemId] = useState<string | null>(null);
   const [inlineMode, setInlineMode] = useState<PricingMode>('custom_sqft');
   const [inlineVal, setInlineVal] = useState<string>('0');
+  const [itemToDelete, setItemToDelete] = useState<QuotationItem | null>(null);
 
   const startInlinePriceEdit = (item: QuotationItem) => {
     const mode: PricingMode = item.pricingMode === 'fixed_unit' ? 'fixed_unit' : 'custom_sqft';
@@ -155,7 +157,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                     <span>Duplicate</span>
                   </button>
                   <button
-                    onClick={() => onDeleteItem(item.id)}
+                    onClick={() => setItemToDelete(item)}
                     className="h-8 w-8 rounded-lg bg-red-50 text-red-600 flex items-center justify-center cursor-pointer"
                     aria-label={`Delete item ${index + 1}`}
                     type="button"
@@ -462,8 +464,8 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                           <Copy className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => onDeleteItem(item.id)}
-                          className="p-1 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
+                          onClick={() => setItemToDelete(item)}
+                          className="p-1 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded transition-colors cursor-pointer"
                           title="Delete Item"
                           type="button"
                         >
@@ -478,6 +480,25 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
           </tbody>
         </table>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(itemToDelete)}
+        onClose={() => setItemToDelete(null)}
+        onConfirm={() => {
+          if (itemToDelete) {
+            onDeleteItem(itemToDelete.id);
+            setItemToDelete(null);
+          }
+        }}
+        title="Delete Quotation Item?"
+        message={
+          itemToDelete
+            ? `Remove "${itemToDelete.name}" (${itemToDelete.quantity} Qty, ${formatINR(itemToDelete.itemTotal)}) from this quotation?`
+            : ''
+        }
+        confirmLabel="Delete Item"
+        tone="danger"
+      />
     </div>
   );
 };

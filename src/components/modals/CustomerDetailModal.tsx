@@ -89,6 +89,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
     customer.paymentTermsDays !== undefined ? String(customer.paymentTermsDays) : '14'
   );
   const [sezLutNumber, setSezLutNumber] = useState(customer.sezLutNumber || '');
+  const [editError, setEditError] = useState<string | null>(null);
   const [sameAsBilling, setSameAsBilling] = useState<boolean>(
     customer.sameAsBilling !== undefined
       ? customer.sameAsBilling
@@ -147,12 +148,13 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    setEditError(null);
     if (!name.trim()) {
-      alert('Customer name cannot be empty.');
+      setEditError('Customer name cannot be empty.');
       return;
     }
     if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
-      alert('Please enter a valid 10-digit mobile number.');
+      setEditError('Please enter a valid 10-digit mobile number.');
       return;
     }
 
@@ -204,7 +206,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -260,6 +262,11 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
           {/* Edit Form Mode */}
           {isEditing ? (
             <form onSubmit={handleSaveEdit} className="bg-blue-50/50 rounded-xl p-5 border border-blue-200 flex flex-col gap-4">
+              {editError && (
+                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {editError}
+                </div>
+              )}
               <div className="flex items-center justify-between pb-2 border-b border-blue-200/60">
                 <div className="flex items-center gap-2">
                   <Edit2 className="w-4 h-4 text-blue-700" />

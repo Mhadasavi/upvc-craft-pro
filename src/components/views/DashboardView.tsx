@@ -93,6 +93,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [searchTerm, setSearchTerm] = useState(externalSearchQuery || '');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | QuotationStatus>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | '7days' | '30days' | 'thisMonth'>('all');
+  const [pipelineStage, setPipelineStage] = useState<'awaiting' | 'fabrication' | 'dispatch'>('awaiting');
   const { t, language } = useLanguage();
 
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
@@ -597,7 +598,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="bg-white dark:bg-slate-900/90 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">{t('dashboard.quickActions')}</h2>
-          <span className="text-xs text-slate-400 dark:text-slate-500 font-medium">{language === 'hi' ? 'सामान्य कार्य' : 'Common tasks'}</span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -675,32 +675,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* 4. UPVC Fabrication Workflow Section (Pro Mode Only) */}
       {workspaceMode !== 'quick' && (
       <div ref={workflowRef} className="bg-white dark:bg-slate-900/90 rounded-xl p-5 border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-                {t('dashboard.pipelineTitle')}
-              </h2>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30">
-                UPVC Workshop
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mt-0.5">
-              {language === 'hi'
-                ? 'लाइव ऑर्डर चक्र: ग्राहक स्वीकृति, 45° प्रोफ़ाइल कटिंग, वेल्डिंग एवं साइट इंस्टॉलेशन।'
-                : 'Live lifecycle: customer approval, 45° profile cutting, welding burn-off & on-site installation.'}
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+            {t('dashboard.pipelineTitle')}
+          </h2>
+        </div>
 
-          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-2">
-            <span>{quotations.length} {language === 'hi' ? 'कुल ऑर्डर' : 'Total Orders'}</span>
-          </div>
+        {/* Mobile Pipeline Stage Tabs (< md) to avoid excessive vertical scrolling */}
+        <div className="md:hidden grid grid-cols-3 gap-1.5 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+          <button
+            type="button"
+            onClick={() => setPipelineStage('awaiting')}
+            className={`min-h-[38px] px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+              pipelineStage === 'awaiting'
+                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <span className="truncate">{language === 'hi' ? 'स्वीकृति' : 'Approval'}</span>
+            <span className="font-mono text-[10px] opacity-80">({pendingQuotes.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPipelineStage('fabrication')}
+            className={`min-h-[38px] px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+              pipelineStage === 'fabrication'
+                ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <span className="truncate">{language === 'hi' ? 'निर्माण' : 'Workshop'}</span>
+            <span className="font-mono text-[10px] opacity-80">({fabricationOrders.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPipelineStage('dispatch')}
+            className={`min-h-[38px] px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+              pipelineStage === 'dispatch'
+                ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            <span className="truncate">{language === 'hi' ? 'डिस्पैच' : 'Dispatch'}</span>
+            <span className="font-mono text-[10px] opacity-80">({installationOrders.length})</span>
+          </button>
         </div>
 
         {/* 3 Pipeline Stage Columns */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Stage 1: Awaiting Confirmation */}
-          <div className="bg-slate-50/70 dark:bg-slate-950/60 rounded-xl p-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+          <div className={`${pipelineStage === 'awaiting' ? 'flex' : 'hidden md:flex'} bg-slate-50/70 dark:bg-slate-950/60 rounded-xl p-4 border border-slate-200 dark:border-slate-800 flex-col justify-between`}>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
@@ -780,7 +804,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Stage 2: Ready for Fabrication */}
-          <div className="bg-indigo-50/40 dark:bg-indigo-950/25 rounded-xl p-4 border border-indigo-100 dark:border-indigo-900/50 flex flex-col justify-between">
+          <div className={`${pipelineStage === 'fabrication' ? 'flex' : 'hidden md:flex'} bg-indigo-50/40 dark:bg-indigo-950/25 rounded-xl p-4 border border-indigo-100 dark:border-indigo-900/50 flex-col justify-between`}>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
@@ -862,7 +886,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* Stage 3: Ready for Installation */}
-          <div className="bg-emerald-50/40 dark:bg-emerald-950/25 rounded-xl p-4 border border-emerald-100 dark:border-emerald-900/50 flex flex-col justify-between">
+          <div className={`${pipelineStage === 'dispatch' ? 'flex' : 'hidden md:flex'} bg-emerald-50/40 dark:bg-emerald-950/25 rounded-xl p-4 border border-emerald-100 dark:border-emerald-900/50 flex-col justify-between`}>
             <div>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">

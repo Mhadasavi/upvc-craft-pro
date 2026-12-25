@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   extractItemsFromDataUrlViaEdge,
@@ -8,6 +8,7 @@ import {
   OcrMeasurementUnit,
 } from '../../services/geminiOcrService';
 import { pickGalleryPhotoDataUrl, takePhotoDataUrl } from '../../utils/nativeMedia';
+import { ModalShell } from '../common/ModalShell';
 import {
   Camera,
   Check,
@@ -16,7 +17,6 @@ import {
   Sparkles,
   Square,
   Upload,
-  X,
   AlertCircle,
   Plus,
   Trash2,
@@ -50,15 +50,6 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
   const [isExtracting, setIsExtracting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rows, setRows] = useState<EditableOcrRow[]>([]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -167,42 +158,46 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
   const selectedCount = rows.filter((r) => r.selected).length;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Gemini Photo OCR Importer"
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]"
-      >
-        <div className="px-5 py-4 bg-gradient-to-r from-indigo-900 to-blue-900 text-white flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
-              <Sparkles className="w-5 h-5 text-amber-300" />
-            </div>
-            <div>
-              <h3 className="font-bold text-sm tracking-tight">
-                {isRateCard ? 'AI Scan Printed Rate Card' : 'AI Scan Measurement Sheet / Photo'}
-              </h3>
-              <p className="text-[11px] text-blue-200">
-                Powered by Gemini Vision • Review &amp; edit extracted rows before saving
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close OCR scanner"
-            className="p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+    <ModalShell
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="Gemini Photo OCR Importer"
+      maxWidthClass="max-w-4xl"
+      headerClassName="bg-gradient-to-r from-indigo-900 to-blue-900 text-white"
+      bodyClassName="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1"
+      icon={
+        <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+          <Sparkles className="w-5 h-5 text-amber-300" />
         </div>
-
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
+      }
+      title={isRateCard ? 'AI Scan Printed Rate Card' : 'AI Scan Measurement Sheet / Photo'}
+      subtitle="Powered by Gemini Vision • Review & edit extracted rows before saving"
+      footer={
+        <div className="w-full flex items-center justify-between gap-3">
+          <span className="text-xs text-slate-500 font-mono">
+            {selectedCount} row{selectedCount === 1 ? '' : 's'} selected
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={selectedCount === 0}
+              onClick={handleConfirm}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              <span>{isRateCard ? 'Apply Confirmed Rates' : 'Import to Quotation'}</span>
+            </button>
+          </div>
+        </div>
+      }
+    >
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
             <div className="flex items-center gap-3 min-w-0">
               {previewUrl && (
@@ -400,32 +395,6 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               </p>
             </div>
           )}
-        </div>
-
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-          <span className="text-xs text-slate-500 font-mono">
-            {selectedCount} row{selectedCount === 1 ? '' : 's'} selected
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={selectedCount === 0}
-              onClick={handleConfirm}
-              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Check className="w-4 h-4" />
-              <span>{isRateCard ? 'Apply Confirmed Rates' : 'Import to Quotation'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

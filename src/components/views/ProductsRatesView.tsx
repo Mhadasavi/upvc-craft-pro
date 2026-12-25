@@ -18,6 +18,7 @@ import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { OcrImportModal } from '../modals/OcrImportModal';
 import { OcrExtractedRow } from '../../services/geminiOcrService';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
+import { useLanguage } from '../../context/LanguageContext';
 import { Tags, Save, Check, RotateCcw, AlertCircle, Search, Plus, Trash2, Layers, PackagePlus, Camera } from 'lucide-react';
 
 interface ProductsRatesViewProps {
@@ -39,6 +40,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   onUpdateProfileBrands,
   industryType = 'upvc_fenestration',
 }) => {
+  const { t } = useLanguage();
   const [rates, setRates] = useState<RateSheetItem[]>(rateSheet);
   const showCostRates = canViewCostAndMargins(orgRole);
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -179,11 +181,11 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   };
 
   const categories: { id: 'all' | ProductCategory; label: string }[] = [
-    { id: 'all', label: 'All Products' },
-    { id: 'windows', label: 'Windows' },
-    { id: 'doors', label: 'Doors' },
-    { id: 'ventilators', label: 'Ventilators' },
-    { id: 'custom', label: 'Custom & Partitions' },
+    { id: 'all', label: t('rates.catAll') },
+    { id: 'windows', label: t('rates.catWindows') },
+    { id: 'doors', label: t('rates.catDoors') },
+    { id: 'ventilators', label: t('rates.catVentilators') },
+    { id: 'custom', label: t('rates.catCustom') },
   ];
 
   const filteredRates = rates.filter((item) => {
@@ -209,13 +211,13 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <Tags className="w-5 h-5 text-blue-600" />
-            <h2 className="text-xl font-bold text-slate-900 tracking-tight">Products &amp; Master Rate Sheet</h2>
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">{t('rates.title')}</h2>
             <span className="text-[10.5px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 uppercase">
               {industryType.replace('_', ' ')}
             </span>
           </div>
           <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Configure base rates for all {rates.length} catalog items &amp; services in INR (₹)
+            {t('rates.subtitlePrefix')} {rates.length} {t('rates.subtitleSuffix')}
           </p>
         </div>
 
@@ -243,7 +245,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             type="button"
           >
             <PackagePlus className="w-4 h-4" />
-            <span>{showAddCatalogItem ? 'Close New Item Form' : '+ Add Product / Service'}</span>
+            <span>{showAddCatalogItem ? t('rates.closeProductBtn') : t('rates.addProductBtn')}</span>
           </button>
 
           {showCostRates && (
@@ -253,7 +255,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
               type="button"
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>Scan Paper / Photo</span>
+              <span>{t('rates.scanPhotoBtn')}</span>
             </button>
           )}
 
@@ -265,7 +267,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
               title="Reset all rates to factory recommended baseline"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset to Standard</span>
+              <span>{t('rates.resetBtn')}</span>
             </button>
           )}
 
@@ -275,7 +277,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
             type="button"
           >
             {savedSuccess ? <Check className="w-4 h-4 stroke-[3]" /> : <Save className="w-4 h-4" />}
-            <span>{savedSuccess ? 'Catalog Saved!' : 'Save & Apply Catalog'}</span>
+            <span>{savedSuccess ? t('rates.savedBtn') : t('rates.saveBtn')}</span>
           </button>
         </div>
       </div>
@@ -600,7 +602,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
                 className="w-full h-9 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Brand</span>
+                <span>{t('rates.addBrand')}</span>
               </button>
             </div>
             {brandError && (
@@ -648,7 +650,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
           <input
             type="text"
             aria-label="Search catalog typologies, SKU, or HSN"
-            placeholder="Search typology name..."
+            placeholder={t('rates.searchPlaceholder')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs"
@@ -662,7 +664,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
         <div className="md:hidden divide-y divide-slate-100">
           {filteredRates.length === 0 ? (
             <div className="py-12 px-4 text-center text-slate-400">
-              <p className="font-semibold text-sm">No catalog items found</p>
+              <p className="font-semibold text-sm">{t('rates.emptyTitle')}</p>
               <p className="text-xs mt-1">Try clearing your search query or selecting a different category filter.</p>
             </div>
           ) : (

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { BusinessProfile, Quotation, QuotationStatus } from '../../types';
 import { computeQuotationTotals, formatINR } from '../../utils/calculations';
+import { ConfirmDialog } from '../common/ConfirmDialog';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   Search,
   Plus,
@@ -16,6 +18,7 @@ import {
   GitBranch,
   Share2,
   PenLine,
+  MoreHorizontal,
 } from 'lucide-react';
 
 interface QuotationsViewProps {
@@ -53,11 +56,14 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   onCopyShareLink,
   onOpenSharePortal,
 }) => {
+  const { t } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [quoteToDelete, setQuoteToDelete] = useState<Quotation | null>(null);
+  const [openMenuQuoteId, setOpenMenuQuoteId] = useState<string | null>(null);
 
   useRegisterBackDismiss(Boolean(quoteToDelete), () => setQuoteToDelete(null));
+  useRegisterBackDismiss(Boolean(openMenuQuoteId), () => setOpenMenuQuoteId(null));
 
   useEffect(() => {
     if (searchQuery !== undefined) {
@@ -90,9 +96,9 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">Quotations Directory</h2>
+          <h2 className="text-xl font-bold text-slate-900 tracking-tight">{t('quotations.title')}</h2>
           <p className="text-xs text-slate-500 font-medium">
-            Manage estimates, track status, generate printable PDF quotes and WhatsApp shares
+            {t('quotations.subtitle')}
           </p>
         </div>
 
@@ -102,14 +108,22 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
           type="button"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
-          <span>New Quotation</span>
+          <span>{t('quotations.newBtn')}</span>
         </button>
       </div>
 
       {/* Filter and Search Bar */}
       <div className="bg-white rounded-xl p-3.5 sm:p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-lg border border-slate-200 max-w-full">
-          {(['all', 'draft', 'sent', 'confirmed', 'invoiced'] as const).map((st) => (
+          {(
+            [
+              ['all', t('quotations.statusAll')],
+              ['draft', t('quotations.statusDraft')],
+              ['sent', t('quotations.statusSent')],
+              ['confirmed', t('quotations.statusConfirmed')],
+              ['invoiced', t('quotations.statusInvoiced')],
+            ] as const
+          ).map(([st, label]) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
@@ -120,7 +134,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
               }`}
               type="button"
             >
-              {st}
+              {label}
             </button>
           ))}
         </div>
@@ -130,7 +144,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
           <input
             type="text"
             aria-label="Search quotations by quote ref, client name, or city"
-            placeholder="Search quote ref, client name, city..."
+            placeholder={t('quotations.searchPlaceholder')}
             className="w-full h-9 pl-9 pr-3 rounded-lg bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-blue-600"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -139,15 +153,42 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
       </div>
 
       {/* Quotations List (Mobile Cards + Desktop Table) */}
-      <div className="bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-xl shadow-xs border border-slate-200">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-slate-100">
           {filtered.length === 0 ? (
-            <div className="py-8 px-4 text-center text-xs text-slate-500 font-medium">
-              No quotations found matching your criteria.
+            <div className="py-10 px-4 text-center flex flex-col items-center gap-2.5">
+              <AlertCircle className="w-8 h-8 text-slate-300" />
+              <span className="text-sm font-bold text-slate-700">{t('quotations.emptyTitle')}</span>
+              <p className="text-xs text-slate-500 max-w-xs">
+                {searchTerm || statusFilter !== 'all'
+                  ? t('quotations.emptyFilteredHint')
+                  : t('quotations.emptyFreshHint')}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {(searchTerm || statusFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setStatusFilter('all');
+                    }}
+                    className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    {t('quotations.clearFilters')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenNewQuote}
+                  className="h-9 px-3.5 rounded-xl bg-blue-600 text-white font-bold text-xs cursor-pointer"
+                >
+                  + {t('quotations.newBtn')}
+                </button>
+              </div>
             </div>
           ) : (
-            filtered.map((quote) => {
+            filtered.map((quote, idx) => {
               const totalUnits = quote.items.reduce((acc, i) => acc + i.quantity, 0);
               const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
               const { grandTotal: grand } = computeQuotationTotals(quote, businessProfile, gstRate);
@@ -173,129 +214,186 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                           statusStyles[quote.status] || ''
                         }`}
                       >
-                        <option value="draft">DRAFT</option>
-                        <option value="sent">SENT</option>
-                        <option value="confirmed">CONFIRMED</option>
-                        <option value="invoiced">INVOICED</option>
+                        <option value="draft">{t('quotations.statusDraft')}</option>
+                        <option value="sent">{t('quotations.statusSent')}</option>
+                        <option value="confirmed">{t('quotations.statusConfirmed')}</option>
+                        <option value="invoiced">{t('quotations.statusInvoiced')}</option>
                       </select>
                     ) : (
                       <span className={`px-2.5 py-0.5 rounded-full text-[11px] uppercase font-mono shrink-0 ${statusStyles[quote.status] || ''}`}>
-                        {quote.status}
+                        {quote.status === 'draft'
+                          ? t('quotations.statusDraft')
+                          : quote.status === 'sent'
+                          ? t('quotations.statusSent')
+                          : quote.status === 'confirmed'
+                          ? t('quotations.statusConfirmed')
+                          : quote.status === 'invoiced'
+                          ? t('quotations.statusInvoiced')
+                          : quote.status}
                       </span>
                     )}
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 bg-slate-50 rounded-lg p-2.5 border border-slate-100 text-[11px]">
                     <div>
-                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Date</span>
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('quotations.colDate')}</span>
                       <span className="font-mono text-slate-800 font-medium">{quote.date}</span>
                     </div>
                     <div>
-                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Items / Area</span>
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('quotations.colItemsArea')}</span>
                       <span className="font-mono text-slate-800 font-medium">
                         {quote.items.length} ({totalUnits}u) • {totalArea.toFixed(1)} ft²
                       </span>
                     </div>
                     <div className="text-right">
-                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">Grand Total</span>
+                      <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('quotations.colGrandTotal')}</span>
                       <span className="font-mono font-bold text-slate-900 text-xs">{formatINR(grand)}</span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5 relative">
                     <button
                       onClick={() => onEditQuote(quote)}
-                      className="h-8 px-2.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[40px] px-3.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                       type="button"
                     >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Open</span>
+                      <Eye className="w-4 h-4" />
+                      <span>{t('quotations.btnOpen')}</span>
                     </button>
                     <button
                       onClick={() => onPrintQuote(quote)}
-                      className="h-8 px-2.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                       type="button"
                     >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span>PDF</span>
+                      <Printer className="w-4 h-4" />
+                      <span>{t('quotations.btnPdf')}</span>
                     </button>
-                    <button
-                      onClick={() => onSendWhatsApp(quote)}
-                      className="w-8 h-8 flex items-center justify-center text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors cursor-pointer"
-                      title="Share via WhatsApp"
-                      aria-label={`Share ${quote.quoteNumber} via WhatsApp`}
-                      type="button"
-                    >
-                      <MessageSquare className="w-4 h-4" />
-                    </button>
-                    {onDuplicateQuote && (
-                      <button
-                        onClick={() => onDuplicateQuote(quote)}
-                        className="w-8 h-8 flex items-center justify-center text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                        title="Duplicate Quotation"
-                        aria-label={`Duplicate ${quote.quoteNumber}`}
-                        type="button"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                    )}
-                    {onCreateRevision && (
-                      <button
-                        onClick={() => onCreateRevision(quote)}
-                        className="w-8 h-8 flex items-center justify-center text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors cursor-pointer"
-                        title={`Save Revision Snapshot (Current: Rev ${quote.revisionNumber || 1})`}
-                        aria-label={`Save revision for ${quote.quoteNumber}`}
-                        type="button"
-                      >
-                        <GitBranch className="w-4 h-4" />
-                      </button>
-                    )}
-                    {onCopyShareLink && (
-                      <button
-                        onClick={() => onCopyShareLink(quote)}
-                        className="w-8 h-8 flex items-center justify-center text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors cursor-pointer"
-                        title="Copy Customer 1-Click Approval Portal Link"
-                        aria-label={`Copy approval link for ${quote.quoteNumber}`}
-                        type="button"
-                      >
-                        <Share2 className="w-4 h-4" />
-                      </button>
-                    )}
-                    {onOpenSharePortal && (
-                      <button
-                        onClick={() => onOpenSharePortal(quote)}
-                        className="w-8 h-8 flex items-center justify-center text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors cursor-pointer"
-                        title={
-                          quote.customerSignatureUrl
-                            ? 'View Digital Signature & Site Photos'
-                            : 'Open Approval Portal to Sign & Attach Site Photos'
-                        }
-                        aria-label={`Signature and photos for ${quote.quoteNumber}`}
-                        type="button"
-                      >
-                        <PenLine className="w-4 h-4" />
-                      </button>
-                    )}
-                    {quote.status !== 'invoiced' && (
+                    {quote.status !== 'invoiced' ? (
                       <button
                         onClick={() => onConvertToInvoice(quote)}
-                        className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                         title="Create GST Invoice"
                         type="button"
                       >
-                        <Receipt className="w-3.5 h-3.5" />
-                        <span>Invoice</span>
+                        <Receipt className="w-4 h-4" />
+                        <span>{t('quotations.btnInvoice')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => onSendWhatsApp(quote)}
+                        className="min-h-[40px] px-3.5 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                        type="button"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                        <span>{t('quotations.btnWhatsapp')}</span>
                       </button>
                     )}
-                    <button
-                      onClick={() => setQuoteToDelete(quote)}
-                      className="w-8 h-8 ml-auto flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                      title="Delete"
-                      aria-label={`Delete ${quote.quoteNumber}`}
-                      type="button"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+
+                    <div className="ml-auto relative">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenMenuQuoteId((prev) => (prev === quote.id ? null : quote.id))
+                        }
+                        aria-label={`More actions for ${quote.quoteNumber}`}
+                        aria-expanded={openMenuQuoteId === quote.id}
+                        className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                        <span>{t('common.more')}</span>
+                      </button>
+
+                      {openMenuQuoteId === quote.id && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setOpenMenuQuoteId(null)}
+                            aria-hidden="true"
+                          />
+                          <div
+                            className={`absolute right-0 ${
+                              idx === 0 ? 'top-full mt-1.5' : 'bottom-full mb-1.5'
+                            } w-52 max-h-[65vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-30 flex flex-col`}
+                          >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuQuoteId(null);
+                              onSendWhatsApp(quote);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <MessageSquare className="w-4 h-4 shrink-0" />
+                            <span>{t('quotations.menuShareWhatsapp')}</span>
+                          </button>
+                          {onDuplicateQuote && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuQuoteId(null);
+                                onDuplicateQuote(quote);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <Copy className="w-4 h-4 shrink-0" />
+                              <span>{t('quotations.menuDuplicate')}</span>
+                            </button>
+                          )}
+                          {onCreateRevision && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuQuoteId(null);
+                                onCreateRevision(quote);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <GitBranch className="w-4 h-4 shrink-0" />
+                              <span>{t('quotations.menuSaveRevision')} (R{quote.revisionNumber || 1})</span>
+                            </button>
+                          )}
+                          {onCopyShareLink && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuQuoteId(null);
+                                onCopyShareLink(quote);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-teal-700 hover:bg-teal-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <Share2 className="w-4 h-4 shrink-0" />
+                              <span>{t('quotations.menuCopyLink')}</span>
+                            </button>
+                          )}
+                          {onOpenSharePortal && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuQuoteId(null);
+                                onOpenSharePortal(quote);
+                              }}
+                              className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-purple-700 hover:bg-purple-50 flex items-center gap-2.5 cursor-pointer"
+                            >
+                              <PenLine className="w-4 h-4 shrink-0" />
+                              <span>{t('quotations.menuSignaturePhotos')}</span>
+                            </button>
+                          )}
+                          <div className="my-1 border-t border-slate-100" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuQuoteId(null);
+                              setQuoteToDelete(quote);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4 shrink-0" />
+                            <span>{t('quotations.menuDelete')}</span>
+                          </button>
+                        </div>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -304,29 +402,57 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
         </div>
 
         {/* Desktop Table View */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto rounded-xl">
           <table className="w-full min-w-[820px] text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-50 text-slate-600 font-semibold uppercase text-[10.5px] border-b border-slate-200">
-                <th className="py-3 px-2.5 whitespace-nowrap">Quote #</th>
-                <th className="py-3 px-2.5">Customer / Site</th>
-                <th className="py-3 px-2.5 whitespace-nowrap">Date</th>
-                <th className="py-3 px-2 text-center whitespace-nowrap">Items</th>
-                <th className="py-3 px-2 text-right whitespace-nowrap">Area</th>
-                <th className="py-3 px-2.5 text-right whitespace-nowrap">Grand Total</th>
-                <th className="py-3 px-2 text-center">Status</th>
-                <th className="py-3 px-2.5 text-center">Actions</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">{t('quotations.colQuoteNo')}</th>
+                <th className="py-3 px-2.5">{t('quotations.colCustomerSite')}</th>
+                <th className="py-3 px-2.5 whitespace-nowrap">{t('quotations.colDate')}</th>
+                <th className="py-3 px-2 text-center whitespace-nowrap">{t('quotations.colItems')}</th>
+                <th className="py-3 px-2 text-right whitespace-nowrap">{t('quotations.colArea')}</th>
+                <th className="py-3 px-2.5 text-right whitespace-nowrap">{t('quotations.colGrandTotal')}</th>
+                <th className="py-3 px-2 text-center">{t('quotations.colStatus')}</th>
+                <th className="py-3 px-2.5 text-center">{t('quotations.colActions')}</th>
               </tr>
             </thead>
           <tbody className="divide-y divide-slate-100">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={8} className="py-8 text-center text-slate-500 font-medium">
-                  No quotations found matching your criteria.
+                <td colSpan={8} className="py-10 px-4 text-center">
+                  <div className="flex flex-col items-center gap-2">
+                    <span className="text-sm font-bold text-slate-700">{t('quotations.emptyTitle')}</span>
+                    <span className="text-xs text-slate-500">
+                      {searchTerm || statusFilter !== 'all'
+                        ? t('quotations.emptyFilteredHint')
+                        : t('quotations.emptyFreshHint')}
+                    </span>
+                    <div className="flex items-center gap-2 pt-1">
+                      {(searchTerm || statusFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchTerm('');
+                            setStatusFilter('all');
+                          }}
+                          className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
+                        >
+                          {t('quotations.clearFilters')}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenNewQuote}
+                        className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs cursor-pointer"
+                      >
+                        + {t('quotations.newBtn')}
+                      </button>
+                    </div>
+                  </div>
                 </td>
               </tr>
             ) : (
-              filtered.map((quote) => {
+              filtered.map((quote, idx) => {
                 const totalUnits = quote.items.reduce((acc, i) => acc + i.quantity, 0);
                 const totalArea = quote.items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
                 const { grandTotal: grand } = computeQuotationTotals(quote, businessProfile, gstRate);
@@ -365,10 +491,10 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                             statusStyles[quote.status] || ''
                           }`}
                         >
-                          <option value="draft">DRAFT</option>
-                          <option value="sent">SENT</option>
-                          <option value="confirmed">CONFIRMED</option>
-                          <option value="invoiced">INVOICED</option>
+                          <option value="draft">{t('quotations.statusDraft')}</option>
+                          <option value="sent">{t('quotations.statusSent')}</option>
+                          <option value="confirmed">{t('quotations.statusConfirmed')}</option>
+                          <option value="invoiced">{t('quotations.statusInvoiced')}</option>
                         </select>
                       ) : (
                         <span className={`px-2.5 py-0.5 rounded-full text-[11px] uppercase font-mono ${statusStyles[quote.status] || ''}`}>
@@ -495,43 +621,25 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
       </div>
 
       {/* Delete Quotation Confirmation Modal */}
-      {quoteToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-2xl p-6 shadow-2xl border border-slate-200 max-w-md w-full flex flex-col gap-4">
-            <div className="w-12 h-12 rounded-xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
-              <Trash2 className="w-6 h-6" />
-            </div>
-
-            <div className="text-center">
-              <h3 className="text-base font-bold text-slate-900">Delete Quotation?</h3>
-              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                Are you sure you want to delete quotation <strong>{quoteToDelete.quoteNumber}</strong> for client{' '}
-                <strong>{quoteToDelete.customer.name}</strong>? This estimate and all its configured items will be permanently removed.
-              </p>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
-              <button
-                onClick={() => setQuoteToDelete(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors"
-                type="button"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  onDeleteQuote(quoteToDelete.id);
-                  setQuoteToDelete(null);
-                }}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-xs"
-                type="button"
-              >
-                Delete Quotation
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={Boolean(quoteToDelete)}
+        onClose={() => setQuoteToDelete(null)}
+        onConfirm={() => {
+          if (quoteToDelete) {
+            onDeleteQuote(quoteToDelete.id);
+            setQuoteToDelete(null);
+          }
+        }}
+        title={t('quotations.deleteTitle')}
+        message={
+          quoteToDelete
+            ? `Are you sure you want to delete quotation ${quoteToDelete.quoteNumber} for client ${quoteToDelete.customer.name}? This estimate and all its configured items will be permanently removed.`
+            : ''
+        }
+        confirmLabel={t('quotations.deleteConfirmLabel')}
+        cancelLabel={t('common.cancel')}
+        tone="danger"
+      />
     </div>
   );
 };

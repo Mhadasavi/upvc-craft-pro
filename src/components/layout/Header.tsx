@@ -125,6 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isPhotoSheetOpen, setIsPhotoSheetOpen] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [notificationFilter, setNotificationFilter] = useState<'all' | 'unread' | 'orders' | 'payments'>('all');
   const { language, toggleLanguage, t } = useLanguage();
   const syncBadge = describeSyncStatus(isOnline, pendingSyncQueue, isSyncing, language);
@@ -358,9 +359,10 @@ export const Header: React.FC<HeaderProps> = ({
     e.target.value = '';
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
-        alert('Image must be under 5MB.');
+        setAvatarError('Image must be under 5MB.');
         return;
       }
+      setAvatarError(null);
       const reader = new FileReader();
       reader.onload = (uploadEvent) => {
         const dataUrl = uploadEvent.target?.result as string;
@@ -1091,6 +1093,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <ImageIcon className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Choose from Gallery</span>
               </button>
+
+              {avatarError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                  {avatarError}
+                </div>
+              )}
 
               {onUpdateAvatar && avatarUrl && avatarUrl !== logoUrl && (
                 <button

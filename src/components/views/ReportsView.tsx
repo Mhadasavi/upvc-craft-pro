@@ -49,6 +49,7 @@ import {
   printDocument,
 } from '../../utils/printDocument';
 import { downloadPdfFile, generatePdfFileFromHtml } from '../../utils/pdfShare';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   FileSpreadsheet,
   Download,
@@ -129,6 +130,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onImportBankTransactions,
   onUpdateBankTransaction,
 }) => {
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<ReportTab>('gstr1');
   const [expCategory, setExpCategory] = useState('Workshop Rent');
   const [expDesc, setExpDesc] = useState('');
@@ -146,6 +148,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   // Purchase / Vendor ITC form states
   const [showPurchaseForm, setShowPurchaseForm] = useState(false);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
   const [editingPurchaseId, setEditingPurchaseId] = useState<string | null>(null);
   const [billNumber, setBillNumber] = useState('');
   const [billDate, setBillDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -373,8 +376,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const handleSavePurchase = (e: React.FormEvent) => {
     e.preventDefault();
+    setPurchaseError(null);
     if (!vendorName.trim() || !billNumber.trim() || effectivePurchaseTaxable <= 0) {
-      alert('Please enter Vendor Name, Bill Number, and Taxable Amount greater than 0.');
+      setPurchaseError('Please enter Vendor Name, Bill Number, and Taxable Amount greater than 0.');
       return;
     }
 
@@ -538,11 +542,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-blue-700" />
             <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-              CA Reports, GSTR Filing &amp; Purchase ITC Ledger
+              {t('reports.title')}
             </h2>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Export GSTR-1 sales, HSN Table-12 summary, Vendor Purchase Input Tax Credit (GSTR-3B net liability), and client receipts.
+            {t('reports.subtitle')}
           </p>
         </div>
 
@@ -555,7 +559,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               title="Download document audit trail CSV"
             >
               <Download className="w-3.5 h-3.5 text-slate-600" />
-              <span>Audit Log CSV ({auditLogs.length})</span>
+              <span>{t('reports.auditLogBtn')} ({auditLogs.length})</span>
             </button>
           )}
           <button
@@ -565,7 +569,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            <span>{isExportingPdf ? 'Generating PDF...' : 'Save CA Summary PDF'}</span>
+            <span>{isExportingPdf ? t('reports.generatingPdfBtn') : t('reports.savePdfBtn')}</span>
           </button>
 
           <button
@@ -574,7 +578,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print CA Summary</span>
+            <span>{t('reports.printBtn')}</span>
           </button>
         </div>
       </div>
@@ -584,16 +588,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] font-bold text-slate-500 uppercase mr-1 flex items-center gap-1">
             <Calendar className="w-3.5 h-3.5 text-blue-600" />
-            Period:
+            {t('reports.periodLabel')}
           </span>
           {(
             [
-              ['this-month', 'This Month'],
-              ['last-month', 'Last Month'],
-              ['this-quarter', 'This Quarter'],
-              ['fy', 'Financial Year (Apr-Mar)'],
-              ['all', 'All Time'],
-              ['custom', 'Custom Range'],
+              ['this-month', t('reports.periodThisMonth')],
+              ['last-month', t('reports.periodLastMonth')],
+              ['this-quarter', t('reports.periodQuarter')],
+              ['fy', t('reports.periodFy')],
+              ['all', t('reports.periodAll')],
+              ['custom', t('reports.periodCustom')],
             ] as [ReportPeriodPreset, string][]
           ).map(([id, label]) => (
             <button
@@ -637,7 +641,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col gap-1">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1.5">
             <ArrowUpRight className="w-3.5 h-3.5 text-blue-600" />
-            Outward Sales ({salesRows.length} Inv)
+            {t('reports.kpiOutwardSales')} ({salesRows.length})
           </span>
           <span className="font-mono text-xl font-extrabold text-slate-900">{formatINR(outGross)}</span>
           <span className="text-[11px] text-slate-500 font-mono">
@@ -648,7 +652,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col gap-1">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1.5">
             <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-600" />
-            Input Purchases &amp; ITC ({filteredPurchases.length} Bills)
+            {t('reports.kpiInputPurchases')} ({filteredPurchases.length})
           </span>
           <span className="font-mono text-xl font-extrabold text-emerald-700">{formatINR(inItcTotal)}</span>
           <span className="text-[11px] text-slate-500 font-mono">
@@ -659,7 +663,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col gap-1">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-amber-600" />
-            Net GST Payable (GSTR-3B)
+            {t('reports.kpiNetGst')}
           </span>
           <span
             className={`font-mono text-xl font-extrabold ${
@@ -676,7 +680,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col gap-1">
           <span className="text-[11px] font-bold text-slate-500 uppercase flex items-center gap-1.5">
             <CreditCard className="w-3.5 h-3.5 text-purple-600" />
-            Collections &amp; Receivables
+            {t('reports.kpiCollections')}
           </span>
           <span className="font-mono text-xl font-extrabold text-blue-700">{formatINR(totalCollected)}</span>
           <span className="text-[11px] text-slate-500 font-mono">
@@ -694,12 +698,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         {(
           [
-            ['gstr1', `1. GSTR-1 & Rate Breakup (${salesRows.length})`],
-            ['hsn', `2. HSN / SAC Summary (${hsnRows.length})`],
-            ['purchases', `3. Purchase / ITC Ledger (${filteredPurchases.length})`],
-            ['receipts', `4. Receipts & Ageing (${receiptRows.length})`],
-            ['notes_ewb', `5. Notes (${filteredNotes.length}), E-Inv & EWB (${ewbInvoices.length})`],
-            ['expenses_bank', `6. Expenses & Bank Reco (${expenses.length})`],
+            ['gstr1', `${t('reports.tabGstr1')} (${salesRows.length})`],
+            ['hsn', `${t('reports.tabHsn')} (${hsnRows.length})`],
+            ['purchases', `${t('reports.tabPurchases')} (${filteredPurchases.length})`],
+            ['receipts', `${t('reports.tabReceipts')} (${receiptRows.length})`],
+            ['notes_ewb', `${t('reports.tabNotesEwb')} (${filteredNotes.length + ewbInvoices.length})`],
+            ['expenses_bank', `${t('reports.tabExpensesBank')} (${expenses.length})`],
           ] as [ReportTab, string][]
         ).map(([id, label]) => (
           <button
@@ -1041,6 +1045,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   Cancel
                 </button>
               </div>
+
+              {purchaseError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold">
+                  {purchaseError}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>

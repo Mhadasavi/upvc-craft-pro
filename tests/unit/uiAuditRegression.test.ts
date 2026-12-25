@@ -13,15 +13,27 @@ import {
   _resetBackOverlayStackForTest,
   dismissTopOverlayIfAny,
   evaluateDashboardExit,
+  hasActiveBackOverlay,
   pushTabToHistory,
   registerBackDismissHandler,
   replaceHistoryAfterCommit,
   resolveBackTab,
 } from '../../src/utils/backNavigation';
+import {
+  evaluateDrawerCloseSwipe,
+  evaluateDrawerOpenSwipe,
+  getDrawerSwipeEdgeWidth,
+} from '../../src/utils/drawerSwipe';
 import { InvoicesView } from '../../src/components/views/InvoicesView';
+import { CustomersView } from '../../src/components/views/CustomersView';
 import { ProductsRatesView } from '../../src/components/views/ProductsRatesView';
+import { WorkshopView } from '../../src/components/views/WorkshopView';
+import { ReportsView } from '../../src/components/views/ReportsView';
 import { QuotationTable } from '../../src/components/quotation/QuotationTable';
+import { InvoiceDetailModal } from '../../src/components/modals/InvoiceDetailModal';
+import { ProductCatalogModal } from '../../src/components/modals/ProductCatalogModal';
 import { ParametricElevation } from '../../src/components/diagram/ParametricElevation';
+import { ConfirmDialog } from '../../src/components/common/ConfirmDialog';
 import {
   INITIAL_APP_SETTINGS,
   INITIAL_BUSINESS_PROFILE,
@@ -106,6 +118,10 @@ test('Sidebar localizes Workshop and Admin labels and exposes mobile drawer quic
   assert.ok(html.includes('Admin Console'));
   assert.ok(html.includes('Sign Out'));
   assert.ok(html.includes('Dark'));
+  assert.ok(html.includes('translate3d(0%, 0, 0)'));
+  assert.ok(html.includes('300ms cubic-bezier(0.22, 1, 0.36, 1)'));
+  assert.ok(html.includes('touch-none'));
+  assert.ok(html.includes('overscroll-contain'));
   assert.equal(html.includes('Quick Fab Rate Tier 1'), false);
   assert.ok(html.includes('Workshop Pro • Business'));
 });
@@ -132,6 +148,11 @@ test('QuotationsView, InvoicesView, ProductsRatesView, and QuotationTable render
 
   assert.ok(quotationsHtml.includes('md:hidden'));
   assert.ok(quotationsHtml.includes('hidden md:block overflow-x-auto'));
+  assert.equal(
+    quotationsHtml.includes('bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden'),
+    false,
+    'QuotationsView outer card must not apply overflow-hidden that clips mobile More menus'
+  );
   assert.ok(quotationsHtml.includes('aria-label="Search quotations by quote ref, client name, or city"'));
 
   const invoicesHtml = renderToStaticMarkup(
@@ -159,6 +180,11 @@ test('QuotationsView, InvoicesView, ProductsRatesView, and QuotationTable render
 
   assert.ok(invoicesHtml.includes('md:hidden'));
   assert.ok(invoicesHtml.includes('hidden md:block overflow-x-auto'));
+  assert.equal(
+    invoicesHtml.includes('bg-white rounded-xl shadow-xs border border-slate-200 overflow-hidden'),
+    false,
+    'InvoicesView outer card must not apply overflow-hidden that clips mobile More menus'
+  );
   assert.ok(invoicesHtml.includes('aria-label="Search invoices by number, customer, GSTIN, or phone"'));
 
   const ratesHtml = renderToStaticMarkup(
@@ -302,4 +328,328 @@ test('AuthScreen omits internal setup/developer details and places sign-in form 
   assert.equal(authHtml.includes('HSN 7610'), false);
   assert.ok(authHtml.includes('Sign in to your workshop'));
   assert.ok(authHtml.includes('Explore Demo Shop'));
+});
+
+test('Priority 1-3 UX upgrades render ModalShell 90dvh, More menus, mobile pipeline tabs, and guided empty states', () => {
+  const dashHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(DashboardView, {
+        quotations: INITIAL_QUOTATIONS_LIST,
+        invoices: INITIAL_INVOICES,
+        customers: INITIAL_CUSTOMERS,
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onNavigateNewQuote: noop,
+        onViewQuote: noop,
+        onSendWhatsApp: noop,
+        workspaceMode: 'pro',
+      })
+    )
+  );
+  assert.ok(dashHtml.includes('Order &amp; Dispatch Pipeline'));
+  assert.equal(dashHtml.includes('UPVC Workshop'), false);
+  assert.equal(dashHtml.includes('Total Orders'), false);
+  assert.ok(dashHtml.includes('md:hidden grid grid-cols-3'));
+
+  const emptyQuotesHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(QuotationsView, {
+        quotations: [],
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onOpenNewQuote: noop,
+        onEditQuote: noop,
+        onPrintQuote: noop,
+        onSendWhatsApp: noop,
+        onDeleteQuote: noop,
+        onConvertToInvoice: noop,
+      })
+    )
+  );
+  assert.ok(emptyQuotesHtml.includes('No Quotations Found'));
+  assert.ok(emptyQuotesHtml.includes('New Quotation'));
+
+  const quotesCardsHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(QuotationsView, {
+        quotations: INITIAL_QUOTATIONS_LIST,
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onOpenNewQuote: noop,
+        onEditQuote: noop,
+        onPrintQuote: noop,
+        onSendWhatsApp: noop,
+        onDeleteQuote: noop,
+        onConvertToInvoice: noop,
+        onDuplicateQuote: noop,
+      })
+    )
+  );
+  assert.ok(quotesCardsHtml.includes('min-h-[40px]'));
+  assert.ok(quotesCardsHtml.includes('More'));
+
+  const confirmHtml = renderToStaticMarkup(
+    React.createElement(ConfirmDialog, {
+      isOpen: true,
+      onClose: noop,
+      onConfirm: noop,
+      title: 'Confirm Reset',
+      message: 'Reset local sample data?',
+    })
+  );
+  assert.ok(confirmHtml.includes('max-h-[90dvh]'));
+  assert.ok(confirmHtml.includes('Confirm Reset'));
+});
+
+test('Hindi localization renders translated headings, filters, buttons, and KPIs across Quotations, Invoices, Customers, Products, Workshop, and Reports', () => {
+  const hiQuotes = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(QuotationsView, {
+        quotations: INITIAL_QUOTATIONS_LIST,
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        gstRate: 18,
+        searchQuery: '',
+        onOpenNewQuote: noop,
+        onEditQuote: noop,
+        onPrintQuote: noop,
+        onSendWhatsApp: noop,
+        onConvertToInvoice: noop,
+        onDeleteQuote: noop,
+      })
+    )
+  );
+  assert.ok(hiQuotes.includes('कोटेशन सूची'));
+  assert.ok(hiQuotes.includes('नया कोटेशन'));
+  assert.ok(hiQuotes.includes('ग्राहक / साइट'));
+  assert.ok(hiQuotes.includes('और विकल्प'));
+
+  const hiInvoices = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(InvoicesView, {
+        orgId: 'org-1',
+        invoices: INITIAL_INVOICES,
+        notes: [],
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        searchQuery: '',
+        onAddPayment: noop,
+        onDeletePayment: noop,
+        onUpdateInvoice: noop,
+        onDeleteInvoice: noop,
+        onDuplicateInvoice: noop,
+        gstRate: 18,
+        hsnCode: '39252000',
+        declaration: INITIAL_APP_SETTINGS.invoice.declaration,
+        invoiceSettings: INITIAL_APP_SETTINGS.invoice,
+      })
+    )
+  );
+  assert.ok(hiInvoices.includes('इनवॉइस एवं भुगतान खाता'));
+  assert.ok(hiInvoices.includes('कुल बिलिंग इनवॉइस'));
+  assert.ok(hiInvoices.includes('प्राप्त भुगतान'));
+  assert.ok(hiInvoices.includes('बकाया राशि'));
+
+  const hiCustomers = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(CustomersView, {
+        customers: INITIAL_CUSTOMERS,
+        leads: [],
+        quotations: INITIAL_QUOTATIONS_LIST,
+        invoices: INITIAL_INVOICES,
+        onAddNewCustomer: noop,
+        onSelectCustomerForQuote: noop,
+      })
+    )
+  );
+  assert.ok(hiCustomers.includes('ग्राहक खाते एवं लीड CRM'));
+  assert.ok(hiCustomers.includes('नया ग्राहक'));
+  assert.ok(hiCustomers.includes('ग्राहक खाते'));
+  assert.ok(hiCustomers.includes('लीड पाइपलाइन'));
+
+  const hiRates = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(ProductsRatesView, {
+        orgId: 'org-1',
+        orgRole: 'owner',
+        rateSheet: INITIAL_RATE_SHEET.slice(0, 3),
+        industryType: 'upvc_fenestration',
+        onUpdateRateSheet: noop,
+        profileBrands: INITIAL_APP_SETTINGS.product.profileBrands,
+        onUpdateProfileBrands: noop,
+      })
+    )
+  );
+  assert.ok(hiRates.includes('उत्पाद एवं मास्टर दर सूची'));
+  assert.ok(hiRates.includes('सभी उत्पाद'));
+
+  const hiWorkshop = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(WorkshopView, {
+        profile: INITIAL_BUSINESS_PROFILE,
+        customers: INITIAL_CUSTOMERS,
+        quotations: INITIAL_QUOTATIONS_LIST,
+        challans: [],
+        jobs: [],
+        stockItems: [],
+        stockMovements: [],
+        serviceTickets: [],
+        onSaveChallan: noop,
+        onDeleteChallan: noop,
+        onConvertChallansToInvoice: noop,
+        onSaveJob: noop,
+        onDeleteJob: noop,
+        onSaveStockItem: noop,
+        onRecordStockMovement: noop,
+        onSaveServiceTicket: noop,
+      })
+    )
+  );
+  assert.ok(hiWorkshop.includes('1. जॉब कार्ड'));
+  assert.ok(hiWorkshop.includes('जॉब कार्ड बनाएँ'));
+
+  const hiReports = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(ReportsView, {
+        invoices: INITIAL_INVOICES,
+        purchases: [],
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onAddPurchase: noop,
+        onUpdatePurchase: noop,
+        onDeletePurchase: noop,
+      })
+    )
+  );
+  assert.ok(hiReports.includes('CA रिपोर्ट, GSTR फाइलिंग एवं परचेज़ ITC खाता'));
+  assert.ok(hiReports.includes('शुद्ध देय जीएसटी (GSTR-3B)'));
+});
+
+test('Mobile drawer swipe helpers detect edge left-to-right open and right-to-left close while ignoring vertical scrolls', () => {
+  assert.equal(getDrawerSwipeEdgeWidth(390), 117);
+  assert.equal(getDrawerSwipeEdgeWidth(320), 96);
+
+  // Valid left-edge swipe right on 390px phone (clear of Android OS back margin at ~36px)
+  assert.equal(
+    evaluateDrawerOpenSwipe({
+      startX: 36,
+      startY: 300,
+      endX: 112,
+      endY: 310,
+      viewportWidth: 390,
+    }),
+    true
+  );
+
+  // Reject diagonal/vertical scroll or swipe starting too far right or desktop viewport
+  assert.equal(
+    evaluateDrawerOpenSwipe({
+      startX: 40,
+      startY: 200,
+      endX: 92,
+      endY: 290,
+      viewportWidth: 390,
+    }),
+    false
+  );
+  assert.equal(
+    evaluateDrawerOpenSwipe({
+      startX: 220,
+      startY: 200,
+      endX: 310,
+      endY: 205,
+      viewportWidth: 390,
+    }),
+    false
+  );
+  assert.equal(
+    evaluateDrawerOpenSwipe({
+      startX: 20,
+      startY: 200,
+      endX: 120,
+      endY: 200,
+      viewportWidth: 1024,
+    }),
+    false
+  );
+
+  // Right-to-left swipe closes an open drawer
+  assert.equal(
+    evaluateDrawerCloseSwipe({
+      startX: 240,
+      startY: 260,
+      endX: 150,
+      endY: 270,
+    }),
+    true
+  );
+  assert.equal(
+    evaluateDrawerCloseSwipe({
+      startX: 240,
+      startY: 260,
+      endX: 215,
+      endY: 350,
+    }),
+    false
+  );
+  assert.equal(hasActiveBackOverlay(), false);
+});
+
+test('InvoiceDetailModal renders clean labeled primary bar, More actions toggle, collapsible mobile print setup, and aligned mobile header', () => {
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(InvoiceDetailModal, {
+        invoice: INITIAL_INVOICES[0],
+        businessProfile: {
+          ...INITIAL_BUSINESS_PROFILE,
+          companyLogoUrl: 'data:image/png;base64,iVBOR',
+        },
+        isOpen: true,
+        onClose: noop,
+        onUpdateInvoice: noop,
+        onDeleteInvoice: noop,
+        onAddPayment: noop,
+        onDeletePayment: noop,
+        onDuplicateInvoice: noop,
+      })
+    )
+  );
+
+  assert.ok(modalHtml.includes('aria-label="More invoice actions"'));
+  assert.ok(modalHtml.includes('Print Setup'));
+  assert.ok(modalHtml.includes('self-start'));
+  assert.ok(modalHtml.includes('items-start text-left sm:items-end sm:text-right'));
+  assert.equal(modalHtml.includes('Print / System PDF'), false);
+});
+
+test('ProductCatalogModal renders searchable catalog cards with CAD thumbnails, rate badges, and Custom option', () => {
+  const pickerHtml = renderToStaticMarkup(
+    React.createElement(ProductCatalogModal, {
+      isOpen: true,
+      onClose: noop,
+      rateSheet: INITIAL_RATE_SHEET.slice(0, 6),
+      selectedProductId: INITIAL_RATE_SHEET[0].typologyId,
+      onSelectProduct: noop,
+    })
+  );
+
+  assert.ok(pickerHtml.includes('Select Product or Service'));
+  assert.ok(pickerHtml.includes('aria-label="Search product catalog"'));
+  assert.ok(pickerHtml.includes('Custom / Manual Item'));
+  assert.ok(pickerHtml.includes('2-Track Sliding Window'));
+  assert.equal(pickerHtml.includes('[UPVC-2T-WIN] 2-Track'), false);
 });
