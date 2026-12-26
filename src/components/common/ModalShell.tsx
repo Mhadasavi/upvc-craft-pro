@@ -44,12 +44,21 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   useRegisterBackDismiss(isOpen, onClose);
 
   useEffect(() => {
-    if (!isOpen || !closeOnEscape) return;
+    if (!isOpen) return;
+    const prevOverflow = typeof document !== 'undefined' ? document.body.style.overflow : '';
+    if (typeof document !== 'undefined') {
+      document.body.style.overflow = 'hidden';
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (closeOnEscape && e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = prevOverflow;
+      }
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isOpen, closeOnEscape, onClose]);
 
   if (!isOpen) return null;
@@ -60,7 +69,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       aria-modal="true"
       aria-label={ariaLabel || (typeof title === 'string' ? title : 'Dialog')}
       onClick={closeOnBackdrop ? onClose : undefined}
-      className={`fixed inset-0 ${zIndexClass} bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-y-auto`}
+      className={`fixed inset-0 ${zIndexClass} bg-slate-950/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 overflow-hidden overscroll-contain`}
     >
       <div
         onClick={(e) => e.stopPropagation()}

@@ -5,7 +5,7 @@ import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { Check } from 'lucide-react';
 
 interface ProductSelectorProps {
-  selectedTypologyId: ProductTypologyId;
+  selectedTypologyId: ProductTypologyId | '';
   rateSheet?: RateSheetItem[];
   onSelectTypology: (typology: ProductTypologyMeta, catalogItem?: RateSheetItem) => void;
 }
@@ -43,7 +43,6 @@ export const ProductSelector: React.FC<ProductSelectorProps> = ({
           </div>
           <div>
             <h2 className="text-base font-bold text-slate-900 tracking-tight">Select UPVC Window / Door Typology</h2>
-            <p className="text-xs text-slate-500 font-medium">Standard Indian extrusion profiles with multi-track and sash variations</p>
           </div>
         </div>
 

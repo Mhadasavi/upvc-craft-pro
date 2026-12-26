@@ -412,7 +412,8 @@ export async function sharePdfDocumentViaWhatsApp(
 
   downloadPdfFile(pdfFile, pdfFile.name);
 
-  const cleanPhone = (customerPhone || '').replace(/[^0-9]/g, '');
+  const rawPhoneDigits = (customerPhone || '').replace(/[^0-9]/g, '');
+  const cleanPhone = rawPhoneDigits.length === 10 ? `91${rawPhoneDigits}` : rawPhoneDigits;
   const waUrl =
     cleanPhone.length >= 10
       ? `https://wa.me/${cleanPhone}?text=${encodedWhatsappMessage}`

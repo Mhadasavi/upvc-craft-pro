@@ -16,7 +16,7 @@ interface QuotationTableProps {
   onUpdateItemPrice?: (itemId: string, mode: PricingMode, value: number) => void;
   onUpdateItemTaxAndDiscount?: (itemId: string, patch: Partial<QuotationItem>) => void;
   onOpenCutList: () => void;
-  onOpenPrintPreview: () => void;
+  onOpenPrintPreview?: () => void;
 }
 
 export const QuotationTable: React.FC<QuotationTableProps> = ({
@@ -90,14 +90,16 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
             <span>Cut-List (Workshop)</span>
           </button>
 
-          <button
-            onClick={onOpenPrintPreview}
-            className="h-9 px-3.5 rounded-lg bg-slate-900 text-white font-semibold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-colors shadow-xs"
-            type="button"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print Quotation</span>
-          </button>
+          {onOpenPrintPreview && (
+            <button
+              onClick={onOpenPrintPreview}
+              className="h-9 px-3.5 rounded-lg bg-slate-900 text-white font-semibold text-xs flex items-center gap-1.5 hover:bg-slate-800 transition-colors shadow-xs"
+              type="button"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print Quotation</span>
+            </button>
+          )}
         </div>
       </div>
 

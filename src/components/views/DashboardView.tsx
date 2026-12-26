@@ -318,15 +318,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {t('dashboard.subtitle')}
           </p>
         </div>
-
-        <button
-          onClick={onNavigateNewQuote}
-          className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs flex items-center gap-2 shadow-xs hover:shadow-md transition-all active:scale-95 shrink-0"
-          type="button"
-        >
-          <PlusCircle className="w-4 h-4 stroke-[2.5]" />
-          <span>{t('dashboard.newQuoteBtn')}</span>
-        </button>
       </div>
 
       {/* Onboarding Checklist for New Shops */}

@@ -9,6 +9,7 @@ import {
 } from '../../services/geminiOcrService';
 import { pickGalleryPhotoDataUrl, takePhotoDataUrl } from '../../utils/nativeMedia';
 import { ModalShell } from '../common/ModalShell';
+import { ErrorAlert } from '../common/ErrorAlert';
 import {
   Camera,
   Check,
@@ -264,15 +265,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
             </div>
           </div>
 
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <div className="font-bold">Could Not Scan Photo</div>
-                <div>{errorMsg}</div>
-              </div>
-            </div>
-          )}
+          {errorMsg && <ErrorAlert message={errorMsg} onDismiss={() => setErrorMsg(null)} />}
 
           {rows.length > 0 ? (
             <div className="border border-slate-200 rounded-xl overflow-x-auto">

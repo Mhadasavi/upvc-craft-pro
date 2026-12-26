@@ -80,6 +80,10 @@ import {
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import { formatINR } from '../../utils/calculations';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
+import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { useLanguage } from '../../context/LanguageContext';
 
 interface NewQuotationBuilderProps {
@@ -167,7 +171,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   onFinalizeInvoice,
 }) => {
   // Workflow Step Management (Step 1: Customer Details, Step 2: Product & CAD Studio, Step 3: Review & Finalize)
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(initialStep);
   const [builderError, setBuilderError] = useState<string | null>(null);
 
@@ -314,6 +318,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [newStateName, setNewStateName] = useState(profile.state || '');
   const [newGstin, setNewGstin] = useState('');
   const [gstAutoFilled, setGstAutoFilled] = useState(false);
+  const [allowSharedMobileSave, setAllowSharedMobileSave] = useState(false);
+
+  const duplicateCustomerMatch = React.useMemo(
+    () =>
+      step1Mode === 'new'
+        ? findDuplicateCustomer(allCustomers, { name: newName, mobile: newMobile, gstin: newGstin })
+        : null,
+    [step1Mode, allCustomers, newName, newMobile, newGstin]
+  );
+
+  useEffect(() => {
+    setAllowSharedMobileSave(false);
+    setBuilderError(null);
+  }, [newName, newMobile, newGstin]);
 
   const handleNewCustomerGstinChange = (val: string) => {
     const clean = val.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -334,7 +352,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       setNewAddress(match.address);
       setNewCity(match.city);
       setNewStateName(match.state);
-      setNewMobile(match.mobile);
+      setNewMobile(sanitizePhoneInput(match.mobile));
       setGstAutoFilled(true);
     } else {
       setGstAutoFilled(false);
@@ -343,8 +361,26 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
   const handleCreateAndSelectCustomer = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!newName.trim() || !newMobile.trim()) {
-      setBuilderError('Please provide at least Customer Name and Mobile Number.');
+    if (!newName.trim()) {
+      setBuilderError('Please enter Customer / Contact Person Name.');
+      return;
+    }
+    const mobileCheck = validateIndianMobile(newMobile);
+    if (!mobileCheck.valid) {
+      setBuilderError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    const dupMatch = findDuplicateCustomer(allCustomers, {
+      name: newName,
+      mobile: mobileCheck.digits,
+      gstin: newGstin,
+    });
+    if (dupMatch?.isExact) {
+      setBuilderError(`${dupMatch.message} Click "Use Existing Customer" instead.`);
+      return;
+    }
+    if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+      setBuilderError('This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway".');
       return;
     }
     setBuilderError(null);
@@ -354,7 +390,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       id: `cust-${Date.now()}`,
       name: newName.trim(),
       companyName: newCompanyName.trim() || undefined,
-      mobile: newMobile.trim(),
+      mobile: mobileCheck.digits,
       address: newAddress.trim() || [newCity.trim(), resolvedState].filter(Boolean).join(', '),
       city: newCity.trim(),
       state: resolvedState || undefined,
@@ -364,6 +400,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     };
     onAddNewCustomer(created);
     onUpdateCustomer(created);
+    setAllowSharedMobileSave(false);
     setStep1Mode('existing');
     setNewName('');
     setNewCompanyName('');
@@ -507,17 +544,17 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   useRegisterBackDismiss(Boolean(modalCustomer), () => setModalCustomer(null));
   useRegisterBackDismiss(Boolean(customerToDelete), () => setCustomerToDelete(null));
 
-  // Active Item Configuration States
+  // Active Item Configuration States (start blank so user explicitly selects product & enters dimensions)
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [typologyId, setTypologyId] = useState<ProductTypologyId>('2track-sliding-win');
-  const [productName, setProductName] = useState('2-Track Sliding Window');
-  const [locationTag, setLocationTag] = useState('Living Room Balcony (Front)');
+  const [typologyId, setTypologyId] = useState<ProductTypologyId | ''>('');
+  const [productName, setProductName] = useState('');
+  const [locationTag, setLocationTag] = useState('');
   const [unit, setUnit] = useState<MeasurementUnit>('in');
-  const [rawWidth, setRawWidth] = useState<number>(48);
-  const [rawHeight, setRawHeight] = useState<number>(60);
+  const [rawWidth, setRawWidth] = useState<number>(0);
+  const [rawHeight, setRawHeight] = useState<number>(0);
   const [rawWidthSoot, setRawWidthSoot] = useState<number>(0);
   const [rawHeightSoot, setRawHeightSoot] = useState<number>(0);
-  const [quantity, setQuantity] = useState<number>(2);
+  const [quantity, setQuantity] = useState<number>(0);
 
   const [glassPackage, setGlassPackage] = useState<string>('5mm Clear Float (Toughened)');
   const [profileBrand, setProfileBrand] = useState<string>(defaultProfileBrand || 'Kommerling White (High Gloss)');
@@ -622,26 +659,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       }
     }
 
-    // Default opening direction based on typology
+    // Default opening direction based on typology (leave dimensions & qty untouched for explicit entry)
     if (typ.isOpenable) {
       setOpeningDirection('swing-right');
     } else if (typ.isSliding) {
       setOpeningDirection('slide-left');
     } else {
       setOpeningDirection('fixed');
-    }
-
-    // Default dimensions based on category
-    if (typ.isDoor) {
-      setRawWidth(fromInches(60, unit));
-      setRawHeight(fromInches(84, unit));
-      setRawWidthSoot(0);
-      setRawHeightSoot(0);
-    } else if (typ.isVentilator) {
-      setRawWidth(fromInches(24, unit));
-      setRawHeight(fromInches(24, unit));
-      setRawWidthSoot(0);
-      setRawHeightSoot(0);
     }
   };
 
@@ -650,7 +674,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   };
 
   const handleAddOrUpdateItem = () => {
-    if (widthInInches <= 0 || heightInInches <= 0 || quantity <= 0) return;
+    if (!typologyId || widthInInches <= 0 || heightInInches <= 0 || quantity <= 0) return;
 
     const currentTypology = PRODUCT_TYPOLOGIES.find((t) => t.id === typologyId);
     const catalogDefault = selectedCatalogMeta || rateSheet.find((r) => r.typologyId === typologyId);
@@ -796,8 +820,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       }
     }
 
-    // Reset location tag & pricing mode for next item
-    setLocationTag(`Room Window #${items.length + 2}`);
+    // Reset item inputs for next explicit entry
+    setRawWidth(0);
+    setRawHeight(0);
+    setRawWidthSoot(0);
+    setRawHeightSoot(0);
+    setQuantity(0);
+    setLocationTag('');
     setPricingMode('auto');
   };
 
@@ -902,18 +931,32 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   return (
     <div className="flex flex-col w-full pb-10">
       {/* Top Action & Status Ribbon */}
-      <div className="bg-slate-900 text-white px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-blue-400 font-bold bg-blue-950/80 px-2 py-0.5 rounded border border-blue-800">
-              {quoteNumber}
+      <div className="bg-slate-900 text-white px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 text-xs border-b border-slate-800">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              title="Quotation Number"
+              className="inline-flex items-center gap-1 font-mono text-blue-300 font-bold bg-blue-950/90 px-2.5 py-1 rounded-lg border border-blue-700/80 shrink-0"
+            >
+              <span className="font-sans text-[10px] uppercase tracking-wider font-semibold text-blue-300/85">
+                {language === 'hi' ? 'कोटे. नं.:' : 'Quote No:'}
+              </span>
+              <span className="text-white">{quoteNumber}</span>
             </span>
-            <span className="text-slate-300 font-medium hidden sm:inline">
-              Client: <strong className={isCustomerSelected ? "text-white" : "text-amber-400 italic"}>{isCustomerSelected ? customer.name : "Not Selected (Step 1 Required)"}</strong>
+            <span
+              title={isCustomerSelected ? customer.name : 'Client not selected yet'}
+              className="hidden sm:inline-flex items-center gap-1 text-slate-300 font-medium sm:w-[175px] md:w-[205px] shrink-0"
+            >
+              <span className="text-slate-400 shrink-0">
+                {language === 'hi' ? 'ग्राहक:' : 'Client:'}
+              </span>
+              <strong className={`truncate ${isCustomerSelected ? 'text-white' : 'text-amber-400 italic'}`}>
+                {isCustomerSelected ? customer.name : 'Not Selected (Step 1)'}
+              </strong>
             </span>
           </div>
 
-          <span className="text-slate-600 hidden sm:inline">•</span>
+          <span className="text-slate-700 hidden sm:inline">•</span>
 
           {/* Interactive Calendar Date Picker in Ribbon */}
           <div
@@ -1006,10 +1049,20 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </select>
           </div>
 
-          <span className="text-slate-600 hidden lg:inline">•</span>
-          <span className="text-slate-400 font-mono hidden lg:inline">
-            {items.length} Items ({items.reduce((s, i) => s + i.quantity, 0)} Units)
-          </span>
+          {(currentStep > 1 || items.length > 0) && (
+            <>
+              <span className="text-slate-700 hidden lg:inline">•</span>
+              <span className="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-600/90 px-2.5 py-1 rounded-lg font-mono text-xs font-bold text-slate-100 shadow-2xs shrink-0">
+                <span className={items.length === 0 ? 'text-amber-300' : 'text-sky-300'}>
+                  {items.length}
+                </span>
+                <span>{items.length === 1 ? 'Item' : 'Items'}</span>
+                <span className="text-slate-300 font-semibold">
+                  ({totalUnits} {totalUnits === 1 ? 'Unit' : 'Units'})
+                </span>
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1290,16 +1343,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
       {builderError && (
         <div className="max-w-[1520px] w-full mx-auto px-3 sm:px-6 pt-3">
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
-            <span>{builderError}</span>
-            <button
-              type="button"
-              onClick={() => setBuilderError(null)}
-              className="text-red-700 hover:text-red-900 font-bold underline cursor-pointer shrink-0"
-            >
-              Dismiss
-            </button>
-          </div>
+          <ErrorAlert message={builderError} onDismiss={() => setBuilderError(null)} />
         </div>
       )}
 
@@ -1487,6 +1531,27 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   onSubmit={handleCreateAndSelectCustomer}
                   className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-4"
                 >
+                  <DuplicateCustomerAlert
+                    match={duplicateCustomerMatch}
+                    useExistingLabel="Use Existing Customer"
+                    onUseExisting={(existing) => {
+                      onUpdateCustomer(existing);
+                      setAllowSharedMobileSave(false);
+                      setBuilderError(null);
+                      setStep1Mode('existing');
+                      setNewName('');
+                      setNewCompanyName('');
+                      setNewMobile('');
+                      setNewAddress('');
+                      setNewGstin('');
+                      setGstAutoFilled(false);
+                    }}
+                    sharedMobileConfirmed={allowSharedMobileSave}
+                    onConfirmSharedMobile={() => {
+                      setAllowSharedMobileSave(true);
+                      setBuilderError(null);
+                    }}
+                  />
                   {/* GSTIN auto-lookup prompt */}
                   <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200 flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
@@ -1539,14 +1604,36 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                       <label className="text-[11px] font-bold text-slate-800 block mb-1">
                         Mobile / WhatsApp Number *
                       </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. +91 98765 43210"
-                        value={newMobile}
-                        onChange={(e) => setNewMobile(e.target.value)}
-                        className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
+                      {(() => {
+                        const liveCheck = validateIndianMobile(newMobile);
+                        const showInvalid = Boolean(newMobile.trim() && !liveCheck.valid);
+                        return (
+                          <>
+                            <div className="relative flex items-center">
+                              <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                                +91
+                              </span>
+                              <input
+                                type="tel"
+                                inputMode="numeric"
+                                maxLength={16}
+                                required
+                                placeholder="9876543210"
+                                value={newMobile}
+                                onChange={(e) => setNewMobile(sanitizePhoneInput(e.target.value))}
+                                className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-xs font-medium focus:outline-none focus:ring-2 ${
+                                  showInvalid
+                                    ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                                    : 'border-slate-300 focus:ring-blue-600'
+                                }`}
+                              />
+                            </div>
+                            {showInvalid && (
+                              <ErrorAlert variant="inline" message={liveCheck.error} />
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div>
@@ -1807,50 +1894,61 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
             {/* Right Column: Dynamic Parametric Vector CAD Elevation & Live Calculation (7 cols) */}
             <div className="xl:col-span-7 flex flex-col gap-4">
-              <SectionErrorBoundary
-                errorCode="CAD_RENDER_FAILED"
-                operation="cad.parametric_elevation"
-                title="CAD elevation preview unavailable for this item"
-              >
-                <ParametricElevation
-                  typologyId={typologyId}
-                  widthInInches={widthInInches}
-                  heightInInches={heightInInches}
-                  unit={unit}
-                  trackCount={trackCount}
-                  panelCount={panelCount}
-                  openingDirection={openingDirection}
-                  profileBrand={profileBrand}
-                  colorFoil={colorFoil}
-                  glassPackage={glassPackage}
-                  hasMesh={accessories.mosquitoMesh}
-                  hasRollers={accessories.heavyDutyRollers}
-                  hasLock={accessories.crescentLock}
-                  hasExhaustCutout={accessories.exhaustFanCutout}
-                />
-              </SectionErrorBoundary>
+              {!typologyId ? (
+                <div className="bg-white rounded-xl border-2 border-dashed border-slate-200 p-8 text-center flex flex-col items-center justify-center gap-2 min-h-[260px]">
+                  <span className="text-sm font-bold text-slate-800">No Product Selected Yet</span>
+                  <p className="text-xs text-slate-500 max-w-md">
+                    Choose a Window, Door, or Ventilator above and enter Width, Height &amp; Quantity to view its live CAD drawing and pricing.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <SectionErrorBoundary
+                    errorCode="CAD_RENDER_FAILED"
+                    operation="cad.parametric_elevation"
+                    title="CAD elevation preview unavailable for this item"
+                  >
+                    <ParametricElevation
+                      typologyId={typologyId}
+                      widthInInches={widthInInches}
+                      heightInInches={heightInInches}
+                      unit={unit}
+                      trackCount={trackCount}
+                      panelCount={panelCount}
+                      openingDirection={openingDirection}
+                      profileBrand={profileBrand}
+                      colorFoil={colorFoil}
+                      glassPackage={glassPackage}
+                      hasMesh={accessories.mosquitoMesh}
+                      hasRollers={accessories.heavyDutyRollers}
+                      hasLock={accessories.crescentLock}
+                      hasExhaustCutout={accessories.exhaustFanCutout}
+                    />
+                  </SectionErrorBoundary>
 
-              {/* Live Pricing Breakdown Card */}
-              <LivePricingCard
-                totalAreaSqFt={totalAreaSqFt}
-                quantity={quantity}
-                ratePerSqFt={baseRatePerSqFt}
-                defaultRatePerSqFt={sheetRatePerSqFt}
-                pricingMode={pricingMode}
-                customRatePerSqFt={customRatePerSqFt}
-                fixedUnitPrice={fixedUnitPrice}
-                onChangePricingMode={handleChangePricingMode}
-                onChangeCustomRate={setCustomRatePerSqFt}
-                onChangeFixedUnitPrice={setFixedUnitPrice}
-                materialBase={costBreakdown.materialBase}
-                hardwareTotal={costBreakdown.hardwareTotal}
-                fittingTotal={costBreakdown.fittingTotal}
-                meshTotal={costBreakdown.meshTotal}
-                subtotal={costBreakdown.subtotal}
-                gstAmount={costBreakdown.gstAmount}
-                totalWithGst={costBreakdown.totalWithGst}
-                orgRole={orgRole}
-              />
+                  {/* Live Pricing Breakdown Card */}
+                  <LivePricingCard
+                    totalAreaSqFt={totalAreaSqFt}
+                    quantity={quantity}
+                    ratePerSqFt={baseRatePerSqFt}
+                    defaultRatePerSqFt={sheetRatePerSqFt}
+                    pricingMode={pricingMode}
+                    customRatePerSqFt={customRatePerSqFt}
+                    fixedUnitPrice={fixedUnitPrice}
+                    onChangePricingMode={handleChangePricingMode}
+                    onChangeCustomRate={setCustomRatePerSqFt}
+                    onChangeFixedUnitPrice={setFixedUnitPrice}
+                    materialBase={costBreakdown.materialBase}
+                    hardwareTotal={costBreakdown.hardwareTotal}
+                    fittingTotal={costBreakdown.fittingTotal}
+                    meshTotal={costBreakdown.meshTotal}
+                    subtotal={costBreakdown.subtotal}
+                    gstAmount={costBreakdown.gstAmount}
+                    totalWithGst={costBreakdown.totalWithGst}
+                    orgRole={orgRole}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -1866,7 +1964,6 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             onUpdateItemPrice={handleUpdateItemPrice}
             onUpdateItemTaxAndDiscount={handleUpdateItemTaxAndDiscount}
             onOpenCutList={() => setIsCutListOpen(true)}
-            onOpenPrintPreview={() => setIsPrintQuoteOpen(true)}
           />
 
           {/* Step Navigation Bar between Step 2 and Step 3 */}
@@ -2357,6 +2454,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       {modalCustomer && (
         <CustomerDetailModal
           customer={modalCustomer}
+          customers={allCustomers}
           isOpen={Boolean(modalCustomer)}
           onClose={() => setModalCustomer(null)}
           initialEditMode={modalEditMode}
@@ -2529,8 +2627,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           </div>
           <button
             type="button"
+            disabled={!typologyId || widthInInches <= 0 || heightInInches <= 0 || quantity <= 0}
             onClick={handleAddOrUpdateItem}
-            className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+            className={`h-10 px-4 rounded-xl font-bold text-xs inline-flex items-center gap-1.5 shadow-sm shrink-0 ${
+              typologyId && widthInInches > 0 && heightInInches > 0 && quantity > 0
+                ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+            }`}
           >
             <PlusCircle className="w-4 h-4" />
             <span>{editingItemId ? 'Update Item' : 'Add to Quote'}</span>

@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { Customer, CustomerSiteAddress, CustomerType } from '../../types';
 import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
+import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
+import { ErrorAlert } from '../common/ErrorAlert';
 import {
   lookupGstDetails,
   parseGstinStructure,
@@ -85,6 +89,20 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const [allowSharedMobileSave, setAllowSharedMobileSave] = useState(false);
+
+  const duplicateMatch = React.useMemo(
+    () =>
+      tab === 'new'
+        ? findDuplicateCustomer(customers, { name, mobile, gstin }, editingCustomerId || undefined)
+        : null,
+    [tab, customers, name, mobile, gstin, editingCustomerId]
+  );
+
+  React.useEffect(() => {
+    setAllowSharedMobileSave(false);
+    setFormError(null);
+  }, [name, mobile, gstin, editingCustomerId]);
 
   if (!isOpen) return null;
 
@@ -120,7 +138,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setAddress(lookup.address);
       setCity(lookup.city);
       setStateName(lookup.state);
-      setMobile(lookup.mobile);
+      setMobile(sanitizePhoneInput(lookup.mobile));
       setGstFeedback({
         type: 'success',
         message: `Loaded saved GST record: ${lookup.companyName} (${lookup.city}, ${lookup.state})`,
@@ -145,7 +163,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setAddress(rec.address);
     setCity(rec.city);
     setStateName(rec.state);
-    setMobile(rec.mobile);
+    setMobile(sanitizePhoneInput(rec.mobile));
     setGstStructure({
       stateCode: rec.stateCode,
       stateName: rec.state,
@@ -166,8 +184,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setFormError('Please enter customer name.');
       return;
     }
-    if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
-      setFormError('Please enter a valid 10-digit mobile number.');
+    const mobileCheck = validateIndianMobile(mobile);
+    if (!mobileCheck.valid) {
+      setFormError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      return;
+    }
+
+    const dupMatch = findDuplicateCustomer(
+      customers,
+      { name, mobile: mobileCheck.digits, gstin },
+      editingCustomerId || undefined
+    );
+    if (dupMatch?.isExact) {
+      setFormError(`${dupMatch.message} Select the existing customer instead of saving a duplicate.`);
+      return;
+    }
+    if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+      setFormError('Another customer already uses this mobile number. Select them or click "Save Separate Record Anyway" below.');
       return;
     }
 
@@ -181,7 +214,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         id: editingCustomerId,
         name: name.trim(),
         companyName: trimmedCompany,
-        mobile: mobile.trim(),
+        mobile: mobileCheck.digits,
         address: address.trim() || 'Site Address Pending',
         city: city.trim(),
         state: stateName.trim() || undefined,
@@ -216,7 +249,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       id: `cust-${Date.now()}`,
       name: name.trim(),
       companyName: trimmedCompany,
-      mobile: mobile.trim(),
+      mobile: mobileCheck.digits,
       address: address.trim() || 'Site Address Pending',
       city: city.trim(),
       state: stateName.trim() || undefined,
@@ -245,7 +278,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
         city: city.trim(),
         state: stateName.trim(),
         stateCode: struct ? struct.stateCode : '',
-        mobile: mobile.trim(),
+        mobile: mobileCheck.digits,
         email: '',
         taxPayerType: 'Regular Taxpayer',
         status: 'Active',
@@ -264,7 +297,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setEditingCustomerId(c.id);
     setName(c.name);
     setCompanyName(c.companyName || '');
-    setMobile(c.mobile);
+    setMobile(sanitizePhoneInput(c.mobile));
     setAddress(c.address);
     setCity(c.city || '');
     setStateName(c.state || c.shippingState || '');
@@ -480,10 +513,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
           {tab === 'new' && (
             <form onSubmit={handleSubmitNew} className="space-y-3.5 text-xs">
               {formError && (
-                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold">
-                  {formError}
-                </div>
+                <ErrorAlert message={formError} onDismiss={() => setFormError(null)} />
               )}
+              <DuplicateCustomerAlert
+                match={duplicateMatch}
+                useExistingLabel="Select Existing Customer"
+                onUseExisting={(existing) => {
+                  setEditingCustomerId(null);
+                  setFormError(null);
+                  onSelectCustomer(existing);
+                  onClose();
+                }}
+                sharedMobileConfirmed={allowSharedMobileSave}
+                onConfirmSharedMobile={() => {
+                  setAllowSharedMobileSave(true);
+                  setFormError(null);
+                }}
+              />
               {/* GSTIN Input Card */}
               <div className="p-3.5 bg-blue-50/80 rounded-xl border-2 border-blue-300 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
@@ -597,14 +643,36 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div>
                     <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
-                    <input
-                      type="tel"
-                      required
-                      placeholder="+91 98110 00000"
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      value={mobile}
-                      onChange={(e) => setMobile(e.target.value)}
-                    />
+                    {(() => {
+                      const liveCheck = validateIndianMobile(mobile);
+                      const showInvalid = Boolean(mobile.trim() && !liveCheck.valid);
+                      return (
+                        <>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                              +91
+                            </span>
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={16}
+                              required
+                              placeholder="9811000000"
+                              className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 focus:outline-none focus:ring-2 ${
+                                showInvalid
+                                  ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                                  : 'border-slate-300 focus:ring-blue-600'
+                              }`}
+                              value={mobile}
+                              onChange={(e) => setMobile(sanitizePhoneInput(e.target.value))}
+                            />
+                          </div>
+                          {showInvalid && (
+                            <ErrorAlert variant="inline" message={liveCheck.error} />
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                   <div>
                     <label className="font-bold text-slate-800 block mb-1">City</label>

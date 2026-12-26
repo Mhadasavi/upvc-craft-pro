@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { Customer, CustomerSiteAddress, CustomerType, Invoice, Quotation } from '../../types';
 import { computeGstTotals, formatINR } from '../../utils/calculations';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
+import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
 import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
 import {
@@ -27,6 +31,7 @@ import {
 
 interface CustomerDetailModalProps {
   customer: Customer;
+  customers?: Customer[];
   isOpen: boolean;
   onClose: () => void;
   quotations?: Quotation[];
@@ -42,6 +47,7 @@ interface CustomerDetailModalProps {
 
 export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   customer,
+  customers = [],
   isOpen,
   onClose,
   quotations = [],
@@ -61,7 +67,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   // Edit form states
   const [name, setName] = useState(customer.name);
   const [companyName, setCompanyName] = useState(customer.companyName || '');
-  const [mobile, setMobile] = useState(customer.mobile);
+  const [mobile, setMobile] = useState(sanitizePhoneInput(customer.mobile));
   const [address, setAddress] = useState(customer.address);
   const [city, setCity] = useState(customer.city);
   const [stateName, setStateName] = useState(customer.state || '');
@@ -90,6 +96,17 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   );
   const [sezLutNumber, setSezLutNumber] = useState(customer.sezLutNumber || '');
   const [editError, setEditError] = useState<string | null>(null);
+  const [allowSharedMobileSave, setAllowSharedMobileSave] = useState(false);
+
+  const editDuplicateMatch = React.useMemo(
+    () => (isEditing ? findDuplicateCustomer(customers, { name, mobile, gstin }, customer.id) : null),
+    [isEditing, customers, name, mobile, gstin, customer.id]
+  );
+
+  useEffect(() => {
+    setAllowSharedMobileSave(false);
+    setEditError(null);
+  }, [name, mobile, gstin]);
   const [sameAsBilling, setSameAsBilling] = useState<boolean>(
     customer.sameAsBilling !== undefined
       ? customer.sameAsBilling
@@ -99,7 +116,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   useEffect(() => {
     setName(customer.name);
     setCompanyName(customer.companyName || '');
-    setMobile(customer.mobile);
+    setMobile(sanitizePhoneInput(customer.mobile));
     setAddress(customer.address);
     setCity(customer.city);
     setStateName(customer.state || '');
@@ -153,17 +170,32 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       setEditError('Customer name cannot be empty.');
       return;
     }
-    if (!mobile.trim() || mobile.trim().replace(/[^0-9]/g, '').length < 10) {
-      setEditError('Please enter a valid 10-digit mobile number.');
+    const mobileCheck = validateIndianMobile(mobile);
+    if (!mobileCheck.valid) {
+      setEditError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
       return;
     }
+    const dupMatch = findDuplicateCustomer(
+      customers,
+      { name, mobile: mobileCheck.digits, gstin },
+      customer.id
+    );
+    if (dupMatch?.isExact) {
+      setEditError(`${dupMatch.message} Keep records distinct rather than duplicating an existing customer.`);
+      return;
+    }
+    if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+      setEditError('Another customer already uses this mobile number. Confirm below if they intentionally share the same phone.');
+      return;
+    }
+    setEditError(null);
 
     const cleanGstin = gstin.trim().toUpperCase();
     onUpdateCustomer({
       ...customer,
       name: name.trim(),
       companyName: companyName.trim() || undefined,
-      mobile: mobile.trim(),
+      mobile: mobileCheck.digits,
       address: address.trim() || 'Site Address',
       city: city.trim(),
       state: stateName.trim() || undefined,
@@ -263,10 +295,16 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
           {isEditing ? (
             <form onSubmit={handleSaveEdit} className="bg-blue-50/50 rounded-xl p-5 border border-blue-200 flex flex-col gap-4">
               {editError && (
-                <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
-                  {editError}
-                </div>
+                <ErrorAlert message={editError} onDismiss={() => setEditError(null)} />
               )}
+              <DuplicateCustomerAlert
+                match={editDuplicateMatch}
+                sharedMobileConfirmed={allowSharedMobileSave}
+                onConfirmSharedMobile={() => {
+                  setAllowSharedMobileSave(true);
+                  setEditError(null);
+                }}
+              />
               <div className="flex items-center justify-between pb-2 border-b border-blue-200/60">
                 <div className="flex items-center gap-2">
                   <Edit2 className="w-4 h-4 text-blue-700" />
@@ -298,13 +336,36 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 </div>
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
-                  <input
-                    type="tel"
-                    required
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value)}
-                  />
+                  {(() => {
+                    const liveCheck = validateIndianMobile(mobile);
+                    const showInvalid = Boolean(mobile.trim() && !liveCheck.valid);
+                    return (
+                      <>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                            +91
+                          </span>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={16}
+                            required
+                            placeholder="9876543210"
+                            className={`w-full h-9 pl-10 pr-3 rounded-lg border bg-white font-mono text-slate-900 focus:outline-none focus:ring-2 ${
+                              showInvalid
+                                ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                                : 'border-slate-300 focus:ring-blue-600'
+                            }`}
+                            value={mobile}
+                            onChange={(e) => setMobile(sanitizePhoneInput(e.target.value))}
+                          />
+                        </div>
+                        {showInvalid && (
+                          <ErrorAlert variant="inline" message={liveCheck.error} />
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 

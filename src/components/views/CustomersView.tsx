@@ -2,6 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { CrmLead, Customer, CustomerType, Invoice, LEAD_STAGES, LeadStage, Quotation } from '../../types';
 import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { formatINR } from '../../utils/calculations';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
+import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
 import {
   buildLeadWhatsAppUrl,
@@ -91,6 +95,8 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
   const [modalEditMode, setModalEditMode] = useState(false);
   const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null);
+  const [customerFormError, setCustomerFormError] = useState<string | null>(null);
+  const [leadFormError, setLeadFormError] = useState<string | null>(null);
 
   useRegisterBackDismiss(isAdding, () => setIsAdding(false));
   useRegisterBackDismiss(isAddingLead, () => setIsAddingLead(false));
@@ -115,6 +121,17 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [openingBalance, setOpeningBalance] = useState('');
   const [creditLimit, setCreditLimit] = useState('');
   const [email, setEmail] = useState('');
+  const [allowSharedMobileSave, setAllowSharedMobileSave] = useState(false);
+
+  const duplicateCustomerMatch = React.useMemo(
+    () => (isAdding ? findDuplicateCustomer(customers, { name, mobile, gstin }) : null),
+    [isAdding, customers, name, mobile, gstin]
+  );
+
+  useEffect(() => {
+    setAllowSharedMobileSave(false);
+    setCustomerFormError(null);
+  }, [name, mobile, gstin]);
 
   const filtered = customers.filter((c) => {
     const term = searchTerm.toLowerCase().trim();
@@ -131,14 +148,32 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
   const handleSaveNew = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !mobile.trim()) return;
+    if (!name.trim()) {
+      setCustomerFormError('Please enter Contact Person Name.');
+      return;
+    }
+    const mobileCheck = validateIndianMobile(mobile);
+    if (!mobileCheck.valid) {
+      setCustomerFormError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    const dupMatch = findDuplicateCustomer(customers, { name, mobile: mobileCheck.digits, gstin });
+    if (dupMatch?.isExact) {
+      setCustomerFormError(`${dupMatch.message} Open the existing customer instead of creating a duplicate.`);
+      return;
+    }
+    if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+      setCustomerFormError('This mobile number already belongs to another customer. Open the existing customer or click "Save Separate Record Anyway" below.');
+      return;
+    }
+    setCustomerFormError(null);
 
     const cleanGstin = gstin.trim().toUpperCase();
     onAddNewCustomer({
       id: `cust-${Date.now()}`,
       name: name.trim(),
       companyName: companyName.trim() || undefined,
-      mobile: mobile.trim(),
+      mobile: mobileCheck.digits,
       address: address.trim() || 'Site Address',
       city: city.trim(),
       state: stateName.trim() || undefined,
@@ -150,6 +185,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       email: email.trim() || undefined,
     });
 
+    setAllowSharedMobileSave(false);
     setName('');
     setCompanyName('');
     setMobile('');
@@ -185,17 +221,27 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setLeadStage('New Enquiry');
     setLeadFollowUpDate(todayIsoDate());
     setLeadNotes('');
+    setLeadFormError(null);
     setIsAddingLead(false);
   };
 
   const handleSaveLead = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leadName.trim() || !leadPhone.trim()) return;
+    if (!leadName.trim()) {
+      setLeadFormError('Please enter Customer Name.');
+      return;
+    }
+    const phoneCheck = validateIndianMobile(leadPhone);
+    if (!phoneCheck.valid) {
+      setLeadFormError(phoneCheck.error || 'Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    setLeadFormError(null);
     const existing = editingLeadId ? leads.find((l) => l.id === editingLeadId) : undefined;
     const payload: CrmLead = {
       id: editingLeadId || `lead-${Date.now()}`,
       customerName: leadName.trim(),
-      phone: leadPhone.trim(),
+      phone: phoneCheck.digits,
       siteArea: leadSiteArea.trim() || 'Local Site',
       estimatedSqFt: parseFloat(leadSqFt) || 0,
       stage: leadStage,
@@ -325,6 +371,9 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
         <div className="flex flex-col gap-4">
           {isAddingLead && (
             <form onSubmit={handleSaveLead} className="bg-white rounded-xl p-5 border border-emerald-200 shadow-md flex flex-col gap-4">
+              {leadFormError && (
+                <ErrorAlert message={leadFormError} onDismiss={() => setLeadFormError(null)} />
+              )}
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <h3 className="text-sm font-bold text-emerald-900">
                   {editingLeadId ? t('leads.formTitleEdit') : t('leads.formTitleAdd')}
@@ -346,15 +395,34 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </div>
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">{t('leads.phoneWhatsapp')}</label>
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    required
-                    placeholder="+91 98765 43210"
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900"
-                    value={leadPhone}
-                    onChange={(e) => setLeadPhone(e.target.value)}
-                  />
+                  {(() => {
+                    const liveCheck = validateIndianMobile(leadPhone);
+                    const showInvalid = Boolean(leadPhone.trim() && !liveCheck.valid);
+                    return (
+                      <>
+                        <div className="relative flex items-center">
+                          <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                            +91
+                          </span>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={16}
+                            required
+                            placeholder="9876543210"
+                            className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 ${
+                              showInvalid ? 'border-red-400 bg-red-50/40' : 'border-slate-300'
+                            }`}
+                            value={leadPhone}
+                            onChange={(e) => setLeadPhone(sanitizePhoneInput(e.target.value))}
+                          />
+                        </div>
+                        {showInvalid && (
+                          <ErrorAlert variant="inline" message={liveCheck.error} />
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">{t('leads.siteArea')}</label>
@@ -613,6 +681,23 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       {/* Quick Add Form Drawer */}
       {isAdding && (
         <form onSubmit={handleSaveNew} className="bg-white rounded-xl p-5 border border-blue-200 shadow-md flex flex-col gap-4 animate-in fade-in">
+          {customerFormError && (
+            <ErrorAlert message={customerFormError} onDismiss={() => setCustomerFormError(null)} />
+          )}
+          <DuplicateCustomerAlert
+            match={duplicateCustomerMatch}
+            useExistingLabel="Open Existing Customer"
+            onUseExisting={(existing) => {
+              setIsAdding(false);
+              setCustomerFormError(null);
+              handleOpenDetailModal(existing, false);
+            }}
+            sharedMobileConfirmed={allowSharedMobileSave}
+            onConfirmSharedMobile={() => {
+              setAllowSharedMobileSave(true);
+              setCustomerFormError(null);
+            }}
+          />
           <div className="flex items-center justify-between pb-2 border-b border-slate-100">
             <h3 className="text-sm font-bold text-blue-900">{t('customers.formTitle')}</h3>
             <span className="text-xs text-slate-500 font-mono">{t('customers.requiredFields')}</span>
@@ -642,14 +727,36 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
             </div>
             <div>
               <label className="font-bold text-slate-800 block mb-1">{t('common.mobile')} *</label>
-              <input
-                type="tel"
-                required
-                placeholder="+91 98201 44521"
-                className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                value={mobile}
-                onChange={(e) => setMobile(e.target.value)}
-              />
+              {(() => {
+                const liveCheck = validateIndianMobile(mobile);
+                const showInvalid = Boolean(mobile.trim() && !liveCheck.valid);
+                return (
+                  <>
+                    <div className="relative flex items-center">
+                      <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                        +91
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={16}
+                        required
+                        placeholder="9820144521"
+                        className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 focus:outline-none focus:ring-2 ${
+                          showInvalid
+                            ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                            : 'border-slate-300 focus:ring-blue-600'
+                        }`}
+                        value={mobile}
+                        onChange={(e) => setMobile(sanitizePhoneInput(e.target.value))}
+                      />
+                    </div>
+                    {showInvalid && (
+                      <ErrorAlert variant="inline" message={liveCheck.error} />
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
 
@@ -943,6 +1050,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
       {modalCustomer && (
         <CustomerDetailModal
           customer={modalCustomer}
+          customers={customers}
           isOpen={Boolean(modalCustomer)}
           onClose={() => setModalCustomer(null)}
           quotations={quotations}

@@ -76,8 +76,10 @@ import {
 } from '../../utils/calculations';
 import { exportDatabaseBackup, clearAllStorageData, setStoredWorkspaceMode } from '../../utils/storage';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { ThemeMode } from '../../utils/theme';
 import { parseGstinStructure } from '../../utils/gstLookup';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { uploadOrEncodeProfileMedia } from '../../services/mediaStorageService';
 import {
   dbAddOrgMemberByEmail,
@@ -2285,12 +2287,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="font-bold text-slate-800 block mb-1">Mobile / WhatsApp Number</label>
-                    <input
-                      type="text"
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      value={profileData.mobile}
-                      onChange={(e) => handleProfileChange('mobile', e.target.value)}
-                    />
+                    {(() => {
+                      const liveCheck = validateIndianMobile(profileData.mobile);
+                      const showInvalid = Boolean(profileData.mobile.trim() && !liveCheck.valid);
+                      return (
+                        <>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                              +91
+                            </span>
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={16}
+                              placeholder="9876543210"
+                              className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 focus:outline-none focus:ring-2 ${
+                                showInvalid
+                                  ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                                  : 'border-slate-300 focus:ring-blue-600'
+                              }`}
+                              value={profileData.mobile}
+                              onChange={(e) => handleProfileChange('mobile', sanitizePhoneInput(e.target.value))}
+                            />
+                          </div>
+                          {showInvalid && (
+                            <ErrorAlert variant="inline" message={liveCheck.error} />
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                   <div>
                     <label className="font-bold text-slate-800 block mb-1">Official GSTIN Number</label>

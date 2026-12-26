@@ -39,6 +39,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { getScopedKey } from '../../utils/storage';
 import { pickGalleryPhotoDataUrl, takePhotoDataUrl } from '../../utils/nativeMedia';
 import { describeSyncStatus, PendingSyncMutation } from '../../utils/syncQueue';
+import { ErrorAlert } from '../common/ErrorAlert';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -492,8 +493,14 @@ export const Header: React.FC<HeaderProps> = ({
               {tabTitles[activeTab]}
             </span>
             {activeTab === 'new-quotation' && (
-              <span className="hidden lg:inline-block font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200/50 text-[11px] shrink-0">
-                {quoteNumber}
+              <span
+                title="Active Quotation Number"
+                className="hidden lg:inline-flex items-center gap-1 font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200/70 text-[11px] shrink-0"
+              >
+                <span className="font-sans text-[10px] font-semibold uppercase tracking-wide text-blue-500">
+                  {language === 'hi' ? 'कोटे. नं.:' : 'Quote No:'}
+                </span>
+                <span>{quoteNumber}</span>
               </span>
             )}
           </div>
@@ -1095,9 +1102,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {avatarError && (
-                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
-                  {avatarError}
-                </div>
+                <ErrorAlert message={avatarError} onDismiss={() => setAvatarError(null)} />
               )}
 
               {onUpdateAvatar && avatarUrl && avatarUrl !== logoUrl && (

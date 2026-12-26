@@ -153,7 +153,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
    cp .env.example .env
    ```
    * Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env` to connect PostgreSQL.
-   * Run [`supabase_schema.sql`](supabase_schema.sql) followed by the migrations in [`supabase/migrations/`](supabase/migrations/) (`0001`–`0006`) in your **Supabase SQL Editor** to create tables, multi-tenant org/RBAC policies, encrypted GST vault, workshop tables, public portal RPCs, subscription billing, and storage buckets.
+   * Run [`supabase_schema.sql`](supabase_schema.sql) followed by the migrations in [`supabase/migrations/`](supabase/migrations/) (`0001`–`0007`) in your **Supabase SQL Editor** to create tables, multi-tenant org/RBAC policies, encrypted GST vault, workshop tables, public portal RPCs, subscription billing, customer mobile/dedup triggers, and storage buckets.
    * *(If Supabase env variables are omitted, the app runs automatically in Local Multi-Account Mode with a Demo Shop option).*
 
 4. Start the development server:
@@ -170,7 +170,7 @@ The application is built using a modern web stack supporting both **Supabase Pos
 * `npm run build` — Compiles TypeScript and creates an optimized production bundle in `dist/`.
 * `npm run preview` — Locally previews the production build.
 * `npm run lint` — Runs TypeScript type-checking (`tsc --noEmit`).
-* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts` — 58 tests).
+* `npm test` — Runs the full unit and security test suite (`tests/unit/*.test.ts` and `tests/security/*.test.ts`).
 * `npm run cap:sync` — Builds `dist/`, syncs assets/plugins to `android/`, and pins AGP `9.0.0` via [`scripts/patch-android-agp.mjs`](scripts/patch-android-agp.mjs).
 * `npm run cap:open` — Opens the native Android project in Android Studio (`npx cap open android`).
 
