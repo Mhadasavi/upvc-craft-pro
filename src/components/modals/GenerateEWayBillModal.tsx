@@ -18,6 +18,7 @@ import {
   validateEwayBillReadiness,
 } from '../../utils/ewayBillService';
 import { printDocument } from '../../utils/printDocument';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 import {
   X,
   Truck,
@@ -53,6 +54,7 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
   const gstRate = invoiceSettings?.defaultGstRate ?? 18;
   const defaultHsn = (invoiceSettings?.hsnCode || '39252000').trim();
   const defaultDistance = invoiceSettings?.ewayGsp?.defaultDistanceKm || 25;
+  useBodyScrollLock(isOpen);
 
   const [toPinCode, setToPinCode] = useState(invoice.customer.shippingPinCode || '');
   const [distanceKm, setDistanceKm] = useState<number>(
@@ -231,7 +233,7 @@ export const GenerateEWayBillModal: React.FC<GenerateEWayBillModalProps> = ({
       : 'Sandbox GSP';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-y-auto animate-in fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col my-auto max-h-[92dvh]">
         {/* Header */}
         <div className="p-4 sm:px-6 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">

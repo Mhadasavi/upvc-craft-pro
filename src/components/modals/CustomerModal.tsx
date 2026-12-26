@@ -6,6 +6,7 @@ import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValid
 import { findDuplicateCustomer } from '../../utils/customerDedup';
 import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 import {
   lookupGstDetails,
   parseGstinStructure,
@@ -103,6 +104,8 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setAllowSharedMobileSave(false);
     setFormError(null);
   }, [name, mobile, gstin, editingCustomerId]);
+
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
@@ -321,7 +324,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const directoryResults = searchGstDatabase(directorySearch);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100 bg-slate-50">

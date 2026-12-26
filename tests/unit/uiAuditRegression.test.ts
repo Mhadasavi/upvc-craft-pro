@@ -34,6 +34,8 @@ import { QuotationTable } from '../../src/components/quotation/QuotationTable';
 import { InvoiceDetailModal } from '../../src/components/modals/InvoiceDetailModal';
 import { ProductCatalogModal } from '../../src/components/modals/ProductCatalogModal';
 import { ConfigurationForm } from '../../src/components/quotation/ConfigurationForm';
+import { CutListModal } from '../../src/components/modals/CutListModal';
+import { OcrImportModal } from '../../src/components/modals/OcrImportModal';
 import {
   extractIndianMobileDigits,
   sanitizePhoneInput,
@@ -795,6 +797,8 @@ test('Quotation Builder ribbon displays Quote No label, stabilizes client width,
   assert.ok(step1EmptyHtml.includes('UC-26-1'));
   assert.ok(step1EmptyHtml.includes('sm:w-[175px] md:w-[205px]'));
   assert.equal(step1EmptyHtml.includes('Units)'), false);
+  assert.equal(step1EmptyHtml.includes('Save Quote'), false);
+  assert.equal(step1EmptyHtml.includes('Print Preview'), false);
 
   const step2EmptyHtml = renderToStaticMarkup(
     React.createElement(
@@ -823,6 +827,35 @@ test('Quotation Builder ribbon displays Quote No label, stabilizes client width,
   assert.equal(step2EmptyHtml.includes('Living Room Balcony (Front)'), false);
   assert.equal(step2EmptyHtml.includes('Standard Indian extrusion profiles with multi-track and sash variations'), false);
   assert.equal(step2EmptyHtml.includes('Print Quotation'), false);
+  assert.equal(step2EmptyHtml.includes('Save Quotation'), false);
+  assert.equal(step2EmptyHtml.includes('Share WhatsApp'), false);
+
+  const step3ReviewHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(NewQuotationBuilder, {
+        quoteNumber: 'UC-26-1',
+        customer: INITIAL_CUSTOMERS[0],
+        allCustomers: INITIAL_CUSTOMERS,
+        items: INITIAL_QUOTATIONS_LIST[0].items,
+        profile: INITIAL_BUSINESS_PROFILE,
+        rateSheet: INITIAL_RATE_SHEET,
+        initialStep: 3,
+        onUpdateCustomer: noop,
+        onAddNewCustomer: noop,
+        onUpdateItems: noop,
+        onSaveQuotation: noop,
+        onSendWhatsApp: noop,
+        onFinalizeInvoice: noop,
+      })
+    )
+  );
+  assert.ok(step3ReviewHtml.includes('Additional Charges &amp; Transportation'));
+  assert.ok(step3ReviewHtml.includes('Save Quotation'));
+  assert.ok(step3ReviewHtml.includes('Print / Save PDF'));
+  assert.ok(step3ReviewHtml.includes('Share WhatsApp'));
+  assert.ok(step3ReviewHtml.includes('Create GST Invoice'));
 
   const headerHtml = renderToStaticMarkup(
     React.createElement(
@@ -905,4 +938,53 @@ test('ConfigurationForm keeps Width/Height/Quantity grid before Soot helper and 
   assert.equal(ocrRefHi.includes('connect to'), false);
   assert.ok(ocrRefHi.includes('err-abc123'));
   assert.ok(ocrRefHi.includes('फोटो स्कैनिंग सेवा'));
+
+  const cutListHtml = renderToStaticMarkup(
+    React.createElement(CutListModal, {
+      isOpen: true,
+      onClose: noop,
+      items: INITIAL_QUOTATIONS_LIST[0].items,
+      quoteNumber: 'UC-26-1',
+    })
+  );
+  assert.ok(cutListHtml.includes('overscroll-contain'));
+  assert.ok(cutListHtml.includes('overflow-hidden'));
+  assert.ok(cutListHtml.includes('Workshop Fabrication Cut-List'));
+
+  const ocrEnHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(OcrImportModal, {
+        isOpen: true,
+        onClose: noop,
+        documentKind: 'measurement_sheet',
+        onConfirmRows: noop,
+      })
+    )
+  );
+  assert.equal(ocrEnHtml.includes('Powered by Gemini Vision'), false);
+  assert.equal(ocrEnHtml.includes('Gemini Vision'), false);
+  assert.equal(ocrEnHtml.includes('Images are automatically compressed for fast scanning.'), false);
+  assert.ok(ocrEnHtml.includes('Review &amp; edit extracted rows before saving'));
+  assert.ok(ocrEnHtml.includes('to scan a sheet, or click'));
+
+  const ocrHiHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(OcrImportModal, {
+        isOpen: true,
+        onClose: noop,
+        documentKind: 'measurement_sheet',
+        onConfirmRows: noop,
+      })
+    )
+  );
+  assert.ok(ocrHiHtml.includes('माप शीट / फोटो स्कैन करें'));
+  assert.ok(ocrHiHtml.includes('फोटो लें'));
+  assert.ok(ocrHiHtml.includes('गैलरी'));
+  assert.ok(ocrHiHtml.includes('पंक्ति जोड़ें'));
+  assert.ok(ocrHiHtml.includes('रद्द करें'));
+  assert.ok(ocrHiHtml.includes('कोटेशन में जोड़ें'));
 });

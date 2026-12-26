@@ -8,6 +8,7 @@ import {
   OcrMeasurementUnit,
 } from '../../services/geminiOcrService';
 import { pickGalleryPhotoDataUrl, takePhotoDataUrl } from '../../utils/nativeMedia';
+import { useLanguage } from '../../context/LanguageContext';
 import { ModalShell } from '../common/ModalShell';
 import { ErrorAlert } from '../common/ErrorAlert';
 import {
@@ -45,6 +46,8 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
   hideRates = false,
   onConfirmRows,
 }) => {
+  const { language } = useLanguage();
+  const isHi = language === 'hi';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -162,7 +165,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
     <ModalShell
       isOpen={isOpen}
       onClose={onClose}
-      ariaLabel="Gemini Photo OCR Importer"
+      ariaLabel={isHi ? 'फोटो माप और रेट कार्ड स्कैनर' : 'Photo Measurement & Rate Card Importer'}
       maxWidthClass="max-w-4xl"
       headerClassName="bg-gradient-to-r from-indigo-900 to-blue-900 text-white"
       bodyClassName="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1"
@@ -171,12 +174,26 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
           <Sparkles className="w-5 h-5 text-amber-300" />
         </div>
       }
-      title={isRateCard ? 'AI Scan Printed Rate Card' : 'AI Scan Measurement Sheet / Photo'}
-      subtitle="Powered by Gemini Vision • Review & edit extracted rows before saving"
+      title={
+        isRateCard
+          ? isHi
+            ? 'प्रिंटेड रेट कार्ड स्कैन करें'
+            : 'AI Scan Printed Rate Card'
+          : isHi
+          ? 'माप शीट / फोटो स्कैन करें'
+          : 'AI Scan Measurement Sheet / Photo'
+      }
+      subtitle={
+        isHi
+          ? 'सहेजने से पहले निकाली गई पंक्तियाँ जांचें और संपादित करें'
+          : 'Review & edit extracted rows before saving'
+      }
       footer={
         <div className="w-full flex items-center justify-between gap-3">
           <span className="text-xs text-slate-500 font-mono">
-            {selectedCount} row{selectedCount === 1 ? '' : 's'} selected
+            {isHi
+              ? `${selectedCount} पंक्तियाँ चुनी गईं`
+              : `${selectedCount} row${selectedCount === 1 ? '' : 's'} selected`}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -184,7 +201,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               onClick={onClose}
               className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
             >
-              Cancel
+              {isHi ? 'रद्द करें' : 'Cancel'}
             </button>
             <button
               type="button"
@@ -193,7 +210,15 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-4 h-4" />
-              <span>{isRateCard ? 'Apply Confirmed Rates' : 'Import to Quotation'}</span>
+              <span>
+                {isRateCard
+                  ? isHi
+                    ? 'पुष्ट दरें लागू करें'
+                    : 'Apply Confirmed Rates'
+                  : isHi
+                  ? 'कोटेशन में जोड़ें'
+                  : 'Import to Quotation'}
+              </span>
             </button>
           </div>
         </div>
@@ -204,18 +229,19 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               {previewUrl && (
                 <img
                   src={previewUrl}
-                  alt="Scanned document preview"
+                  alt={isHi ? 'स्कैन किए गए दस्तावेज़ का पूर्वावलोकन' : 'Scanned document preview'}
                   className="w-14 h-14 object-cover rounded-lg border border-slate-300 shrink-0"
                 />
               )}
               <div>
                 <div className="font-bold text-slate-900">
                   {isRateCard
-                    ? 'Upload or capture a photo of your printed rate card'
+                    ? isHi
+                      ? 'अपने प्रिंटेड रेट कार्ड की फोटो खींचें या अपलोड करें'
+                      : 'Upload or capture a photo of your printed rate card'
+                    : isHi
+                    ? 'हाथ से लिखी खिड़की/दरवाज़ा माप शीट की फोटो खींचें या अपलोड करें'
                     : 'Upload or capture a photo of a handwritten window measurement sheet'}
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Images are automatically compressed for fast scanning.
                 </div>
               </div>
             </div>
@@ -228,7 +254,15 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
                 className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {isExtracting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                <span>{isExtracting ? 'Scanning...' : 'Take Photo'}</span>
+                <span>
+                  {isExtracting
+                    ? isHi
+                      ? 'स्कैन हो रहा है...'
+                      : 'Scanning...'
+                    : isHi
+                    ? 'फोटो लें'
+                    : 'Take Photo'}
+                </span>
               </button>
               <button
                 type="button"
@@ -237,7 +271,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
                 className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <ImageIcon className="w-4 h-4" />
-                <span>Gallery</span>
+                <span>{isHi ? 'गैलरी' : 'Gallery'}</span>
               </button>
               <button
                 type="button"
@@ -245,7 +279,7 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
                 className="h-9 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Row</span>
+                <span>{isHi ? 'पंक्ति जोड़ें' : 'Add Row'}</span>
               </button>
               <input
                 ref={cameraInputRef}
@@ -272,13 +306,13 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-100 text-[10.5px] font-bold uppercase text-slate-600">
-                    <th className="p-2.5 text-center w-10">Use</th>
-                    <th className="p-2.5">Typology / Product Name</th>
-                    {!isRateCard && <th className="p-2.5 w-20">Width</th>}
-                    {!isRateCard && <th className="p-2.5 w-20">Height</th>}
-                    <th className="p-2.5 w-24">Unit</th>
-                    {!isRateCard && <th className="p-2.5 w-16">Qty</th>}
-                    {!hideRates && <th className="p-2.5 w-24">Rate (₹)</th>}
+                    <th className="p-2.5 text-center w-10">{isHi ? 'चुनें' : 'Use'}</th>
+                    <th className="p-2.5">{isHi ? 'प्रकार / उत्पाद का नाम' : 'Typology / Product Name'}</th>
+                    {!isRateCard && <th className="p-2.5 w-20">{isHi ? 'चौड़ाई' : 'Width'}</th>}
+                    {!isRateCard && <th className="p-2.5 w-20">{isHi ? 'ऊँचाई' : 'Height'}</th>}
+                    <th className="p-2.5 w-24">{isHi ? 'इकाई' : 'Unit'}</th>
+                    {!isRateCard && <th className="p-2.5 w-16">{isHi ? 'मात्रा' : 'Qty'}</th>}
+                    {!hideRates && <th className="p-2.5 w-24">{isHi ? 'दर (₹)' : 'Rate (₹)'}</th>}
                     <th className="p-2.5 w-10"></th>
                   </tr>
                 </thead>
@@ -381,10 +415,21 @@ export const OcrImportModal: React.FC<OcrImportModalProps> = ({
           ) : (
             <div className="p-8 rounded-xl border-2 border-dashed border-slate-200 text-center text-slate-500 space-y-2">
               <Upload className="w-7 h-7 mx-auto text-slate-400" />
-              <div className="font-semibold text-slate-700">No items extracted yet</div>
+              <div className="font-semibold text-slate-700">
+                {isHi ? 'अभी कोई आइटम नहीं निकाला गया' : 'No items extracted yet'}
+              </div>
               <p className="text-[11px]">
-                Tap <strong>Take Photo</strong> or <strong>Gallery</strong> above to scan a sheet with Gemini Vision, or click{' '}
-                <strong>Add Row</strong> to enter rows manually.
+                {isHi ? (
+                  <>
+                    शीट स्कैन करने के लिए ऊपर <strong>फोटो लें</strong> या <strong>गैलरी</strong> पर टैप करें, या स्वयं दर्ज करने के लिए{' '}
+                    <strong>पंक्ति जोड़ें</strong> पर क्लिक करें।
+                  </>
+                ) : (
+                  <>
+                    Tap <strong>Take Photo</strong> or <strong>Gallery</strong> above to scan a sheet, or click{' '}
+                    <strong>Add Row</strong> to enter rows manually.
+                  </>
+                )}
               </p>
             </div>
           )}

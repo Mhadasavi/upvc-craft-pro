@@ -50,7 +50,6 @@ import {
   CheckCircle2,
   Send,
   RefreshCw,
-  Save,
   Calendar,
   Clock,
   FileText,
@@ -1064,56 +1063,6 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </>
           )}
         </div>
-
-        <div className="flex items-center gap-2">
-          {onSaveQuotation && (
-            <button
-              onClick={() => {
-                if (!isCustomerSelected) {
-                  setBuilderError('Please select or register a customer in Step 1 before saving the quotation.');
-                  return;
-                }
-                if (!hasItems) {
-                  setBuilderError('Please add at least one window or door configuration in Step 2 before saving the quotation.');
-                  return;
-                }
-                setBuilderError(null);
-                onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff);
-              }}
-              className={`h-8 px-3.5 rounded-lg font-bold flex items-center gap-1.5 transition-colors shadow-xs ${
-                isCustomerSelected && hasItems
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                  : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
-              }`}
-              type="button"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{t('builder.saveQuote')}</span>
-            </button>
-          )}
-          <button
-            onClick={() => {
-              if (!isCustomerSelected) {
-                setBuilderError('Please select a customer in Step 1 first before generating print preview.');
-                return;
-              }
-              if (!hasItems) {
-                setBuilderError('Please add at least one window or door configuration before generating print preview.');
-                return;
-              }
-              setBuilderError(null);
-              setIsPrintQuoteOpen(true);
-            }}
-            className={`h-8 px-3 rounded-lg font-semibold flex items-center gap-1.5 transition-colors ${
-              isCustomerSelected && hasItems
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer'
-                : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed opacity-60'
-            }`}
-            type="button"
-          >
-            <span>{t('builder.printPreview')}</span>
-          </button>
-        </div>
       </div>
 
       {/* Workflow Stepper Strip */}
@@ -1837,7 +1786,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               className="h-9 px-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" />
-              <span>Scan Paper / Photo</span>
+              <span>{language === 'hi' ? 'फोटो / शीट स्कैन करें' : 'Scan Paper / Photo'}</span>
             </button>
           </div>
 
@@ -1999,222 +1948,6 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </div>
-
-          {/* Additional / Custom Charges Panel (Transportation, Crane, Scaffolding, Custom line items) */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3.5 mt-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600 border border-amber-200">
-                  <Truck className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900">Additional Charges &amp; Transportation</h3>
-                  <p className="text-[11px] text-slate-500">
-                    Add freight, crane lifting, scaffolding, loading/unloading, or custom line items to this quotation.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {extraCharges.length > 0 && (
-                  <span className="font-mono text-xs font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                    Total Extra: {formatINR(extraChargesTotal)}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleAddExtraCharge('', 0)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  <span>Add Charge</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Presets (Single-toggle presets to prevent accidental duplicates) */}
-            <div className="flex flex-wrap items-center gap-2 py-1">
-              <span className="text-[11px] text-slate-400 font-medium mr-1">Quick presets:</span>
-              {(() => {
-                const hasTransport = extraCharges.some(
-                  (c) => c.label.trim().toLowerCase() === 'transportation & freight'
-                );
-                const hasLoading = extraCharges.some(
-                  (c) => c.label.trim().toLowerCase() === 'loading & unloading charges'
-                );
-                const hasCrane = extraCharges.some(
-                  (c) => c.label.trim().toLowerCase() === 'crane / high-rise hoisting charges'
-                );
-                return (
-                  <>
-                    <button
-                      type="button"
-                      disabled={hasTransport}
-                      onClick={() => handleAddExtraCharge('Transportation & Freight', 1500)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
-                        hasTransport
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
-                          : 'bg-slate-50 hover:bg-amber-50 hover:border-amber-300 border-slate-200 text-slate-700 hover:text-amber-900 cursor-pointer'
-                      }`}
-                    >
-                      <Truck className="w-3 h-3 text-amber-600" />
-                      <span>{hasTransport ? '✓ Transportation Added' : '+ Transportation (₹1,500)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={hasLoading}
-                      onClick={() => handleAddExtraCharge('Loading & Unloading Charges', 800)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
-                        hasLoading
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
-                          : 'bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border-slate-200 text-slate-700 hover:text-blue-900 cursor-pointer'
-                      }`}
-                    >
-                      <Package className="w-3 h-3 text-blue-600" />
-                      <span>{hasLoading ? '✓ Loading Added' : '+ Loading & Unloading (₹800)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={hasCrane}
-                      onClick={() => handleAddExtraCharge('Crane / High-Rise Hoisting Charges', 2500)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
-                        hasCrane
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
-                          : 'bg-slate-50 hover:bg-purple-50 hover:border-purple-300 border-slate-200 text-slate-700 hover:text-purple-900 cursor-pointer'
-                      }`}
-                    >
-                      <ArrowUpCircle className="w-3 h-3 text-purple-600" />
-                      <span>{hasCrane ? '✓ Crane / Hoisting Added' : '+ Crane / Hoisting (₹2,500)'}</span>
-                    </button>
-                  </>
-                );
-              })()}
-              <button
-                type="button"
-                onClick={() => handleAddExtraCharge('', 0)}
-                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <Tag className="w-3 h-3 text-slate-500" />
-                <span>+ Custom Fee</span>
-              </button>
-            </div>
-
-            {/* Added Extra Charges List */}
-            {extraCharges.length > 0 ? (
-              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
-                {extraCharges.map((charge, idx) => {
-                  const labelLower = (charge.label || '').toLowerCase();
-                  const isTransport =
-                    labelLower.includes('transport') ||
-                    labelLower.includes('freight') ||
-                    labelLower.includes('tempo') ||
-                    labelLower.includes('delivery') ||
-                    labelLower.includes('vehicle');
-                  const isLoading =
-                    labelLower.includes('loading') ||
-                    labelLower.includes('unloading') ||
-                    labelLower.includes('handling') ||
-                    labelLower.includes('labor') ||
-                    labelLower.includes('labour');
-                  const isCrane =
-                    labelLower.includes('crane') ||
-                    labelLower.includes('hoist') ||
-                    labelLower.includes('lifting');
-
-                  return (
-                    <div key={charge.id} className="flex items-center gap-2 bg-slate-50/80 p-2 rounded-xl border border-slate-200">
-                      <span className="font-mono text-[11px] font-bold text-slate-400 w-5 text-center">#{idx + 1}</span>
-                      <div className="p-1 rounded-md bg-white border border-slate-200 text-slate-500 shrink-0">
-                        {isTransport ? (
-                          <Truck className="w-3.5 h-3.5 text-amber-600" />
-                        ) : isLoading ? (
-                          <Package className="w-3.5 h-3.5 text-blue-600" />
-                        ) : isCrane ? (
-                          <ArrowUpCircle className="w-3.5 h-3.5 text-purple-600" />
-                        ) : (
-                          <Tag className="w-3.5 h-3.5 text-slate-500" />
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        value={charge.label}
-                        onChange={(e) => handleUpdateExtraCharge(charge.id, 'label', e.target.value)}
-                        placeholder="e.g. Scaffolding, Wall Chipping, Freight..."
-                        className="flex-1 h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      />
-                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 h-8">
-                        <span className="font-mono text-xs text-slate-400">₹</span>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="1"
-                          value={charge.amount || ''}
-                          onChange={(e) => handleUpdateExtraCharge(charge.id, 'amount', e.target.value)}
-                          placeholder="0"
-                          className="w-24 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveExtraCharge(charge.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        title="Remove charge"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-
-                <div className="flex items-center justify-between pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleAddExtraCharge('', 0)}
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
-                  >
-                    <span>Add Another Custom Charge</span>
-                  </button>
-                  <span className="text-[11px] text-slate-400">
-                    Standard 18% GST applies to additional charges.
-                  </span>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          {/* Fixed Quotation Summary & Action Card at the end of Quotation Table (like Invoice) */}
-          <SummaryBar
-            items={items}
-            customerName={customer.name}
-            customer={customer}
-            profile={profile}
-            validUntilDate={currentValidUntil}
-            extraCharges={extraCharges}
-            gstRate={gstRate}
-            billDiscountType={billDiscountType}
-            billDiscountValue={billDiscountValue}
-            onChangeBillDiscount={(t, v) => {
-              setBillDiscountType(t);
-              setBillDiscountValue(v);
-            }}
-            supplyNature={supplyNature}
-            onChangeSupplyNature={setSupplyNature}
-            autoRoundOff={autoRoundOff}
-            onToggleRoundOff={setAutoRoundOff}
-            onToggleWaiveFitting={handleToggleWaiveAllFitting}
-            onSaveQuotation={() =>
-              onSaveQuotation &&
-              onSaveQuotation('draft', currentQuoteDate, currentValidUntil, extraCharges, autoRoundOff, {
-                discountType: billDiscountType,
-                discountValue: billDiscountValue || undefined,
-                supplyNature,
-              })
-            }
-            onSavePdf={() => setIsPrintQuoteOpen(true)}
-            onSendWhatsApp={onSendWhatsApp}
-            onFinalizeInvoice={handleFinalizeFromSummary}
-          />
         </div>
       )}
 
@@ -2403,7 +2136,190 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </div>
           </div>
 
-          {/* Fixed Quotation Summary & Action Card at the end of Quotation Table (like Invoice) */}
+          {/* Additional / Custom Charges Panel (Transportation, Crane, Scaffolding, Custom line items) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600 border border-amber-200">
+                  <Truck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">Additional Charges &amp; Transportation</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Add freight, crane lifting, scaffolding, loading/unloading, or custom line items to this quotation.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {extraCharges.length > 0 && (
+                  <span className="font-mono text-xs font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    Total Extra: {formatINR(extraChargesTotal)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleAddExtraCharge('', 0)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>Add Charge</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Presets (Single-toggle presets to prevent accidental duplicates) */}
+            <div className="flex flex-wrap items-center gap-2 py-1">
+              <span className="text-[11px] text-slate-400 font-medium mr-1">Quick presets:</span>
+              {(() => {
+                const hasTransport = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'transportation & freight'
+                );
+                const hasLoading = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'loading & unloading charges'
+                );
+                const hasCrane = extraCharges.some(
+                  (c) => c.label.trim().toLowerCase() === 'crane / high-rise hoisting charges'
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      disabled={hasTransport}
+                      onClick={() => handleAddExtraCharge('Transportation & Freight', 1500)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasTransport
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-amber-50 hover:border-amber-300 border-slate-200 text-slate-700 hover:text-amber-900 cursor-pointer'
+                      }`}
+                    >
+                      <Truck className="w-3 h-3 text-amber-600" />
+                      <span>{hasTransport ? '✓ Transportation Added' : '+ Transportation (₹1,500)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={hasLoading}
+                      onClick={() => handleAddExtraCharge('Loading & Unloading Charges', 800)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasLoading
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border-slate-200 text-slate-700 hover:text-blue-900 cursor-pointer'
+                      }`}
+                    >
+                      <Package className="w-3 h-3 text-blue-600" />
+                      <span>{hasLoading ? '✓ Loading Added' : '+ Loading & Unloading (₹800)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={hasCrane}
+                      onClick={() => handleAddExtraCharge('Crane / High-Rise Hoisting Charges', 2500)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                        hasCrane
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                          : 'bg-slate-50 hover:bg-purple-50 hover:border-purple-300 border-slate-200 text-slate-700 hover:text-purple-900 cursor-pointer'
+                      }`}
+                    >
+                      <ArrowUpCircle className="w-3 h-3 text-purple-600" />
+                      <span>{hasCrane ? '✓ Crane / Hoisting Added' : '+ Crane / Hoisting (₹2,500)'}</span>
+                    </button>
+                  </>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={() => handleAddExtraCharge('', 0)}
+                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
+              >
+                <Tag className="w-3 h-3 text-slate-500" />
+                <span>+ Custom Fee</span>
+              </button>
+            </div>
+
+            {/* Added Extra Charges List */}
+            {extraCharges.length > 0 ? (
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                {extraCharges.map((charge, idx) => {
+                  const labelLower = (charge.label || '').toLowerCase();
+                  const isTransport =
+                    labelLower.includes('transport') ||
+                    labelLower.includes('freight') ||
+                    labelLower.includes('tempo') ||
+                    labelLower.includes('delivery') ||
+                    labelLower.includes('vehicle');
+                  const isLoading =
+                    labelLower.includes('loading') ||
+                    labelLower.includes('unloading') ||
+                    labelLower.includes('handling') ||
+                    labelLower.includes('labor') ||
+                    labelLower.includes('labour');
+                  const isCrane =
+                    labelLower.includes('crane') ||
+                    labelLower.includes('hoist') ||
+                    labelLower.includes('lifting');
+
+                  return (
+                    <div key={charge.id} className="flex items-center gap-2 bg-slate-50/80 p-2 rounded-xl border border-slate-200">
+                      <span className="font-mono text-[11px] font-bold text-slate-400 w-5 text-center">#{idx + 1}</span>
+                      <div className="p-1 rounded-md bg-white border border-slate-200 text-slate-500 shrink-0">
+                        {isTransport ? (
+                          <Truck className="w-3.5 h-3.5 text-amber-600" />
+                        ) : isLoading ? (
+                          <Package className="w-3.5 h-3.5 text-blue-600" />
+                        ) : isCrane ? (
+                          <ArrowUpCircle className="w-3.5 h-3.5 text-purple-600" />
+                        ) : (
+                          <Tag className="w-3.5 h-3.5 text-slate-500" />
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={charge.label}
+                        onChange={(e) => handleUpdateExtraCharge(charge.id, 'label', e.target.value)}
+                        placeholder="e.g. Scaffolding, Wall Chipping, Freight..."
+                        className="flex-1 h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 h-8">
+                        <span className="font-mono text-xs text-slate-400">₹</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="1"
+                          value={charge.amount || ''}
+                          onChange={(e) => handleUpdateExtraCharge(charge.id, 'amount', e.target.value)}
+                          placeholder="0"
+                          className="w-24 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExtraCharge(charge.id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        title="Remove charge"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleAddExtraCharge('', 0)}
+                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>Add Another Custom Charge</span>
+                  </button>
+                  <span className="text-[11px] text-slate-400">
+                    Standard 18% GST applies to additional charges.
+                  </span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Fixed Quotation Summary & Action Card at the end of Quotation */}
           <SummaryBar
             items={items}
             customerName={customer.name}

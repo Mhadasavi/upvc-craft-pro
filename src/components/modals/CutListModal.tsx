@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QuotationItem, WorkshopCutItem } from '../../types';
 import { generateWorkshopCutList } from '../../utils/calculations';
 import { printDocument, downloadPrintableHtml } from '../../utils/printDocument';
+import { useBodyScrollLock, useRegisterBackDismiss } from '../../utils/backNavigation';
 import { X, Printer, Copy, Check, Scissors, AlertCircle, Download } from 'lucide-react';
 
 interface CutListModalProps {
@@ -19,6 +20,18 @@ export const CutListModal: React.FC<CutListModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+
+  useRegisterBackDismiss(isOpen, onClose);
+  useBodyScrollLock(isOpen);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -123,8 +136,14 @@ export const CutListModal: React.FC<CutListModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs printable-modal-overlay">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90dvh] overflow-hidden flex flex-col printable-modal-container">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-hidden overscroll-contain printable-modal-overlay"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90dvh] overflow-hidden flex flex-col mx-auto printable-modal-container"
+      >
         {/* Header */}
         <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-200 bg-slate-50 no-print">
           <div className="flex items-center gap-3">
@@ -203,7 +222,7 @@ export const CutListModal: React.FC<CutListModalProps> = ({
         </div>
 
         {/* Workshop Table */}
-        <div className="overflow-y-auto flex-1 p-4 printable-sheet">
+        <div className="overflow-y-auto overscroll-contain flex-1 p-4 printable-sheet">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 text-slate-700 font-bold uppercase text-[10.5px] border-y border-slate-300">

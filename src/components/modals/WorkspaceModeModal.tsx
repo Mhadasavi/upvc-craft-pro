@@ -1,6 +1,7 @@
 import React from 'react';
 import { WorkspaceMode } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 import { Zap, Wrench, CheckCircle2, ArrowRight } from 'lucide-react';
 
 interface WorkspaceModeModalProps {
@@ -15,11 +16,12 @@ export const WorkspaceModeModal: React.FC<WorkspaceModeModalProps> = ({
   onSelectMode,
 }) => {
   const { t, language } = useLanguage();
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-in fade-in">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in">
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-2xl w-full overflow-hidden">
         <div className="p-6 bg-slate-900 text-white border-b border-slate-800">
           <div className="text-[11px] font-mono uppercase tracking-wider text-blue-300 font-bold mb-1">

@@ -9,6 +9,7 @@ import {
   isoToDisplayDate,
 } from '../../utils/calculations';
 import { X, FileMinus, FilePlus2, CheckCircle2 } from 'lucide-react';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 
 interface CreateNoteModalProps {
   isOpen: boolean;
@@ -57,6 +58,8 @@ export const CreateNoteModal: React.FC<CreateNoteModalProps> = ({
     setGstRate(invoiceSettings?.defaultGstRate ?? 18);
     setNotes('');
   }, [isOpen, initialType, invoice, invoiceSettings]);
+
+  useBodyScrollLock(isOpen);
 
   if (!isOpen) return null;
 
@@ -127,7 +130,7 @@ export const CreateNoteModal: React.FC<CreateNoteModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs overflow-hidden overscroll-contain">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
         <div className="p-4 sm:px-5 bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">

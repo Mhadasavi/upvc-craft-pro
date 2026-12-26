@@ -7,6 +7,7 @@ import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
 import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
 import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 import {
   X,
   Building,
@@ -61,6 +62,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   gstRate = 18,
 }) => {
   const [isEditing, setIsEditing] = useState(initialEditMode);
+  useBodyScrollLock(isOpen);
   const [activeTab, setActiveTab] = useState<'overview' | 'quotations' | 'invoices'>('overview');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -237,7 +239,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92dvh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="p-4 sm:p-5 bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white flex items-center justify-between">
