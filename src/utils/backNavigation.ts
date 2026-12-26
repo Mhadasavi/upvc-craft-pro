@@ -65,6 +65,41 @@ export function useRegisterBackDismiss(isOpen: boolean, onDismiss: () => void): 
   }, [isOpen]);
 }
 
+let activeScrollLockCount = 0;
+let savedHtmlOverflow = '';
+let savedBodyOverflow = '';
+let savedBodyOverscroll = '';
+
+/**
+ * Reference-counted page scroll lock for open modals/sheets.
+ * Locks both <html> and <body> (preventing mobile/Android swipe-scroll behind backdrops)
+ * and restores prior styles cleanly only when the last open modal closes.
+ */
+export function useBodyScrollLock(isLocked: boolean): void {
+  useEffect(() => {
+    if (!isLocked || typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    if (activeScrollLockCount === 0) {
+      savedHtmlOverflow = html.style.overflow;
+      savedBodyOverflow = body.style.overflow;
+      savedBodyOverscroll = body.style.overscrollBehavior;
+      html.style.overflow = 'hidden';
+      body.style.overflow = 'hidden';
+      body.style.overscrollBehavior = 'contain';
+    }
+    activeScrollLockCount++;
+    return () => {
+      activeScrollLockCount = Math.max(0, activeScrollLockCount - 1);
+      if (activeScrollLockCount === 0) {
+        html.style.overflow = savedHtmlOverflow;
+        body.style.overflow = savedBodyOverflow;
+        body.style.overscrollBehavior = savedBodyOverscroll;
+      }
+    };
+  }, [isLocked]);
+}
+
 /**
  * Pushes a caller tab onto the route back stack for normal non-commit navigation.
  * Navigating to 'dashboard' clears the history stack so Dashboard stays the root hub.

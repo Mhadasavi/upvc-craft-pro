@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { useRegisterBackDismiss } from '../../utils/backNavigation';
+import { useBodyScrollLock, useRegisterBackDismiss } from '../../utils/backNavigation';
 
 interface ModalShellProps {
   isOpen: boolean;
@@ -42,23 +42,15 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   children,
 }) => {
   useRegisterBackDismiss(isOpen, onClose);
+  useBodyScrollLock(isOpen);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = typeof document !== 'undefined' ? document.body.style.overflow : '';
-    if (typeof document !== 'undefined') {
-      document.body.style.overflow = 'hidden';
-    }
+    if (!isOpen || !closeOnEscape) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (closeOnEscape && e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      if (typeof document !== 'undefined') {
-        document.body.style.overflow = prevOverflow;
-      }
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, closeOnEscape, onClose]);
 
   if (!isOpen) return null;

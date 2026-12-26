@@ -37,6 +37,7 @@ import {
   sharePdfDocumentViaWhatsApp,
 } from '../../utils/pdfShare';
 import { isSupabaseConfigured } from '../../utils/supabaseClient';
+import { useBodyScrollLock, useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   X,
   Printer,
@@ -159,18 +160,16 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     }
   }, [isOpen, initialAutoRoundOff]);
 
+  useRegisterBackDismiss(isOpen, onClose);
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
-    if (!isOpen || typeof document === 'undefined') return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;

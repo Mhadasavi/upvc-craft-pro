@@ -16,6 +16,7 @@ import {
 import { resolvePlaceOfSupply } from '../../utils/gstLookup';
 import {
   FileText,
+  Printer,
   MessageSquare,
   ArrowRight,
   Save,
@@ -439,8 +440,8 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
             }`}
             type="button"
           >
-            <FileText className="w-4 h-4 text-slate-600" />
-            <span>Save PDF</span>
+            <Printer className="w-4 h-4 text-slate-600" />
+            <span>Print / Save PDF</span>
           </button>
 
           <button

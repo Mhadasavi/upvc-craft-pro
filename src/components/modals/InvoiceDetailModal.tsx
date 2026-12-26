@@ -49,7 +49,7 @@ import {
 } from '../../utils/pdfShare';
 import { isSupabaseConfigured } from '../../utils/supabaseClient';
 import { ConfirmDialog } from '../common/ConfirmDialog';
-import { useRegisterBackDismiss } from '../../utils/backNavigation';
+import { useBodyScrollLock, useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
   X,
   Printer,
@@ -163,6 +163,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
   const [showMobilePrintOpts, setShowMobilePrintOpts] = useState(false);
 
   useRegisterBackDismiss(showMoreActions, () => setShowMoreActions(false));
+  useBodyScrollLock(isOpen);
 
   // Payment recording states
   const [payAmount, setPayAmount] = useState<number>(invoice.balanceDue);
@@ -773,7 +774,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-y-auto animate-in fade-in printable-modal-overlay"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in printable-modal-overlay"
       onClick={onClose}
     >
       <div

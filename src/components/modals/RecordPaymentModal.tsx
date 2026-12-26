@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { formatINR, getNextReceiptNumber, roundCurrency } from '../../utils/calculations';
 import { ErrorAlert } from '../common/ErrorAlert';
+import { useBodyScrollLock } from '../../utils/backNavigation';
 import {
   buildDocumentFilename,
   generateReceiptVoucherHtml,
@@ -59,6 +60,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   );
 
   const [entryTab, setEntryTab] = useState<'single' | 'multi'>(initialMode);
+  useBodyScrollLock(isOpen);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string>('');
   const [selectedCustomerKey, setSelectedCustomerKey] = useState<string>('');
   const [amount, setAmount] = useState<number>(0);
@@ -297,7 +299,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Modal Header */}
         <div className="bg-slate-900 text-white p-5 flex items-center justify-between border-b border-slate-800">
