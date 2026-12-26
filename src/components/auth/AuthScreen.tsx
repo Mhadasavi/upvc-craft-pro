@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { ErrorAlert } from '../common/ErrorAlert';
 import {
   Building2,
   Lock,
@@ -219,11 +220,8 @@ export const AuthScreen: React.FC = () => {
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold flex flex-col gap-2">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <ErrorAlert message={errorMsg} onDismiss={() => setErrorMsg(null)} />
               {isCloudAuth && errorMsg.toLowerCase().includes('confirm') && email.trim() && (
                 <button
                   type="button"
@@ -236,7 +234,7 @@ export const AuthScreen: React.FC = () => {
                     else if (res.info) setInfoMsg(res.info);
                     setSubmitting(false);
                   }}
-                  className="self-start ml-6 text-[11px] font-bold underline text-red-800 dark:text-red-200 hover:opacity-80 cursor-pointer disabled:opacity-50"
+                  className="self-start ml-2 text-[11px] font-bold underline text-red-800 dark:text-red-200 hover:opacity-80 cursor-pointer disabled:opacity-50"
                 >
                   Resend verification email to {email.trim()}
                 </button>

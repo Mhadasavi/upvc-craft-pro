@@ -102,4 +102,19 @@ test('SQL migrations enforce RLS on all tenant/vault tables and revoke client ac
   assert.match(m5, /subscription_status/);
   assert.match(m5, /CREATE TABLE IF NOT EXISTS public\.subscription_events/);
   assert.match(m5, /REVOKE ALL ON public\.subscription_events FROM PUBLIC, anon, authenticated/);
+
+  const m7 = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/202612260007_customer_mobile_validation_and_dedup.sql'),
+    'utf8'
+  );
+  assert.match(m7, /normalize_indian_mobile/);
+  assert.match(m7, /trg_enforce_indian_mobile_customers/);
+  assert.match(m7, /trg_enforce_indian_mobile_crm_leads/);
+  assert.match(m7, /trg_prevent_exact_duplicate_customer/);
+  assert.match(m7, /ERRCODE = '23514'/);
+  assert.match(m7, /ERRCODE = '23505'/);
+
+  const supabaseSvc = fs.readFileSync(path.join(ROOT, 'src/services/supabaseService.ts'), 'utf8');
+  assert.match(supabaseSvc, /validateIndianMobile\(cust\.mobile\)/);
+  assert.match(supabaseSvc, /validateIndianMobile\(lead\.phone\)/);
 });

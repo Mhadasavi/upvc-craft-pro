@@ -6,6 +6,7 @@ import { LanguageProvider } from '../../src/context/LanguageContext';
 import { Header } from '../../src/components/layout/Header';
 import { Sidebar } from '../../src/components/layout/Sidebar';
 import { QuotationsView } from '../../src/components/views/QuotationsView';
+import { NewQuotationBuilder } from '../../src/components/views/NewQuotationBuilder';
 import { DashboardView } from '../../src/components/views/DashboardView';
 import { AuthProvider } from '../../src/context/AuthContext';
 import { AuthScreen } from '../../src/components/auth/AuthScreen';
@@ -32,6 +33,15 @@ import { ReportsView } from '../../src/components/views/ReportsView';
 import { QuotationTable } from '../../src/components/quotation/QuotationTable';
 import { InvoiceDetailModal } from '../../src/components/modals/InvoiceDetailModal';
 import { ProductCatalogModal } from '../../src/components/modals/ProductCatalogModal';
+import { ConfigurationForm } from '../../src/components/quotation/ConfigurationForm';
+import {
+  extractIndianMobileDigits,
+  sanitizePhoneInput,
+  validateIndianMobile,
+} from '../../src/utils/phoneValidation';
+import { findDuplicateCustomer } from '../../src/utils/customerDedup';
+import { translateErrorMessage } from '../../src/utils/errorTranslator';
+import { ErrorAlert } from '../../src/components/common/ErrorAlert';
 import { ParametricElevation } from '../../src/components/diagram/ParametricElevation';
 import { ConfirmDialog } from '../../src/components/common/ConfirmDialog';
 import {
@@ -122,6 +132,8 @@ test('Sidebar localizes Workshop and Admin labels and exposes mobile drawer quic
   assert.ok(html.includes('300ms cubic-bezier(0.22, 1, 0.36, 1)'));
   assert.ok(html.includes('touch-none'));
   assert.ok(html.includes('overscroll-contain'));
+  assert.equal(html.includes('New Quotation'), false);
+  assert.equal(html.includes('Create Invoice'), false);
   assert.equal(html.includes('Quick Fab Rate Tier 1'), false);
   assert.ok(html.includes('Workshop Pro • Business'));
 });
@@ -652,4 +664,245 @@ test('ProductCatalogModal renders searchable catalog cards with CAD thumbnails, 
   assert.ok(pickerHtml.includes('Custom / Manual Item'));
   assert.ok(pickerHtml.includes('2-Track Sliding Window'));
   assert.equal(pickerHtml.includes('[UPVC-2T-WIN] 2-Track'), false);
+});
+
+test('Indian 10-digit mobile validation accepts +91/0/10-digit numbers and rejects short, long, or non-6-to-9 numbers', () => {
+  assert.equal(sanitizePhoneInput('+91   8802435439'), '8802435439');
+  assert.equal(sanitizePhoneInput('09820144521'), '9820144521');
+  assert.equal(sanitizePhoneInput('98765-abc 43210999'), '9876543210');
+  assert.equal(extractIndianMobileDigits('+91 98765 43210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('09820144521'), '9820144521');
+
+  assert.equal(validateIndianMobile('9876543210').valid, true);
+  assert.equal(validateIndianMobile('+91 98765 43210').valid, true);
+  assert.equal(validateIndianMobile('09820144521').valid, true);
+
+  assert.equal(validateIndianMobile('').valid, false);
+  assert.equal(validateIndianMobile('98765').valid, false);
+  assert.equal(validateIndianMobile('987654321012').valid, false);
+  assert.equal(validateIndianMobile('1234567890').valid, false);
+  assert.equal(validateIndianMobile('98765abcde').valid, false);
+});
+
+test('findDuplicateCustomer allows same name with different mobile, flags shared mobile as soft warning, and blocks exact GSTIN or Name+Mobile duplicates', () => {
+  const sample = INITIAL_CUSTOMERS[0];
+
+  // Same name with different mobile -> allowed (null)
+  const sameNameDifferentMobile = findDuplicateCustomer(INITIAL_CUSTOMERS, {
+    name: sample.name,
+    mobile: '9911223344',
+  });
+  assert.equal(sameNameDifferentMobile, null);
+
+  // Same normalized Name + Mobile -> exact duplicate
+  const exactNameMobile = findDuplicateCustomer(INITIAL_CUSTOMERS, {
+    name: `  ${sample.name.toLowerCase()}  `,
+    mobile: `+91 ${extractIndianMobileDigits(sample.mobile)}`,
+  });
+  assert.ok(exactNameMobile);
+  assert.equal(exactNameMobile?.reason, 'name_and_mobile');
+  assert.equal(exactNameMobile?.isExact, true);
+  assert.equal(exactNameMobile?.customer.id, sample.id);
+
+  // Same 15-char GSTIN -> exact duplicate
+  const customersWithValidGstin = [
+    { ...sample, gstin: '27AABCS1429B1Z5' },
+    ...INITIAL_CUSTOMERS.slice(1),
+  ];
+  const exactGstin = findDuplicateCustomer(customersWithValidGstin, {
+    name: 'Totally Different Name',
+    mobile: '9911223344',
+    gstin: '27aabcs1429b1z5',
+  });
+  assert.ok(exactGstin);
+  assert.equal(exactGstin?.reason, 'gstin');
+  assert.equal(exactGstin?.isExact, true);
+
+  // Same Mobile with different Name -> soft warning (`isExact: false`)
+  const sharedMobile = findDuplicateCustomer(INITIAL_CUSTOMERS, {
+    name: 'Site Contractor Friend',
+    mobile: extractIndianMobileDigits(sample.mobile),
+  });
+  assert.ok(sharedMobile);
+  assert.equal(sharedMobile?.reason, 'mobile');
+  assert.equal(sharedMobile?.isExact, false);
+
+  // Excluding current editing ID ignores self
+  const excludedSelf = findDuplicateCustomer(
+    INITIAL_CUSTOMERS,
+    {
+      name: sample.name,
+      mobile: sample.mobile,
+      gstin: sample.gstin,
+    },
+    sample.id
+  );
+  assert.equal(excludedSelf, null);
+});
+
+test('ErrorAlert and translateErrorMessage render Hindi errors in Hindi mode and expose an EN/HI translate toggle pill', () => {
+  const sampleError = 'Enter a valid 10-digit mobile number (7/10 digits).';
+  assert.equal(
+    translateErrorMessage(sampleError, 'hi'),
+    'सही 10 अंकों का मोबाइल नंबर दर्ज करें (7/10 अंक)।'
+  );
+  assert.equal(translateErrorMessage(sampleError, 'en'), sampleError);
+
+  const enHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(ErrorAlert, { message: sampleError, onDismiss: noop })
+    )
+  );
+  assert.ok(enHtml.includes(sampleError));
+  assert.ok(enHtml.includes('हिंदी'));
+
+  const hiHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(ErrorAlert, { message: sampleError, onDismiss: noop })
+    )
+  );
+  assert.ok(hiHtml.includes('सही 10 अंकों का मोबाइल नंबर दर्ज करें (7/10 अंक)।'));
+  assert.ok(hiHtml.includes('बंद करें'));
+  assert.ok(hiHtml.includes('>EN<'));
+});
+
+test('Quotation Builder ribbon displays Quote No label, stabilizes client width, hides 0 Items on Step 1, and contrasts items badge on Step 2', () => {
+  const step1EmptyHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(NewQuotationBuilder, {
+        quoteNumber: 'UC-26-1',
+        customer: INITIAL_CUSTOMERS[0],
+        allCustomers: INITIAL_CUSTOMERS,
+        items: [],
+        profile: INITIAL_BUSINESS_PROFILE,
+        rateSheet: INITIAL_RATE_SHEET,
+        initialStep: 1,
+        onUpdateCustomer: noop,
+        onAddNewCustomer: noop,
+        onUpdateItems: noop,
+        onSendWhatsApp: noop,
+        onFinalizeInvoice: noop,
+      })
+    )
+  );
+  assert.ok(step1EmptyHtml.includes('Quote No:'));
+  assert.ok(step1EmptyHtml.includes('UC-26-1'));
+  assert.ok(step1EmptyHtml.includes('sm:w-[175px] md:w-[205px]'));
+  assert.equal(step1EmptyHtml.includes('Units)'), false);
+
+  const step2EmptyHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(NewQuotationBuilder, {
+        quoteNumber: 'UC-26-1',
+        customer: INITIAL_CUSTOMERS[0],
+        allCustomers: INITIAL_CUSTOMERS,
+        items: [],
+        profile: INITIAL_BUSINESS_PROFILE,
+        rateSheet: INITIAL_RATE_SHEET,
+        initialStep: 2,
+        onUpdateCustomer: noop,
+        onAddNewCustomer: noop,
+        onUpdateItems: noop,
+        onSendWhatsApp: noop,
+        onFinalizeInvoice: noop,
+      })
+    )
+  );
+  assert.ok(step2EmptyHtml.includes('text-amber-300'));
+  assert.ok(step2EmptyHtml.includes('Items'));
+  assert.ok(step2EmptyHtml.includes('Units)'));
+  assert.ok(step2EmptyHtml.includes('No Product Selected Yet'));
+  assert.equal(step2EmptyHtml.includes('Living Room Balcony (Front)'), false);
+  assert.equal(step2EmptyHtml.includes('Standard Indian extrusion profiles with multi-track and sash variations'), false);
+  assert.equal(step2EmptyHtml.includes('Print Quotation'), false);
+
+  const headerHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(Header, {
+        activeTab: 'new-quotation',
+        quoteNumber: 'UC-26-1',
+        onSearchChange: noop,
+        searchQuery: '',
+        ownerName: 'Admin',
+        ownerRole: 'Owner',
+      })
+    )
+  );
+  assert.ok(headerHtml.includes('Quote No:'));
+});
+
+test('ConfigurationForm keeps Width/Height/Quantity grid before Soot helper and OCR connectivity Hindi error has no Hinglish', () => {
+  const inSootFormHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(ConfigurationForm, {
+        typologyId: '2track-sliding-win',
+        rawWidth: 48,
+        rawHeight: 60,
+        rawWidthSoot: 4,
+        rawHeightSoot: 0,
+        unit: 'in-soot',
+        quantity: 2,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          heavyDutyRollers: true,
+          crescentLock: true,
+          mosquitoMesh: false,
+          siteFitting: true,
+          steelReinforcement: true,
+          georgianBars: false,
+          exhaustFanCutout: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  const qtyIdx = inSootFormHtml.indexOf('cfg-qty-input');
+  const sootHintIdx = inSootFormHtml.indexOf('Indian Soot Scale:');
+  assert.ok(qtyIdx > 0 && sootHintIdx > qtyIdx);
+
+  const ocrEn =
+    'Could not connect to the photo scanning service right now. Please check your internet connection and try again, or tap Add Row below to enter items manually.';
+  const ocrHi = translateErrorMessage(ocrEn, 'hi');
+  assert.equal(ocrHi.includes('असफल:'), false);
+  assert.equal(ocrHi.includes('connect to'), false);
+  assert.ok(ocrHi.includes('फोटो स्कैनिंग सेवा'));
+
+  const ocrRefHi = translateErrorMessage(
+    'Could not connect to the photo scanning service right now (Ref: err-abc123). Please check your internet connection and try again, or tap Add Row below to enter items manually.',
+    'hi'
+  );
+  assert.equal(ocrRefHi.includes('connect to'), false);
+  assert.ok(ocrRefHi.includes('err-abc123'));
+  assert.ok(ocrRefHi.includes('फोटो स्कैनिंग सेवा'));
 });

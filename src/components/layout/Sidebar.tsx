@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import {
   LayoutDashboard,
-  FilePlus,
   Files,
   Users,
   Tags,
@@ -104,7 +103,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     workspaceMode === 'quick'
       ? [
           { id: 'dashboard' as NavTab, label: t('nav.dashboard'), icon: LayoutDashboard },
-          { id: 'new-quotation' as NavTab, label: t('nav.quickQuote'), icon: FilePlus },
           { id: 'customers' as NavTab, label: t('nav.customers'), icon: Users },
           { id: 'invoices' as NavTab, label: t('nav.invoicesSimple'), icon: Receipt },
           { id: 'payments' as NavTab, label: t('nav.payments'), icon: Wallet },
@@ -112,8 +110,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ]
       : [
           { id: 'dashboard' as NavTab, label: t('nav.dashboard'), icon: LayoutDashboard },
-          { id: 'new-quotation' as NavTab, label: t('nav.newQuotation'), icon: FilePlus },
-          { id: 'create-invoice' as NavTab, label: t('nav.createInvoice'), icon: Receipt },
           { id: 'quotations' as NavTab, label: t('nav.quotations'), icon: Files },
           { id: 'invoices' as NavTab, label: t('nav.invoices'), icon: CreditCard },
           { id: 'workshop' as NavTab, label: t('nav.workshop'), icon: Wrench },
@@ -213,18 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 {!isCollapsed && <span className="truncate">{item.label}</span>}
 
-                {/* Badge for Create Invoice & Admin */}
-                {item.id === 'create-invoice' && (
-                  <>
-                    {!isCollapsed ? (
-                      <span className="ml-auto font-mono text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.2 rounded font-bold shrink-0">
-                        TAX
-                      </span>
-                    ) : (
-                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    )}
-                  </>
-                )}
+                {/* Badge for feature tiers & Admin */}
                 {item.id === 'workshop' && !canAccessFeature(subscriptionTier, 'workshop_optimizer') && !isCollapsed && (
                   <span className="ml-auto font-mono text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0">
                     PRO

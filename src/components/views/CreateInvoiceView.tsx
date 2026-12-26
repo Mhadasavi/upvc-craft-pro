@@ -27,6 +27,10 @@ import {
 import { INITIAL_RATE_SHEET } from '../../data/initialData';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ProductCatalogModal } from '../modals/ProductCatalogModal';
+import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
+import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { useLanguage } from '../../context/LanguageContext';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import {
@@ -291,7 +295,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   const [customerName, setCustomerName] = useState(initialInvoice?.customer.name || '');
   const [companyName, setCompanyName] = useState(initialInvoice?.customer.companyName || '');
-  const [customerMobile, setCustomerMobile] = useState(initialInvoice?.customer.mobile || '');
+  const [customerMobile, setCustomerMobile] = useState(
+    sanitizePhoneInput(initialInvoice?.customer.mobile || '')
+  );
   const [customerAddress, setCustomerAddress] = useState(initialInvoice?.customer.address || '');
   const [customerCity, setCustomerCity] = useState(initialInvoice?.customer.city || '');
   const [customerState, setCustomerState] = useState(() => {
@@ -320,6 +326,23 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const [shippingState, setShippingState] = useState<string>(initialInvoice?.customer.shippingState || '');
   const [shippingPinCode, setShippingPinCode] = useState<string>(initialInvoice?.customer.shippingPinCode || '');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(initialInvoice?.customer.id || '');
+  const [allowSharedMobileSave, setAllowSharedMobileSave] = useState(false);
+
+  const duplicateCustomerMatch = React.useMemo(
+    () =>
+      !isEditMode && !selectedCustomerId
+        ? findDuplicateCustomer(customers, {
+            name: customerName,
+            mobile: customerMobile,
+            gstin: gstinInput,
+          })
+        : null,
+    [isEditMode, selectedCustomerId, customers, customerName, customerMobile, gstinInput]
+  );
+
+  React.useEffect(() => {
+    setAllowSharedMobileSave(false);
+  }, [customerName, customerMobile, gstinInput, selectedCustomerId]);
   const [isSezWithoutTax, setIsSezWithoutTax] = useState<boolean>(Boolean(initialInvoice?.isSezWithoutTax));
   const [lutNumber, setLutNumber] = useState<string>(
     initialInvoice?.lutNumber || initialInvoice?.customer.sezLutNumber || ''
@@ -561,7 +584,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       setCustomerAddress(details.address);
       setCustomerCity(details.city);
       setCustomerState(details.state);
-      setCustomerMobile(details.mobile);
+      setCustomerMobile(sanitizePhoneInput(details.mobile));
       if (sameAsBilling) {
         setShippingAddress(details.address);
         setShippingCity(details.city);
@@ -580,6 +603,50 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     }
   };
 
+  const applyExistingCustomer = (c: Customer) => {
+    setSelectedCustomerId(c.id);
+    setCustomerName(c.name);
+    setCompanyName(c.companyName || '');
+    setCustomerMobile(sanitizePhoneInput(c.mobile));
+    setCustomerAddress(c.address);
+    setCustomerCity(c.city || '');
+    const defaultSite = c.deliverySites?.find((s) => s.isDefault) || c.deliverySites?.[0];
+    if (defaultSite) {
+      setSameAsBilling(false);
+      setShippingAddress(defaultSite.address);
+      setShippingCity(defaultSite.city);
+      setShippingState(defaultSite.state || c.shippingState || c.state || '');
+      setShippingPinCode(defaultSite.pinCode || c.shippingPinCode || '');
+      if (defaultSite.gstin) setShipToGstin(defaultSite.gstin);
+    } else {
+      if (c.shippingAddress) setShippingAddress(c.shippingAddress);
+      if (c.shippingCity) setShippingCity(c.shippingCity);
+      setShippingState(c.shippingState || c.state || '');
+      setShippingPinCode(c.shippingPinCode || '');
+      setSameAsBilling(c.sameAsBilling !== false);
+    }
+    if (c.sezLutNumber) setLutNumber(c.sezLutNumber);
+    setPlaceOfSupply('');
+    if (c.customerType) {
+      setCustomerTypeInput(c.customerType);
+    } else if (c.gstin && c.gstin.trim().length === 15) {
+      setCustomerTypeInput('registered');
+    } else {
+      setCustomerTypeInput('unregistered');
+    }
+    if (c.gstin) {
+      handleGstChange(c.gstin, true);
+      setCustomerState(c.shippingState || parseGstinStructure(c.gstin)?.stateName || '');
+    } else {
+      setGstinInput('');
+      setGstStructure(null);
+      setGstVerifiedMessage(null);
+      setCustomerState(c.shippingState || '');
+    }
+    setAllowSharedMobileSave(false);
+    setFormError(null);
+  };
+
   // Import from existing Quotation
   const handleSelectQuotation = (qId: string) => {
     setSelectedQuoteId(qId);
@@ -587,9 +654,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
     const quote = quotations.find((q) => q.id === qId || q.quoteNumber === qId);
     if (quote) {
+      setSelectedCustomerId(quote.customer.id);
       setCustomerName(quote.customer.name);
       setCompanyName(quote.customer.companyName || '');
-      setCustomerMobile(quote.customer.mobile);
+      setCustomerMobile(sanitizePhoneInput(quote.customer.mobile));
       setCustomerAddress(quote.customer.address);
       setCustomerCity(quote.customer.city);
       const isSame =
@@ -961,7 +1029,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   const existingPaidAmount = initialInvoice ? roundCurrency(initialInvoice.advanceReceived) : 0;
   const effectivePaidAmount = isEditMode ? existingPaidAmount : advanceAmount;
   const balanceDue = Math.max(0, roundCurrency(grandTotal - effectivePaidAmount));
-  const isCustomerReady = customerName.trim().length > 0 && customerMobile.trim().length > 0;
+  const isMobileValid = validateIndianMobile(customerMobile).valid;
+  const isCustomerReady = customerName.trim().length > 0 && isMobileValid;
   const hasItems = invoiceItems.length > 0;
   const cleanEway = eWayBillNumber.trim();
   const isEwayFormatInvalid = Boolean(cleanEway && !isValidEWayBillNumber(cleanEway));
@@ -1105,9 +1174,25 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       setFormError('Please enter the customer / buyer name.');
       return;
     }
-    if (!customerMobile.trim()) {
-      setFormError('Please enter a valid mobile number for the customer.');
+    const mobileCheck = validateIndianMobile(customerMobile);
+    if (!mobileCheck.valid) {
+      setFormError(mobileCheck.error || 'Please enter a valid 10-digit mobile number for the customer.');
       return;
+    }
+    if (!isEditMode && !selectedCustomerId) {
+      const dupMatch = findDuplicateCustomer(customers, {
+        name: customerName,
+        mobile: mobileCheck.digits,
+        gstin: gstinInput,
+      });
+      if (dupMatch?.isExact) {
+        setFormError(`${dupMatch.message} Click "Use Existing Customer" in Step 1 instead of creating a duplicate.`);
+        return;
+      }
+      if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+        setFormError('This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway" in Step 1.');
+        return;
+      }
     }
     if (invoiceItems.length === 0) {
       setFormError('Please add at least one line item before creating the invoice.');
@@ -1172,7 +1257,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
       id: selectedCustomerId || initialInvoice?.customer.id || `cust-${Date.now()}`,
       name: customerName,
       companyName: companyName || undefined,
-      mobile: customerMobile,
+      mobile: mobileCheck.digits,
       address: customerAddress,
       city: customerCity,
       state: customerState || undefined,
@@ -1756,16 +1841,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
           </div>
 
           {formError && (
-            <div className="p-3 bg-red-50 rounded-xl border border-red-300 text-red-800 text-xs font-semibold flex items-center justify-between gap-2">
-              <span>⚠️ {formError}</span>
-              <button
-                type="button"
-                onClick={() => setFormError(null)}
-                className="text-red-600 hover:text-red-900 font-bold text-xs cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
+            <ErrorAlert message={formError} onDismiss={() => setFormError(null)} />
           )}
         </div>
       </div>
@@ -1840,53 +1916,16 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   </label>
                   <select
                     className="w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600"
+                    value={selectedCustomerId}
                     onChange={(e) => {
                       const custId = e.target.value;
-                      if (!custId) return;
-                      const c = customers.find((x) => x.id === custId);
-                      if (c) {
-                        setSelectedCustomerId(c.id);
-                        setCustomerName(c.name);
-                        setCompanyName(c.companyName || '');
-                        setCustomerMobile(c.mobile);
-                        setCustomerAddress(c.address);
-                        setCustomerCity(c.city || '');
-                        const defaultSite = c.deliverySites?.find((s) => s.isDefault) || c.deliverySites?.[0];
-                        if (defaultSite) {
-                          setSameAsBilling(false);
-                          setShippingAddress(defaultSite.address);
-                          setShippingCity(defaultSite.city);
-                          setShippingState(defaultSite.state || c.shippingState || c.state || '');
-                          setShippingPinCode(defaultSite.pinCode || c.shippingPinCode || '');
-                          if (defaultSite.gstin) setShipToGstin(defaultSite.gstin);
-                        } else {
-                          if (c.shippingAddress) setShippingAddress(c.shippingAddress);
-                          if (c.shippingCity) setShippingCity(c.shippingCity);
-                          setShippingState(c.shippingState || c.state || '');
-                          setShippingPinCode(c.shippingPinCode || '');
-                          setSameAsBilling(c.sameAsBilling !== false);
-                        }
-                        if (c.sezLutNumber) setLutNumber(c.sezLutNumber);
-                        setPlaceOfSupply('');
-                        if (c.customerType) {
-                          setCustomerTypeInput(c.customerType);
-                        } else if (c.gstin && c.gstin.trim().length === 15) {
-                          setCustomerTypeInput('registered');
-                        } else {
-                          setCustomerTypeInput('unregistered');
-                        }
-                        if (c.gstin) {
-                          handleGstChange(c.gstin, true);
-                          setCustomerState(c.shippingState || parseGstinStructure(c.gstin)?.stateName || '');
-                        } else {
-                          setGstinInput('');
-                          setGstStructure(null);
-                          setGstVerifiedMessage(null);
-                          setCustomerState(c.shippingState || '');
-                        }
+                      if (!custId) {
+                        setSelectedCustomerId('');
+                        return;
                       }
+                      const c = customers.find((x) => x.id === custId);
+                      if (c) applyExistingCustomer(c);
                     }}
-                    defaultValue=""
                   >
                     <option value="">-- Select Existing Customer to Auto-Fill --</option>
                     {customers.map((c) => (
@@ -2013,6 +2052,17 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   </div>
                 )}
 
+                <DuplicateCustomerAlert
+                  match={duplicateCustomerMatch}
+                  useExistingLabel="Use Existing Customer"
+                  onUseExisting={(existing) => applyExistingCustomer(existing)}
+                  sharedMobileConfirmed={allowSharedMobileSave}
+                  onConfirmSharedMobile={() => {
+                    setAllowSharedMobileSave(true);
+                    setFormError(null);
+                  }}
+                />
+
                 {/* Buyer Fields Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-slate-100">
                   <div>
@@ -2043,13 +2093,35 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     <label className="font-bold text-slate-700 block mb-1">
                       Mobile Number <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      type="text"
-                      placeholder="+91 98XXXXXXXX"
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
-                      value={customerMobile}
-                      onChange={(e) => setCustomerMobile(e.target.value)}
-                    />
+                    {(() => {
+                      const liveCheck = validateIndianMobile(customerMobile);
+                      const showInvalid = Boolean(customerMobile.trim() && !liveCheck.valid);
+                      return (
+                        <>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-2.5 font-mono text-[11px] font-bold text-slate-400 select-none pointer-events-none">
+                              +91
+                            </span>
+                            <input
+                              type="tel"
+                              inputMode="numeric"
+                              maxLength={16}
+                              placeholder="98XXXXXXXX"
+                              className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 focus:outline-none focus:ring-2 bg-white ${
+                                showInvalid
+                                  ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                                  : 'border-slate-300 focus:ring-blue-600'
+                              }`}
+                              value={customerMobile}
+                              onChange={(e) => setCustomerMobile(sanitizePhoneInput(e.target.value))}
+                            />
+                          </div>
+                          {showInvalid && (
+                            <ErrorAlert variant="inline" message={liveCheck.error} />
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div className="sm:col-span-3">

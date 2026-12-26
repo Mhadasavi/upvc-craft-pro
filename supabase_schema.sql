@@ -747,6 +747,63 @@ DROP POLICY IF EXISTS "Tenant isolation crm_leads" ON public.crm_leads;
 CREATE POLICY "Tenant isolation crm_leads" ON public.crm_leads FOR ALL
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
+-- Enforce normalized 10-digit Indian mobile numbers (6-9 followed by 9 digits) at DB write boundaries
+CREATE OR REPLACE FUNCTION public.normalize_indian_mobile(raw_input TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  digits TEXT;
+BEGIN
+  digits := regexp_replace(COALESCE(raw_input, ''), '[^0-9]', '', 'g');
+  IF length(digits) = 12 AND left(digits, 2) = '91' THEN
+    digits := substring(digits FROM 3 FOR 10);
+  ELSIF length(digits) = 11 AND left(digits, 1) = '0' THEN
+    digits := substring(digits FROM 2 FOR 10);
+  END IF;
+  RETURN digits;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.trg_enforce_indian_mobile()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  cleaned TEXT;
+BEGIN
+  IF TG_TABLE_NAME = 'customers' THEN
+    cleaned := public.normalize_indian_mobile(NEW.mobile);
+    IF cleaned !~ '^[6-9][0-9]{9}$' THEN
+      RAISE EXCEPTION 'Invalid Indian mobile number: %. Must be 10 digits starting with 6-9.', COALESCE(NEW.mobile, '')
+        USING ERRCODE = '23514';
+    END IF;
+    NEW.mobile := cleaned;
+  ELSIF TG_TABLE_NAME = 'crm_leads' THEN
+    cleaned := public.normalize_indian_mobile(NEW.phone);
+    IF cleaned !~ '^[6-9][0-9]{9}$' THEN
+      RAISE EXCEPTION 'Invalid Indian mobile number: %. Must be 10 digits starting with 6-9.', COALESCE(NEW.phone, '')
+        USING ERRCODE = '23514';
+    END IF;
+    NEW.phone := cleaned;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_enforce_indian_mobile_customers ON public.customers;
+CREATE TRIGGER trg_enforce_indian_mobile_customers
+  BEFORE INSERT OR UPDATE OF mobile ON public.customers
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_enforce_indian_mobile();
+
+DROP TRIGGER IF EXISTS trg_enforce_indian_mobile_crm_leads ON public.crm_leads;
+CREATE TRIGGER trg_enforce_indian_mobile_crm_leads
+  BEFORE INSERT OR UPDATE OF phone ON public.crm_leads
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_enforce_indian_mobile();
+
 -- 16. SaaS Subscription Tiers & Razorpay Webhook Events (Sprint 4)
 CREATE TABLE IF NOT EXISTS public.subscription_events (
   id TEXT PRIMARY KEY,

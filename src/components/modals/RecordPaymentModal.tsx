@@ -10,6 +10,7 @@ import {
   PaymentRecord,
 } from '../../types';
 import { formatINR, getNextReceiptNumber, roundCurrency } from '../../utils/calculations';
+import { ErrorAlert } from '../common/ErrorAlert';
 import {
   buildDocumentFilename,
   generateReceiptVoucherHtml,
@@ -365,12 +366,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-3.5 overflow-y-auto text-xs">
-            {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-red-700 font-medium">
-                <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
-                <span>{error}</span>
-              </div>
-            )}
+            {error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
 
             {entryTab === 'single' ? (
               <>

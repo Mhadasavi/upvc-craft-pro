@@ -14,6 +14,7 @@ import { buildDocumentFilename, generateQuotationPrintHtml, printDocument } from
 import { isSupabaseConfigured } from '../../utils/supabaseClient';
 import { ElevationDiagram } from '../../utils/elevationSvg';
 import { SignaturePadCanvas } from '../quotation/SignaturePadCanvas';
+import { ErrorAlert } from '../common/ErrorAlert';
 import { QuotationSitePhoto } from '../../types';
 import {
   CheckCircle2,
@@ -408,10 +409,7 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({ token, onExitP
 
         <div className="p-4 sm:p-6 space-y-6 text-xs">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
+            <ErrorAlert message={errorMsg} onDismiss={() => setErrorMsg(null)} />
           )}
 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap justify-between gap-4">

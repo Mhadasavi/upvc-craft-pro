@@ -159,6 +159,20 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     }
   }, [isOpen, initialAutoRoundOff]);
 
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0);
@@ -399,8 +413,14 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs printable-modal-overlay">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96dvh] overflow-hidden flex flex-col printable-modal-container">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-hidden overscroll-contain printable-modal-overlay"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96dvh] overflow-hidden flex flex-col mx-auto printable-modal-container"
+      >
         {/* Top Controls Bar (Hidden on print) */}
         <div className="p-3 sm:px-5 sm:py-3.5 border-b border-slate-200 bg-slate-100 flex flex-col gap-2.5 shrink-0 no-print">
           {/* Main Action Bar */}
@@ -616,7 +636,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
         </div>
 
         {/* Printable Paper Viewport */}
-        <div className="overflow-y-auto flex-1 p-6 sm:p-10 bg-white text-slate-900 printable-sheet">
+        <div className="overflow-y-auto overscroll-contain flex-1 p-6 sm:p-10 bg-white text-slate-900 printable-sheet">
           {/* ==================== 1. WORKSHOP FABRICATION SLIP VIEW ==================== */}
           {selectedTemplate === 'workshop' && (
             <div className="space-y-6">

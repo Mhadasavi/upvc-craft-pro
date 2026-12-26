@@ -10,6 +10,7 @@ import {
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import { canViewCostAndMargins } from '../../core/tenancy';
+import { ErrorAlert } from '../common/ErrorAlert';
 import {
   calculateAreaSqFt,
   fromInches,
@@ -31,7 +32,7 @@ import {
 } from 'lucide-react';
 
 interface ConfigurationFormProps {
-  typologyId: ProductTypologyId;
+  typologyId: ProductTypologyId | '';
   rawWidth: number;
   rawHeight: number;
   rawWidthSoot?: number;
@@ -131,6 +132,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const hMm = inchesToMm(heightInInches);
 
   // Typology properties to conditionally render standard options
+  const hasSelectedProduct = Boolean(typologyId);
   const isSliding = typologyId.includes('sliding');
   const isOpenable =
     typologyId.includes('casement') ||
@@ -139,6 +141,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     typologyId === 'top-hung-vent';
   const isVent = typologyId.includes('louver') || typologyId.includes('vent');
   const isDoor = typologyId.includes('door');
+  const hasAnyDimensionInput = rawWidth > 0 || rawHeight > 0 || rawWidthSoot > 0 || rawHeightSoot > 0 || quantity > 0;
+  const isReadyToSubmit = hasSelectedProduct && widthInInches > 0 && heightInInches > 0 && quantity > 0;
 
   const handleUnitChange = (newUnit: MeasurementUnit) => {
     if (newUnit === unit) return;
@@ -305,30 +309,25 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           </div>
         </div>
 
-        {unit === 'in-soot' && (
-          <div className="text-[11px] text-blue-800 bg-blue-50/70 border border-blue-200/70 rounded-lg px-2.5 py-1.5 font-medium">
-            Indian Soot Scale: <strong>1 Inch = 8 Soot</strong> (1 Soot = 3.175 mm). Example: 48&quot; + 4 Soot = 48.5&quot; (1231.9 mm).
-          </div>
-        )}
-
-        {/* Width, Height & Quantity Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        {/* Width, Height & Quantity Grid — fixed 3 equal columns regardless of unit */}
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 items-end">
           {/* Width Input */}
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="cfg-width-input" className="font-bold text-slate-800">Width (W)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{wMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
-              <div className="grid grid-cols-2 gap-1.5">
-                <div className="relative flex items-center">
+              <div className="grid grid-cols-2 gap-1.5 min-w-0">
+                <div className="relative flex items-center min-w-0">
                   <input
                     id="cfg-width-input"
-                    className="w-full h-11 sm:h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
                     step="1"
                     min="0"
+                    placeholder="0"
                     aria-label="Width Inches"
                     value={rawWidth || ''}
                     onChange={(e) => onUpdateWidth(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -337,16 +336,17 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     in
                   </span>
                 </div>
-                <div className="relative flex items-center">
+                <div className="relative flex items-center min-w-0">
                   <input
-                    className="w-full h-11 sm:h-10 pl-2.5 pr-9 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-8 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
                     step="1"
                     min="0"
                     max={SOOT_PER_INCH - 1}
+                    placeholder="0"
                     aria-label="Width Soot"
-                    value={rawWidthSoot}
+                    value={rawWidthSoot || ''}
                     onChange={(e) =>
                       onUpdateWidthSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
                     }
@@ -357,14 +357,15 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="relative flex items-center">
+              <div className="relative flex items-center min-w-0">
                 <input
                   id="cfg-width-input"
-                  className="w-full h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  className="w-full min-w-0 h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                   type="number"
                   inputMode="decimal"
                   step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
                   min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                  placeholder="0"
                   value={rawWidth || ''}
                   onChange={(e) => onUpdateWidth(parseFloat(e.target.value) || 0)}
                 />
@@ -376,21 +377,22 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           </div>
 
           {/* Height Input */}
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="cfg-height-input" className="font-bold text-slate-800">Height (H)</label>
               <span className="font-mono text-[11px] text-slate-500 font-medium">{hMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
-              <div className="grid grid-cols-2 gap-1.5">
-                <div className="relative flex items-center">
+              <div className="grid grid-cols-2 gap-1.5 min-w-0">
+                <div className="relative flex items-center min-w-0">
                   <input
                     id="cfg-height-input"
-                    className="w-full h-11 sm:h-10 pl-2.5 pr-7 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
                     step="1"
                     min="0"
+                    placeholder="0"
                     aria-label="Height Inches"
                     value={rawHeight || ''}
                     onChange={(e) => onUpdateHeight(Math.max(0, parseFloat(e.target.value) || 0))}
@@ -399,16 +401,17 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                     in
                   </span>
                 </div>
-                <div className="relative flex items-center">
+                <div className="relative flex items-center min-w-0">
                   <input
-                    className="w-full h-11 sm:h-10 pl-2.5 pr-9 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-8 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                     type="number"
                     inputMode="decimal"
                     step="1"
                     min="0"
                     max={SOOT_PER_INCH - 1}
+                    placeholder="0"
                     aria-label="Height Soot"
-                    value={rawHeightSoot}
+                    value={rawHeightSoot || ''}
                     onChange={(e) =>
                       onUpdateHeightSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
                     }
@@ -419,14 +422,15 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="relative flex items-center">
+              <div className="relative flex items-center min-w-0">
                 <input
                   id="cfg-height-input"
-                  className="w-full h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  className="w-full min-w-0 h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
                   type="number"
                   inputMode="decimal"
                   step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
                   min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                  placeholder="0"
                   value={rawHeight || ''}
                   onChange={(e) => onUpdateHeight(parseFloat(e.target.value) || 0)}
                 />
@@ -438,12 +442,12 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           </div>
 
           {/* Quantity Stepper */}
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1 min-w-0">
             <label htmlFor="cfg-qty-input" className="text-xs font-bold text-slate-800">Quantity</label>
-            <div className="flex items-center h-11 sm:h-10 bg-white rounded-lg border border-slate-300 shadow-2xs overflow-hidden">
+            <div className="flex items-center h-11 sm:h-10 bg-white rounded-lg border border-slate-300 shadow-2xs overflow-hidden min-w-0">
               <button
-                onClick={() => onUpdateQuantity(Math.max(1, quantity - 1))}
-                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+                onClick={() => onUpdateQuantity(Math.max(0, (quantity || 0) - 1))}
+                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
                 type="button"
                 aria-label="Decrease quantity"
               >
@@ -451,16 +455,17 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               </button>
               <input
                 id="cfg-qty-input"
-                className="w-full text-center font-mono text-sm font-bold text-slate-900 bg-transparent focus:outline-none"
+                className="w-full min-w-0 text-center font-mono text-sm font-bold text-slate-900 bg-transparent focus:outline-none"
                 type="number"
                 inputMode="decimal"
-                min="1"
-                value={quantity}
-                onChange={(e) => onUpdateQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                min="0"
+                placeholder="0"
+                value={quantity || ''}
+                onChange={(e) => onUpdateQuantity(Math.max(0, parseInt(e.target.value, 10) || 0))}
               />
               <button
-                onClick={() => onUpdateQuantity(quantity + 1)}
-                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer"
+                onClick={() => onUpdateQuantity((quantity || 0) + 1)}
+                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
                 type="button"
                 aria-label="Increase quantity"
               >
@@ -482,6 +487,12 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
             Batch Total: {totalArea.toFixed(1)} sq.ft
           </span>
         </div>
+
+        {unit === 'in-soot' && (
+          <div className="text-[11px] text-blue-800 bg-blue-50/70 border border-blue-200/70 rounded-lg px-2.5 py-1.5 font-medium">
+            Indian Soot Scale: <strong>1 Inch = 8 Soot</strong> (1 Soot = 3.175 mm). Example: 48&quot; + 4 Soot = 48.5&quot; (1231.9 mm).
+          </div>
+        )}
       </div>
 
       {/* STANDARD CONFIGURATION OPTIONS (RELEVANT TO SELECTED PRODUCT ONLY) */}
@@ -852,18 +863,23 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           />
         </div>
 
-        {/* Validation Error if dimensions <= 0 */}
-        {(widthInInches <= 0 || heightInInches <= 0 || !quantity || quantity <= 0) && (
-          <span className="text-[11px] text-red-600 font-semibold bg-red-50 p-2 rounded-lg border border-red-200">
-            ⚠️ Width, Height, and Quantity must be positive numbers greater than 0.
-          </span>
-        )}
+        {/* Guidance or Validation Error */}
+        {!hasSelectedProduct ? (
+          <div className="text-[11px] text-slate-600 font-medium bg-slate-50 p-2 rounded-lg border border-slate-200">
+            Select a product above, then enter Width, Height, and Quantity to add it.
+          </div>
+        ) : hasAnyDimensionInput && (widthInInches <= 0 || heightInInches <= 0 || !quantity || quantity <= 0) ? (
+          <ErrorAlert
+            variant="inline"
+            message="Width, Height, and Quantity must be positive numbers greater than 0."
+          />
+        ) : null}
 
         <button
           onClick={onSubmitItem}
-          disabled={widthInInches <= 0 || heightInInches <= 0 || !quantity || quantity <= 0}
+          disabled={!isReadyToSubmit}
           className={`h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
-            widthInInches > 0 && heightInInches > 0 && quantity > 0
+            isReadyToSubmit
               ? 'bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.99] shadow-md shadow-blue-500/20 cursor-pointer'
               : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
           }`}

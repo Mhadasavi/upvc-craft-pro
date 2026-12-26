@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { computeQuotationTotals } from '../utils/calculations';
 import { sanitizeAppSettingsForStorage } from '../utils/storage';
+import { validateIndianMobile } from '../utils/phoneValidation';
 import {
   AdminUserAccount,
   AppSettings,
@@ -78,6 +79,11 @@ export async function dbFetchCustomers(userId: string, orgId?: string): Promise<
 
 export async function dbSaveCustomer(userId: string, cust: Customer): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId || !cust.id) return false;
+  const mobileCheck = validateIndianMobile(cust.mobile);
+  if (!mobileCheck.valid) {
+    console.warn('[Supabase] Refused to save customer: invalid 10-digit Indian mobile number.');
+    return false;
+  }
   try {
     const metadata = {
       ...(cust.state ? { state: cust.state } : {}),
@@ -97,7 +103,7 @@ export async function dbSaveCustomer(userId: string, cust: Customer): Promise<bo
       user_id: userId,
       name: cust.name,
       company_name: cust.companyName || null,
-      mobile: cust.mobile,
+      mobile: mobileCheck.digits,
       email: cust.email || null,
       address: cust.address,
       city: cust.city,
@@ -2156,12 +2162,17 @@ export async function dbFetchLeads(userId: string, orgId?: string): Promise<CrmL
 
 export async function dbSaveLead(userId: string, lead: CrmLead): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase || !userId || !lead.id) return false;
+  const phoneCheck = validateIndianMobile(lead.phone);
+  if (!phoneCheck.valid) {
+    console.warn('[Supabase] Refused to save CRM lead: invalid 10-digit Indian mobile number.');
+    return false;
+  }
   try {
     const { error } = await supabase.from('crm_leads').upsert({
       id: lead.id,
       user_id: userId,
       customer_name: lead.customerName,
-      phone: lead.phone,
+      phone: phoneCheck.digits,
       site_area: lead.siteArea || '',
       estimated_sq_ft: Number(lead.estimatedSqFt) || 0,
       stage: lead.stage,
