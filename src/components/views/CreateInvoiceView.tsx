@@ -29,6 +29,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { ProductCatalogModal } from '../modals/ProductCatalogModal';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { focusInvalidField } from '../../utils/formFocus';
 import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
 import { useLanguage } from '../../context/LanguageContext';
@@ -195,13 +196,17 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     }
   }, [currentStep]);
 
-  useRegisterBackDismiss(stepHistory.length > 0, () => {
-    const prev = stepHistory[stepHistory.length - 1];
-    if (!prev) return;
-    isPoppingStepRef.current = true;
-    setStepHistory((h) => h.slice(0, -1));
-    setCurrentStep(prev);
-  });
+  useRegisterBackDismiss(
+    stepHistory.length > 0,
+    () => {
+      const prev = stepHistory[stepHistory.length - 1];
+      if (!prev) return;
+      isPoppingStepRef.current = true;
+      setStepHistory((h) => h.slice(0, -1));
+      setCurrentStep(prev);
+    },
+    { blocksDrawerSwipe: false }
+  );
 
   // Invoice Header
   const [invoiceNumber, setInvoiceNumber] = useState<string>(
@@ -420,6 +425,71 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
   // Validation Error State
   const [formError, setFormError] = useState<string | null>(null);
+  const [formErrorLocation, setFormErrorLocation] = useState<
+    'stepper' | 'step1-cta' | 'step2-footer' | 'step3-actions'
+  >('stepper');
+  const [step1Attempted, setStep1Attempted] = useState(false);
+
+  const buyerNameInputRef = useRef<HTMLInputElement>(null);
+  const buyerMobileInputRef = useRef<HTMLInputElement>(null);
+  const advanceInputRef = useRef<HTMLInputElement>(null);
+  const vehicleNoInputRef = useRef<HTMLInputElement>(null);
+  const ewayNoInputRef = useRef<HTMLInputElement>(null);
+  const irnInputRef = useRef<HTMLInputElement>(null);
+
+  const reportFormError = (
+    message: string,
+    location: 'stepper' | 'step1-cta' | 'step2-footer' | 'step3-actions' = 'stepper'
+  ) => {
+    setFormError(message);
+    setFormErrorLocation(location);
+  };
+
+  const clearFormError = () => {
+    setFormError(null);
+  };
+
+  const handleAttemptStep2 = (location: 'stepper' | 'step1-cta') => {
+    setStep1Attempted(true);
+    if (!customerName.trim()) {
+      reportFormError('Please enter the customer / buyer name.', location);
+      focusInvalidField(buyerNameInputRef);
+      return;
+    }
+    const mobileCheck = validateIndianMobile(customerMobile);
+    if (!mobileCheck.valid) {
+      reportFormError(
+        mobileCheck.error || 'Please enter a valid 10-digit mobile number for the customer.',
+        location
+      );
+      focusInvalidField(buyerMobileInputRef);
+      return;
+    }
+    if (!isEditMode && !selectedCustomerId) {
+      const dupMatch = findDuplicateCustomer(customers, {
+        name: customerName,
+        mobile: mobileCheck.digits,
+        gstin: gstinInput,
+      });
+      if (dupMatch?.isExact) {
+        reportFormError(
+          `${dupMatch.message} Click "Use Existing Customer" in Step 1 instead of creating a duplicate.`,
+          location
+        );
+        return;
+      }
+      if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
+        reportFormError(
+          'This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway" in Step 1.',
+          location
+        );
+        return;
+      }
+    }
+    clearFormError();
+    setStep1Attempted(false);
+    setCurrentStep(2);
+  };
 
   const handleAddExtraCharge = (label: string, amount: number) => {
     const cleanLabel = label.trim();
@@ -1167,16 +1237,24 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
   // Submit and create/update invoice (as Draft or Official Issued Document)
   const handleGenerateInvoice = (saveAsDraft = false) => {
     if (editLockStatus.locked) {
-      setFormError(editLockStatus.reason || 'This issued invoice is locked by CA Audit Policy.');
+      reportFormError(
+        editLockStatus.reason || 'This issued invoice is locked by CA Audit Policy.',
+        'step3-actions'
+      );
       return;
     }
     if (!customerName.trim()) {
-      setFormError('Please enter the customer / buyer name.');
+      setStep1Attempted(true);
+      reportFormError('Please enter the customer / buyer name.', 'step3-actions');
       return;
     }
     const mobileCheck = validateIndianMobile(customerMobile);
     if (!mobileCheck.valid) {
-      setFormError(mobileCheck.error || 'Please enter a valid 10-digit mobile number for the customer.');
+      setStep1Attempted(true);
+      reportFormError(
+        mobileCheck.error || 'Please enter a valid 10-digit mobile number for the customer.',
+        'step3-actions'
+      );
       return;
     }
     if (!isEditMode && !selectedCustomerId) {
@@ -1186,31 +1264,40 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
         gstin: gstinInput,
       });
       if (dupMatch?.isExact) {
-        setFormError(`${dupMatch.message} Click "Use Existing Customer" in Step 1 instead of creating a duplicate.`);
+        reportFormError(
+          `${dupMatch.message} Click "Use Existing Customer" in Step 1 instead of creating a duplicate.`,
+          'step3-actions'
+        );
         return;
       }
       if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
-        setFormError('This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway" in Step 1.');
+        reportFormError(
+          'This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway" in Step 1.',
+          'step3-actions'
+        );
         return;
       }
     }
     if (invoiceItems.length === 0) {
-      setFormError('Please add at least one line item before creating the invoice.');
+      reportFormError('Please add at least one line item before creating the invoice.', 'step3-actions');
       return;
     }
     if (!saveAsDraft && requiresEwayAndVehicle && !vehicleNumber.trim()) {
       const msg = 'Vehicle No. is required for invoices above ₹50,000 (GST E-Way Bill rules).';
-      setFormError(msg);
+      reportFormError(msg, 'step3-actions');
+      focusInvalidField(vehicleNoInputRef);
       return;
     }
     if (!saveAsDraft && requiresEwayAndVehicle && !cleanEway) {
       const msg = 'E-Way Bill No. is required for invoices above ₹50,000 (CGST Rule 138).';
-      setFormError(msg);
+      reportFormError(msg, 'step3-actions');
+      focusInvalidField(ewayNoInputRef);
       return;
     }
     if (cleanEway && !isValidEWayBillNumber(cleanEway)) {
       const msg = 'E-Way Bill No. must be an exact 12-digit number (e.g. 181000012345).';
-      setFormError(msg);
+      reportFormError(msg, 'step3-actions');
+      focusInvalidField(ewayNoInputRef);
       return;
     }
     if (
@@ -1221,14 +1308,19 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
     ) {
       const msg =
         'Strict E-Invoicing Policy is active: Enter the 64-character IRP IRN before finalizing this B2B/SEZ/Export Tax Invoice (or save as Draft).';
-      setFormError(msg);
+      reportFormError(msg, 'step3-actions');
+      focusInvalidField(irnInputRef);
       return;
     }
     if (!isEditMode && advanceAmount > grandTotal) {
-      setFormError(`Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`);
+      reportFormError(
+        `Advance payment received (₹${advanceAmount.toLocaleString('en-IN')}) cannot exceed the total invoice amount (₹${grandTotal.toLocaleString('en-IN')}).`,
+        'step3-actions'
+      );
+      focusInvalidField(advanceInputRef);
       return;
     }
-    setFormError(null);
+    clearFormError();
 
     // Save to persistent custom registry if GST number provided
     if (gstinInput && gstinInput.trim().length >= 10) {
@@ -1693,10 +1785,14 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               disabled={!canAccessStep2}
               onClick={() => {
                 if (!canAccessStep2) {
-                  setFormError('Please enter customer name & mobile (or select a client/quote) in Step 1 first.');
+                  setStep1Attempted(true);
+                  reportFormError(
+                    'Please enter customer name & mobile (or select a client/quote) in Step 1 first.',
+                    'stepper'
+                  );
                   return;
                 }
-                setFormError(null);
+                clearFormError();
                 setCurrentStep(2);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1773,14 +1869,15 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               disabled={!canAccessStep3}
               onClick={() => {
                 if (!isCustomerReady) {
-                  setFormError('Please complete buyer details in Step 1 first.');
+                  setStep1Attempted(true);
+                  reportFormError('Please complete buyer details in Step 1 first.', 'stepper');
                   return;
                 }
                 if (!hasItems) {
-                  setFormError('Please add at least one line item in Step 2 first.');
+                  reportFormError('Please add at least one line item in Step 2 first.', 'stepper');
                   return;
                 }
-                setFormError(null);
+                clearFormError();
                 setCurrentStep(3);
               }}
               className={`text-left relative p-3.5 rounded-xl flex items-center justify-between transition-all ${
@@ -1840,8 +1937,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             </button>
           </div>
 
-          {formError && (
-            <ErrorAlert message={formError} onDismiss={() => setFormError(null)} />
+          {formError && formErrorLocation === 'stepper' && (
+            <ErrorAlert message={formError} onDismiss={clearFormError} />
           )}
         </div>
       </div>
@@ -1865,18 +1962,11 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => {
-                if (!canAccessStep2) {
-                  setFormError('Please enter Contact Person Name and Mobile Number (or select a client/quotation) first.');
-                  return;
-                }
-                setFormError(null);
-                setCurrentStep(2);
-              }}
+              onClick={() => handleAttemptStep2('stepper')}
               className={`h-10 px-5 rounded-xl font-bold text-xs flex items-center gap-2 transition-all shadow-sm ${
                 canAccessStep2
                   ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
-                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                  : 'bg-slate-200 text-slate-600 hover:bg-slate-300 cursor-pointer'
               }`}
             >
               <span>Proceed to Step 2: Items &amp; Freight</span>
@@ -2081,12 +2171,23 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       Contact Person Name <span className="text-red-500">*</span>
                     </label>
                     <input
+                      ref={buyerNameInputRef}
                       type="text"
                       placeholder="Full customer name"
-                      className="w-full h-9 px-3 rounded-lg border border-slate-300 font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 bg-white"
+                      className={`w-full h-9 px-3 rounded-lg border font-medium text-slate-900 focus:outline-none focus:ring-2 bg-white ${
+                        step1Attempted && !customerName.trim()
+                          ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                          : 'border-slate-300 focus:ring-blue-600'
+                      }`}
                       value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
+                      onChange={(e) => {
+                        setCustomerName(e.target.value);
+                        if (e.target.value.trim()) clearFormError();
+                      }}
                     />
+                    {step1Attempted && !customerName.trim() && (
+                      <ErrorAlert variant="inline" message="Please enter the customer / buyer name." />
+                    )}
                   </div>
 
                   <div>
@@ -2095,7 +2196,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     </label>
                     {(() => {
                       const liveCheck = validateIndianMobile(customerMobile);
-                      const showInvalid = Boolean(customerMobile.trim() && !liveCheck.valid);
+                      const showInvalid = Boolean(
+                        (customerMobile.trim() || step1Attempted) && !liveCheck.valid
+                      );
                       return (
                         <>
                           <div className="relative flex items-center">
@@ -2103,6 +2206,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                               +91
                             </span>
                             <input
+                              ref={buyerMobileInputRef}
                               type="tel"
                               inputMode="numeric"
                               maxLength={16}
@@ -2113,7 +2217,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                                   : 'border-slate-300 focus:ring-blue-600'
                               }`}
                               value={customerMobile}
-                              onChange={(e) => setCustomerMobile(sanitizePhoneInput(e.target.value))}
+                              onChange={(e) => {
+                                setCustomerMobile(sanitizePhoneInput(e.target.value));
+                                clearFormError();
+                              }}
                             />
                           </div>
                           {showInvalid && (
@@ -2547,6 +2654,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
               {/* Step 1 Continue CTA Card */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3">
+                {formError && formErrorLocation === 'step1-cta' && (
+                  <ErrorAlert message={formError} onDismiss={clearFormError} />
+                )}
                 {canAccessStep2 ? (
                   <>
                     <div className="flex items-center gap-2 text-emerald-700 text-xs font-bold">
@@ -2555,7 +2665,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setCurrentStep(2)}
+                      onClick={() => handleAttemptStep2('step1-cta')}
                       className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
                     >
                       <span>Proceed to Step 2: Items &amp; Freight</span>
@@ -2569,8 +2679,8 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                     </p>
                     <button
                       type="button"
-                      disabled
-                      className="w-full h-11 rounded-xl bg-slate-200 text-slate-400 font-bold text-sm flex items-center justify-center gap-2 cursor-not-allowed"
+                      onClick={() => handleAttemptStep2('step1-cta')}
+                      className="w-full h-11 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-600 font-bold text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors"
                     >
                       <Lock className="w-4 h-4" />
                       <span>Enter Buyer Name &amp; Mobile First</span>
@@ -3257,16 +3367,16 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (!hasItems) {
-                    setFormError('Please add at least one line item before proceeding to Step 3.');
+                    reportFormError('Please add at least one line item before proceeding to Step 3.', 'step2-footer');
                     return;
                   }
-                  setFormError(null);
+                  clearFormError();
                   setCurrentStep(3);
                 }}
                 className={`h-11 px-6 rounded-xl font-bold text-sm flex items-center gap-2 shadow-md transition-all ${
                   hasItems
                     ? 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
-                    : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                    : 'bg-slate-200 text-slate-500 cursor-pointer'
                 }`}
               >
                 <span>Proceed to Step 3: GST Review &amp; Issue Bill</span>
@@ -3274,6 +3384,9 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
               </button>
             </div>
           </div>
+          {formError && formErrorLocation === 'step2-footer' && (
+            <ErrorAlert message={formError} onDismiss={clearFormError} />
+          )}
         </div>
       )}
 
@@ -3465,6 +3578,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   <p className="text-[11px] text-slate-600">{eInvoiceCheck.reason}</p>
 
                   <input
+                    ref={irnInputRef}
                     type="text"
                     placeholder="64-character IRP Invoice Reference Number (IRN) — leave blank until generated on IRP"
                     className="w-full h-8 px-2.5 rounded-lg border border-slate-300 font-mono text-[11px] uppercase bg-white text-slate-900"
@@ -3732,6 +3846,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       <div>
                         <label className="text-[11px] font-bold text-slate-700 block mb-0.5">Advance Amount (₹)</label>
                         <input
+                          ref={advanceInputRef}
                           type="number"
                           inputMode="decimal"
                           min="0"
@@ -3796,6 +3911,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                           Vehicle No. {requiresEwayAndVehicle && <span className="text-red-600">*</span>}
                         </label>
                         <input
+                          ref={vehicleNoInputRef}
                           type="text"
                           placeholder="e.g. UP16 AB 1234"
                           className="w-full h-9 px-2.5 rounded-lg border border-amber-400 font-mono text-xs font-bold uppercase text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
@@ -3808,6 +3924,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                           E-Way Bill No. {requiresEwayAndVehicle && <span className="text-red-600">*</span>}
                         </label>
                         <input
+                          ref={ewayNoInputRef}
                           type="text"
                           inputMode="numeric"
                           maxLength={12}
@@ -3867,6 +3984,10 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                       </div>
                     )}
                   </div>
+                )}
+
+                {formError && formErrorLocation === 'step3-actions' && (
+                  <ErrorAlert message={formError} onDismiss={clearFormError} />
                 )}
 
                 {/* Final Action CTA: Save Draft + Issue Official Invoice */}

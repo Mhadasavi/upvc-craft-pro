@@ -14,9 +14,12 @@ import {
   InvoiceRateBreakupRow,
   InvoiceTaxSnapshot,
   MeasurementUnit,
+  OpeningDirection,
   PricingMode,
   QuotationItem,
   RateSheetItem,
+  SashPanelType,
+  SashSlideDirection,
   TaxCategory,
   TaxPricingMode,
   TaxpayerScheme,
@@ -1694,4 +1697,143 @@ export function buildIndustryRatePresets(industryType?: IndustryType): RateSheet
     ];
   }
   return [];
+}
+
+/**
+ * Valid sash/panel counts supported for a given sliding track count:
+ * - 2 Tracks: 2 to 4 sashes
+ * - 3 Tracks: 3 to 6 sashes
+ * - 4 Tracks: 4 to 8 sashes
+ */
+export function getSlidingPanelRange(trackCount: number): { min: number; max: number } {
+  if (trackCount >= 4) return { min: 4, max: 8 };
+  if (trackCount === 3) return { min: 3, max: 6 };
+  return { min: 2, max: 4 };
+}
+
+export function clampSlidingPanelCount(trackCount: number, panelCount: number): number {
+  const { min, max } = getSlidingPanelRange(trackCount);
+  const numeric = Number.isFinite(panelCount) ? Math.round(panelCount) : min;
+  return Math.min(max, Math.max(min, numeric));
+}
+
+export function buildDefaultSashTypes(
+  panelCount: number,
+  typologyId: string,
+  hasMesh: boolean,
+  openingDirection?: OpeningDirection
+): SashPanelType[] {
+  const count = Math.max(1, Math.round(panelCount || 2));
+  const includesMesh = hasMesh || typologyId.includes('3track');
+  return Array.from({ length: count }).map((_, idx) => {
+    if (includesMesh && idx === count - 1) return 'mesh';
+    const isActive =
+      openingDirection === 'slide-right'
+        ? idx === 0
+        : idx === 1 || idx === count - 1;
+    return isActive ? 'glass' : 'fixed';
+  });
+}
+
+export function resolveSashTypes(
+  panelCount: number,
+  typologyId: string,
+  hasMesh: boolean,
+  openingDirection?: OpeningDirection,
+  explicitSashTypes?: SashPanelType[]
+): SashPanelType[] {
+  const count = Math.max(1, Math.round(panelCount || 2));
+  const defaults = buildDefaultSashTypes(count, typologyId, hasMesh, openingDirection);
+  if (!explicitSashTypes || explicitSashTypes.length === 0) return defaults;
+  return Array.from({ length: count }).map((_, idx) => {
+    const chosen = explicitSashTypes[idx];
+    return chosen === 'glass' || chosen === 'mesh' || chosen === 'fixed' ? chosen : defaults[idx];
+  });
+}
+
+export function formatSashMixLabel(sashTypes?: SashPanelType[]): string | null {
+  if (!sashTypes || sashTypes.length === 0) return null;
+  let glass = 0;
+  let mesh = 0;
+  let fixed = 0;
+  for (const t of sashTypes) {
+    if (t === 'mesh') mesh++;
+    else if (t === 'fixed') fixed++;
+    else glass++;
+  }
+  const parts: string[] = [];
+  if (glass > 0) parts.push(`${glass} Glass`);
+  if (fixed > 0) parts.push(`${fixed} Fixed`);
+  if (mesh > 0) parts.push(`${mesh} Mesh`);
+  return parts.join(' + ');
+}
+
+export function formatPanelSummaryLine(sashTypes?: SashPanelType[]): string {
+  if (!sashTypes || sashTypes.length === 0) return '0 panels';
+  let glass = 0;
+  let fixed = 0;
+  let mesh = 0;
+  for (const t of sashTypes) {
+    if (t === 'mesh') mesh++;
+    else if (t === 'fixed') fixed++;
+    else glass++;
+  }
+  const parts: string[] = [];
+  if (glass > 0) parts.push(`${glass} glass`);
+  if (fixed > 0) parts.push(`${fixed} fixed`);
+  if (mesh > 0) parts.push(`${mesh} mesh`);
+  const total = sashTypes.length;
+  return `${total} ${total === 1 ? 'panel' : 'panels'}: ${parts.join(', ')}`;
+}
+
+export function buildDefaultSashDirections(
+  panelCount: number,
+  openingDirection?: OpeningDirection
+): SashSlideDirection[] {
+  const count = Math.max(1, Math.round(panelCount || 2));
+  if (openingDirection === 'slide-right') {
+    return Array.from({ length: count }, () => 'right');
+  }
+  if (openingDirection === 'slide-bi') {
+    const leftCount = Math.floor(count / 2);
+    const hasCenterOdd = count % 2 === 1;
+    return Array.from({ length: count }, (_, idx) => {
+      if (idx < leftCount) return 'left';
+      if (hasCenterOdd && idx === leftCount) return 'bi';
+      return 'right';
+    });
+  }
+  return Array.from({ length: count }, () => 'left');
+}
+
+export function resolveSashDirections(
+  panelCount: number,
+  openingDirection?: OpeningDirection,
+  explicitDirections?: SashSlideDirection[]
+): SashSlideDirection[] {
+  const count = Math.max(1, Math.round(panelCount || 2));
+  const defaults = buildDefaultSashDirections(count, openingDirection);
+  if (!explicitDirections || explicitDirections.length === 0) return defaults;
+  return Array.from({ length: count }, (_, idx) => {
+    const dir = explicitDirections[idx];
+    return dir === 'left' || dir === 'right' || dir === 'bi' ? dir : defaults[idx];
+  });
+}
+
+export function formatItemPanelConfigBadge(
+  item: Pick<QuotationItem, 'typologyId' | 'trackCount' | 'panelCount' | 'sashTypes'>
+): string | null {
+  if (item.typologyId === 'casement-openable-win') {
+    const panels = item.panelCount || 1;
+    return panels >= 2 ? `${panels} Panels (Double)` : '1 Panel (Single)';
+  }
+  if (item.typologyId.includes('sliding') && item.typologyId !== 'combination-win') {
+    const mix = formatSashMixLabel(item.sashTypes);
+    const tracks = item.trackCount || 2;
+    const panels = item.panelCount || tracks;
+    if (mix || panels !== tracks) {
+      return `${tracks}T • ${panels}S${mix ? ` (${mix})` : ''}`;
+    }
+  }
+  return null;
 }

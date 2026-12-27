@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Customer, CustomerSiteAddress, CustomerType } from '../../types';
 import { CustomerSitesEditor } from '../common/CustomerSitesEditor';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { focusInvalidField } from '../../utils/formFocus';
 import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
 import { useBodyScrollLock } from '../../utils/backNavigation';
@@ -180,16 +181,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
     setTab('new');
   };
 
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const [formSubmitted, setFormSubmitted] = useState(false);
+
   const handleSubmitNew = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormSubmitted(true);
     setFormError(null);
     if (!name.trim()) {
       setFormError('Please enter customer name.');
+      focusInvalidField(nameInputRef);
       return;
     }
     const mobileCheck = validateIndianMobile(mobile);
     if (!mobileCheck.valid) {
       setFormError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      focusInvalidField(mobileInputRef);
       return;
     }
 
@@ -206,6 +214,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
       setFormError('Another customer already uses this mobile number. Select them or click "Save Separate Record Anyway" below.');
       return;
     }
+    setFormSubmitted(false);
 
     const trimmedCompany = companyName.trim() || undefined;
     const trimmedGst = gstin.trim().toUpperCase() || undefined;
@@ -514,25 +523,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
           )}
 
           {tab === 'new' && (
-            <form onSubmit={handleSubmitNew} className="space-y-3.5 text-xs">
-              {formError && (
-                <ErrorAlert message={formError} onDismiss={() => setFormError(null)} />
-              )}
-              <DuplicateCustomerAlert
-                match={duplicateMatch}
-                useExistingLabel="Select Existing Customer"
-                onUseExisting={(existing) => {
-                  setEditingCustomerId(null);
-                  setFormError(null);
-                  onSelectCustomer(existing);
-                  onClose();
-                }}
-                sharedMobileConfirmed={allowSharedMobileSave}
-                onConfirmSharedMobile={() => {
-                  setAllowSharedMobileSave(true);
-                  setFormError(null);
-                }}
-              />
+            <form noValidate onSubmit={handleSubmitNew} className="space-y-3.5 text-xs">
               {/* GSTIN Input Card */}
               <div className="p-3.5 bg-blue-50/80 rounded-xl border-2 border-blue-300 flex flex-col gap-2.5">
                 <div className="flex items-center justify-between">
@@ -634,13 +625,23 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">Contact Person / Proprietor Name *</label>
                   <input
+                    ref={nameInputRef}
                     type="text"
-                    required
                     placeholder="e.g. Sunil Sharma / Amit Jain"
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className={`w-full h-9 px-3 rounded-lg border font-medium text-slate-900 focus:outline-none focus:ring-2 ${
+                      formSubmitted && !name.trim()
+                        ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                        : 'border-slate-300 focus:ring-blue-600'
+                    }`}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (e.target.value.trim()) setFormError(null);
+                    }}
                   />
+                  {formSubmitted && !name.trim() && (
+                    <ErrorAlert variant="inline" message="Please enter customer name." />
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -648,7 +649,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                     <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
                     {(() => {
                       const liveCheck = validateIndianMobile(mobile);
-                      const showInvalid = Boolean(mobile.trim() && !liveCheck.valid);
+                      const showInvalid = Boolean((mobile.trim() || formSubmitted) && !liveCheck.valid);
                       return (
                         <>
                           <div className="relative flex items-center">
@@ -656,10 +657,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                               +91
                             </span>
                             <input
+                              ref={mobileInputRef}
                               type="tel"
                               inputMode="numeric"
                               maxLength={16}
-                              required
                               placeholder="9811000000"
                               className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-slate-900 focus:outline-none focus:ring-2 ${
                                 showInvalid
@@ -667,7 +668,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                   : 'border-slate-300 focus:ring-blue-600'
                               }`}
                               value={mobile}
-                              onChange={(e) => setMobile(sanitizePhoneInput(e.target.value))}
+                              onChange={(e) => {
+                                setMobile(sanitizePhoneInput(e.target.value));
+                                setFormError(null);
+                              }}
                             />
                           </div>
                           {showInvalid && (
@@ -824,6 +828,27 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                   </div>
                 )}
               </div>
+
+              <DuplicateCustomerAlert
+                match={duplicateMatch}
+                useExistingLabel="Select Existing Customer"
+                onUseExisting={(existing) => {
+                  setEditingCustomerId(null);
+                  setFormSubmitted(false);
+                  setFormError(null);
+                  onSelectCustomer(existing);
+                  onClose();
+                }}
+                sharedMobileConfirmed={allowSharedMobileSave}
+                onConfirmSharedMobile={() => {
+                  setAllowSharedMobileSave(true);
+                  setFormError(null);
+                }}
+              />
+
+              {formError && (
+                <ErrorAlert message={formError} onDismiss={() => setFormError(null)} />
+              )}
 
               <div className="pt-2 flex items-center gap-2">
                 {editingCustomerId && (

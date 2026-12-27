@@ -408,6 +408,20 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.date-input-no-icon::-webkit-calendar-picker-indicator {
+  display: none;
+  -webkit-appearance: none;
+}
+
 /* Print Styles for official UPVC Quotation / Invoice printing */
 #applet-print-container {
   display: none;

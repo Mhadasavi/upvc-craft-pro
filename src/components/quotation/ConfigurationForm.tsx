@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ItemAccessories,
   MeasurementUnit,
@@ -7,15 +7,22 @@ import {
   ProductTypologyId,
   ProfileBrandOption,
   ProfileFoilColor,
+  SashPanelType,
+  SashSlideDirection,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
 import { canViewCostAndMargins } from '../../core/tenancy';
 import { ErrorAlert } from '../common/ErrorAlert';
 import {
+  buildDefaultSashTypes,
   calculateAreaSqFt,
+  formatPanelSummaryLine,
   fromInches,
+  getSlidingPanelRange,
   inchesToInchesAndSoot,
   inchesToMm,
+  resolveSashDirections,
+  resolveSashTypes,
   SOOT_PER_INCH,
   toInches,
 } from '../../utils/calculations';
@@ -24,6 +31,7 @@ import {
   Plus,
   Minus,
   Check,
+  Lock,
   SlidersHorizontal,
   MapPin,
   Sparkles,
@@ -49,6 +57,10 @@ interface ConfigurationFormProps {
   fittingRatePerSqFt?: number;
   trackCount: number;
   panelCount: number;
+  sashTypes?: SashPanelType[];
+  sashDirections?: SashSlideDirection[];
+  selectedPanelIndex?: number | null;
+  onSelectPanel?: (index: number) => void;
   openingDirection: OpeningDirection;
   isEditing: boolean;
   initialAdvancedMode?: boolean;
@@ -67,9 +79,24 @@ interface ConfigurationFormProps {
   onUpdateFittingRate?: (rate: number) => void;
   onUpdateTrackCount: (count: number) => void;
   onUpdatePanelCount: (count: number) => void;
+  onUpdateSashTypes?: (sashTypes: SashPanelType[]) => void;
+  onUpdateSashDirections?: (sashDirections: SashSlideDirection[]) => void;
   onUpdateOpeningDirection: (dir: OpeningDirection) => void;
   onSubmitItem: () => void;
 }
+
+const MEASUREMENT_UNIT_OPTIONS: {
+  id: MeasurementUnit;
+  label: string;
+  accessibleName: string;
+}[] = [
+  { id: 'in', label: 'Inches', accessibleName: 'Inches (in)' },
+  { id: 'in-soot', label: 'In + Soot', accessibleName: 'Inches + Soot' },
+  { id: 'soot', label: 'Soot', accessibleName: 'Soot (1/8 in)' },
+  { id: 'mm', label: 'mm', accessibleName: 'Millimeters (mm)' },
+  { id: 'cm', label: 'cm', accessibleName: 'Centimeters (cm)' },
+  { id: 'ft', label: 'Feet', accessibleName: 'Feet (ft)' },
+];
 
 export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   typologyId,
@@ -89,6 +116,10 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   fittingRatePerSqFt = 40,
   trackCount,
   panelCount,
+  sashTypes,
+  sashDirections,
+  selectedPanelIndex,
+  onSelectPanel,
   openingDirection,
   isEditing,
   initialAdvancedMode = false,
@@ -107,6 +138,8 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   onUpdateFittingRate,
   onUpdateTrackCount,
   onUpdatePanelCount,
+  onUpdateSashTypes,
+  onUpdateSashDirections,
   onUpdateOpeningDirection,
   onSubmitItem,
 }) => {
@@ -115,6 +148,31 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const [showAddBrandForm, setShowAddBrandForm] = useState(false);
   const [quickBrandName, setQuickBrandName] = useState('');
   const [quickBrandFoil, setQuickBrandFoil] = useState<ProfileFoilColor>('white');
+  const [internalSelectedPanelIndex, setInternalSelectedPanelIndex] = useState<number>(0);
+  const unitBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  const activePanelIndex =
+    selectedPanelIndex !== undefined && selectedPanelIndex !== null
+      ? selectedPanelIndex
+      : internalSelectedPanelIndex;
+  const handleSelectPanelIndex = (idx: number) => {
+    setInternalSelectedPanelIndex(idx);
+    onSelectPanel?.(idx);
+  };
+
+  const handleUnitKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (index + 1) % MEASUREMENT_UNIT_OPTIONS.length;
+    else if (e.key === 'ArrowLeft')
+      nextIdx = (index - 1 + MEASUREMENT_UNIT_OPTIONS.length) % MEASUREMENT_UNIT_OPTIONS.length;
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') nextIdx = (index + 3) % MEASUREMENT_UNIT_OPTIONS.length;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const targetOpt = MEASUREMENT_UNIT_OPTIONS[nextIdx];
+      handleUnitChange(targetOpt.id);
+      unitBtnRefs.current[nextIdx]?.focus();
+    }
+  };
 
   const showCostRates = canViewCostAndMargins(orgRole);
 
@@ -140,6 +198,10 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
     typologyId.includes('french') ||
     typologyId === 'top-hung-vent';
   const isVent = typologyId.includes('louver') || typologyId.includes('vent');
+  const isCombination = typologyId === 'combination-win';
+  const isBifold = typologyId === 'folding-bifold-door' || typologyId.includes('bifold');
+  const isFixed = typologyId === 'fixed-glazed-win' || typologyId === 'fixed-glass-partition';
+  const isCustomProduct = typologyId === 'custom-upvc-product';
   const isDoor = typologyId.includes('door');
   const hasAnyDimensionInput = rawWidth > 0 || rawHeight > 0 || rawWidthSoot > 0 || rawHeightSoot > 0 || quantity > 0;
   const isReadyToSubmit = hasSelectedProduct && widthInInches > 0 && heightInInches > 0 && quantity > 0;
@@ -211,11 +273,18 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         </div>
 
         {/* Mode Toggle Switch (Simple Mode vs Advanced Mode) */}
-        <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold">
+        <div
+          className={`inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-xs font-semibold ${
+            !hasSelectedProduct ? 'opacity-50' : ''
+          }`}
+        >
           <button
             type="button"
+            disabled={!hasSelectedProduct}
             onClick={() => setIsAdvancedMode(false)}
             className={`px-3 py-1 rounded transition-all flex items-center gap-1.5 ${
+              !hasSelectedProduct ? 'cursor-not-allowed' : 'cursor-pointer'
+            } ${
               !isAdvancedMode
                 ? 'bg-white text-blue-700 font-bold shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -226,8 +295,11 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           </button>
           <button
             type="button"
+            disabled={!hasSelectedProduct}
             onClick={() => setIsAdvancedMode(true)}
             className={`px-3 py-1 rounded transition-all flex items-center gap-1.5 ${
+              !hasSelectedProduct ? 'cursor-not-allowed' : 'cursor-pointer'
+            } ${
               isAdvancedMode
                 ? 'bg-blue-600 text-white font-bold shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -239,8 +311,13 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         </div>
       </div>
 
-      {/* Mode Notification / Context Banner */}
-      {!isAdvancedMode ? (
+      {/* Mode Notification / Locked Product Prompt */}
+      {!hasSelectedProduct ? (
+        <div className="p-2.5 px-3 bg-amber-50/80 dark:bg-amber-950/30 rounded-lg border border-amber-200/80 dark:border-amber-800/60 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 font-medium">
+          <Lock className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+          <span>Select a UPVC window or door typology above to unlock dimensions and configuration.</span>
+        </div>
+      ) : !isAdvancedMode ? (
         <div className="p-2.5 px-3 bg-emerald-50/70 rounded-lg border border-emerald-200/60 flex items-center justify-between text-xs text-emerald-900">
           <span className="flex items-center gap-1.5">
             <Check className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -274,38 +351,69 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         </div>
       )}
 
+      <fieldset
+        disabled={!hasSelectedProduct}
+        aria-disabled={!hasSelectedProduct}
+        className={`min-w-0 border-0 p-0 m-0 flex flex-col gap-4 ${
+          !hasSelectedProduct ? 'opacity-50 pointer-events-none select-none' : ''
+        }`}
+      >
+
       {/* CORE FIELDS (Always Visible in Simple & Advanced Modes) */}
       <div className="bg-slate-50/90 p-3.5 rounded-xl border border-slate-200/70 flex flex-col gap-3">
-        {/* Unit Toggle Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold text-slate-800 tracking-wide flex items-center gap-1.5">
-            <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 18h18M7 6v12M17 6v12" />
-            </svg>
-            Measurement Unit
-          </span>
-          <div className="grid grid-cols-3 sm:inline-flex rounded-lg bg-white p-0.5 border border-slate-200 text-xs font-semibold shadow-2xs w-full sm:w-auto">
-            {(
-              [
-                { id: 'in', label: 'Inches (in)' },
-                { id: 'in-soot', label: 'In + Soot' },
-                { id: 'soot', label: 'Soot' },
-                { id: 'mm', label: 'mm' },
-                { id: 'cm', label: 'cm' },
-                { id: 'ft', label: 'Feet (ft)' },
-              ] as { id: MeasurementUnit; label: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => handleUnitChange(opt.id)}
-                className={`px-2 py-1 rounded transition-all whitespace-nowrap cursor-pointer ${
-                  unit === opt.id ? 'bg-blue-600 text-white font-bold shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                }`}
-                type="button"
+        {/* Unified Two-Row 3-Column Segmented Control */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 max-w-[440px]">
+            <span
+              id="cfg-measurement-unit-label"
+              className="text-xs font-bold text-slate-800 tracking-wide flex items-center gap-1.5"
+            >
+              <svg
+                className="w-4 h-4 text-blue-600 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
               >
-                {opt.label}
-              </button>
-            ))}
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 18h18M7 6v12M17 6v12" />
+              </svg>
+              <span>Measurement Unit</span>
+            </span>
+            <span className="text-[11px] font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md">
+              {MEASUREMENT_UNIT_OPTIONS.find((o) => o.id === unit)?.accessibleName || unit}
+            </span>
+          </div>
+
+          <div
+            role="group"
+            aria-labelledby="cfg-measurement-unit-label"
+            className="grid grid-cols-3 gap-[3px] w-full max-w-[440px] p-[5px] rounded-[14px] bg-slate-200/80 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700"
+          >
+            {MEASUREMENT_UNIT_OPTIONS.map((opt, idx) => {
+              const isSelected = unit === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  ref={(el) => {
+                    unitBtnRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  title={opt.accessibleName}
+                  aria-pressed={isSelected}
+                  onClick={() => handleUnitChange(opt.id)}
+                  onKeyDown={(e) => handleUnitKeyDown(e, idx)}
+                  className={`min-h-[44px] sm:min-h-[42px] px-1.5 py-2 rounded-[10px] text-[13.5px] sm:text-[13px] leading-none flex items-center justify-center gap-1 transition-colors whitespace-nowrap select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 ${
+                    isSelected
+                      ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                      : 'bg-white/95 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 font-medium hover:bg-white dark:hover:bg-slate-700/80'
+                  }`}
+                >
+                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.75] shrink-0" aria-hidden="true" />}
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -495,70 +603,591 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         )}
       </div>
 
-      {/* STANDARD CONFIGURATION OPTIONS (RELEVANT TO SELECTED PRODUCT ONLY) */}
-      <div className="bg-slate-50/60 p-3.5 rounded-xl border border-slate-200/60 flex flex-col gap-2.5">
-        <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-          Standard Configuration (Product Specific)
-        </span>
+      {/* FRAME & SASH LAYOUT OPTIONS (RELEVANT TO SELECTED PRODUCT ONLY) */}
+      <div className="bg-slate-50/70 p-3.5 rounded-xl border border-slate-200/80 flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-slate-800 tracking-tight">
+            Frame &amp; Sash Layout
+          </span>
+        </div>
 
+        {!hasSelectedProduct ? (
+          <div className="text-xs text-slate-500 bg-white/80 rounded-lg border border-dashed border-slate-200 px-3 py-2">
+            Track count, sash panels, and opening swing options will appear here once you select a typology above.
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          {/* If Sliding: Track & Panel counts and Sliding Direction */}
-          {isSliding && (
+          {/* If Sliding: Track & Panel counts, Sliding Direction, and Custom Sash Panel Types */}
+          {isSliding && (() => {
+            const isFixedSlidingDoor = typologyId === 'fixed-sliding-door';
+            const isSlidingDoorFamily =
+              typologyId === '2track-sliding-door' || typologyId === '3track-sliding-door';
+            const validTrackOptions = isFixedSlidingDoor
+              ? [2]
+              : isSlidingDoorFamily
+              ? [2, 3]
+              : [2, 3, 4];
+            const effectiveTracks = isFixedSlidingDoor ? 2 : trackCount;
+            const { min: minSashes, max: maxSashes } = getSlidingPanelRange(effectiveTracks);
+            const validSashOptions = Array.from(
+              { length: maxSashes - minSashes + 1 },
+              (_, i) => minSashes + i
+            );
+            const safePanelCount = Math.min(maxSashes, Math.max(minSashes, panelCount || minSashes));
+            const resolvedSashes = resolveSashTypes(
+              safePanelCount,
+              typologyId,
+              accessories.mosquitoMesh,
+              openingDirection,
+              sashTypes
+            );
+            const resolvedDirs = resolveSashDirections(
+              safePanelCount,
+              openingDirection,
+              sashDirections
+            );
+            const panelSummaryLine = formatPanelSummaryLine(resolvedSashes);
+            const highlightedPanelIdx = Math.min(safePanelCount - 1, Math.max(0, activePanelIndex));
+
+            const getMovementStatusLabel = (sType: SashPanelType, sDir: SashSlideDirection) => {
+              if (sType === 'fixed') return 'Stationary';
+              if (sDir === 'right') return 'Sliding right';
+              if (sDir === 'bi') return 'Sliding both ways';
+              return 'Sliding left';
+            };
+
+            return (
+              <div className="sm:col-span-2 flex flex-col gap-3.5 @container">
+                {/* SECTION A: Frame Configuration */}
+                <div className="flex flex-col gap-2">
+                  <div className="grid grid-cols-1 @[280px]:grid-cols-2 @[460px]:grid-cols-3 gap-2.5">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1">
+                        <span>Tracks</span>
+                        <span
+                          title="Tracks are the frame channels that sliding panels run inside."
+                          aria-label="Tracks are frame channels"
+                          className="text-slate-400 inline-flex items-center cursor-help"
+                        >
+                          <HelpCircle className="w-3.5 h-3.5" />
+                        </span>
+                      </label>
+                      <select
+                        aria-label="Track Count"
+                        value={effectiveTracks}
+                        disabled={isFixedSlidingDoor}
+                        onChange={(e) => onUpdateTrackCount(parseInt(e.target.value) || 2)}
+                        className={`h-10 px-2.5 leading-normal rounded-lg border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                          isFixedSlidingDoor
+                            ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                            : 'bg-white border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        {validTrackOptions.map((t) => (
+                          <option key={t} value={t}>
+                            {t} Tracks
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Sashes (Panels)
+                      </label>
+                      <select
+                        aria-label="Sashes (Panels)"
+                        value={safePanelCount}
+                        onChange={(e) => onUpdatePanelCount(parseInt(e.target.value) || minSashes)}
+                        className="h-10 px-2.5 leading-normal rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        {validSashOptions.map((p) => (
+                          <option key={p} value={p}>
+                            {p} {p === 1 ? 'Sash' : 'Sashes'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="@[280px]:col-span-2 @[460px]:col-span-1 flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Sliding direction
+                      </label>
+                      <select
+                        aria-label="Sliding direction"
+                        value={openingDirection}
+                        onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
+                        className="h-10 px-2.5 leading-normal rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      >
+                        <option value="slide-left">← Slide Left</option>
+                        <option value="slide-right">→ Slide Right</option>
+                        <option value="slide-bi">↔ Bi-Parting (Center Split)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {isFixedSlidingDoor
+                      ? `Fixed + Sliding uses 2 frame channels (${minSashes}–${maxSashes} panels).`
+                      : `Tracks are the frame channels (${effectiveTracks} tracks allow ${minSashes}–${maxSashes} panels; changing tracks updates type & rate).`}
+                  </p>
+                </div>
+
+                {/* SECTION B: Visual Frame & Sash Diagram (Mobile/Tablet only; Desktop uses sticky Design Preview) */}
+                <div
+                  className="xl:hidden bg-white rounded-xl border border-slate-200 p-3 flex flex-col gap-2"
+                  aria-label="Visual frame and sash diagram"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      Interactive Frame Preview
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {effectiveTracks} frame {effectiveTracks === 1 ? 'channel' : 'channels'} • Tap a panel to select
+                    </span>
+                  </div>
+
+                  {(() => {
+                    const svgW = Math.max(320, safePanelCount * 56 + 24);
+                    const svgH = 114;
+                    const outerX = 8;
+                    const outerY = 8;
+                    const outerW = svgW - 16;
+                    const outerH = 84;
+                    const innerPad = 6;
+                    const innerX = outerX + innerPad;
+                    const innerY = outerY + innerPad;
+                    const innerW = outerW - innerPad * 2;
+                    const innerH = outerH - innerPad * 2;
+                    const overlap = safePanelCount >= 6 ? 4 : 6;
+                    const panelW = (innerW + overlap * (safePanelCount - 1)) / safePanelCount;
+
+                    return (
+                      <svg
+                        viewBox={`0 0 ${svgW} ${svgH}`}
+                        className="w-full h-28 select-none"
+                        role="img"
+                        aria-label={`${effectiveTracks}-track frame with ${safePanelCount} panels`}
+                      >
+                        <defs>
+                          <pattern id="cfgMeshHatch" width="6" height="6" patternUnits="userSpaceOnUse">
+                            <line x1="0" y1="3" x2="6" y2="3" stroke="#10b981" strokeWidth="0.6" opacity="0.45" />
+                            <line x1="3" y1="0" x2="3" y2="6" stroke="#10b981" strokeWidth="0.6" opacity="0.45" />
+                          </pattern>
+                        </defs>
+
+                        {/* Outer Frame */}
+                        <rect
+                          x={outerX}
+                          y={outerY}
+                          width={outerW}
+                          height={outerH}
+                          rx="4"
+                          fill="#f8fafc"
+                          stroke="#64748b"
+                          strokeWidth="1.8"
+                        />
+
+                        {/* Track Channels Representation along top & sill */}
+                        {Array.from({ length: effectiveTracks }).map((_, tIdx) => {
+                          const grooveYTop = outerY + 2 + tIdx * 1.4;
+                          const grooveYBot = outerY + outerH - 2 - tIdx * 1.4;
+                          return (
+                            <g key={`tr-${tIdx}`}>
+                              <line x1={innerX} y1={grooveYTop} x2={innerX + innerW} y2={grooveYTop} stroke="#cbd5e1" strokeWidth="0.8" />
+                              <line x1={innerX} y1={grooveYBot} x2={innerX + innerW} y2={grooveYBot} stroke="#94a3b8" strokeWidth="0.9" />
+                            </g>
+                          );
+                        })}
+
+                        {/* Individual Numbered Panels S1..SN */}
+                        {resolvedSashes.map((sType, idx) => {
+                          const sDir = resolvedDirs[idx] || 'left';
+                          const trackNo = Math.min(
+                            effectiveTracks,
+                            Math.floor((idx * effectiveTracks) / safePanelCount) + 1
+                          );
+                          const px = innerX + idx * (panelW - overlap);
+                          const py = innerY + (trackNo - 1) * 1.5;
+                          const ph = innerH - (effectiveTracks - 1) * 1.5;
+                          const isSelected = highlightedPanelIdx === idx;
+                          const isMovable = sType === 'glass' || sType === 'mesh';
+
+                          const paneFill =
+                            sType === 'mesh'
+                              ? 'url(#cfgMeshHatch)'
+                              : sType === 'fixed'
+                              ? '#f1f5f9'
+                              : isSelected
+                              ? '#dbeafe'
+                              : '#eff6ff';
+                          const paneStroke = isSelected
+                            ? '#2563eb'
+                            : sType === 'mesh'
+                            ? '#059669'
+                            : sType === 'fixed'
+                            ? '#94a3b8'
+                            : '#3b82f6';
+                          const midX = px + panelW / 2;
+                          const midY = py + ph / 2;
+                          const arrowGlyph = sDir === 'right' ? '→' : sDir === 'bi' ? '↔' : '←';
+
+                          return (
+                            <g
+                              key={`diag-${idx}`}
+                              role="button"
+                              tabIndex={0}
+                              aria-pressed={isSelected}
+                              aria-label={`Select panel S${idx + 1}: ${sType}, ${getMovementStatusLabel(sType, sDir)}`}
+                              onClick={() => handleSelectPanelIndex(idx)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  handleSelectPanelIndex(idx);
+                                }
+                              }}
+                              className="cursor-pointer focus:outline-none"
+                            >
+                              {isSelected && (
+                                <rect
+                                  x={px - 1.5}
+                                  y={py - 1.5}
+                                  width={panelW + 3}
+                                  height={ph + 3}
+                                  rx="4"
+                                  fill="none"
+                                  stroke="#93c5fd"
+                                  strokeWidth="2.5"
+                                />
+                              )}
+                              <rect
+                                x={px}
+                                y={py}
+                                width={panelW}
+                                height={ph}
+                                rx="2.5"
+                                fill="#ffffff"
+                                stroke={paneStroke}
+                                strokeWidth={isSelected ? '2.2' : '1.3'}
+                              />
+                              <rect
+                                x={px + 3}
+                                y={py + 3}
+                                width={Math.max(8, panelW - 6)}
+                                height={Math.max(12, ph - 6)}
+                                rx="1.5"
+                                fill={paneFill}
+                              />
+                              {/* Panel ID pill (S1, S2...) */}
+                              <rect
+                                x={midX - 12}
+                                y={py + 6}
+                                width="24"
+                                height="14"
+                                rx="3"
+                                fill={isSelected ? '#2563eb' : '#ffffff'}
+                                stroke={isSelected ? '#2563eb' : '#cbd5e1'}
+                                strokeWidth="1"
+                              />
+                              <text
+                                x={midX}
+                                y={py + 16}
+                                textAnchor="middle"
+                                fontSize="9"
+                                fontFamily="JetBrains Mono, monospace"
+                                fontWeight="bold"
+                                fill={isSelected ? '#ffffff' : '#0f172a'}
+                              >
+                                S{idx + 1}
+                              </text>
+
+                              {/* Movement arrow or stationary dot */}
+                              {isMovable ? (
+                                <>
+                                  <rect
+                                    x={midX - 11}
+                                    y={midY + 1}
+                                    width="22"
+                                    height="15"
+                                    rx="4"
+                                    fill="#2563eb"
+                                  />
+                                  <text
+                                    x={midX}
+                                    y={midY + 12}
+                                    textAnchor="middle"
+                                    fontSize="10"
+                                    fontWeight="bold"
+                                    fill="#ffffff"
+                                  >
+                                    {arrowGlyph}
+                                  </text>
+                                </>
+                              ) : (
+                                <circle cx={midX} cy={midY + 8} r="3" fill="#94a3b8" />
+                              )}
+
+                              {/* Short type + track footer below outer sill */}
+                              <text
+                                x={midX}
+                                y={outerY + outerH + 14}
+                                textAnchor="middle"
+                                fontSize="8.5"
+                                fontFamily="Inter, sans-serif"
+                                fontWeight={isSelected ? 'bold' : '600'}
+                                fill={isSelected ? '#1d4ed8' : '#64748b'}
+                              >
+                                {sType === 'mesh' ? 'Mesh' : sType === 'fixed' ? 'Fixed' : 'Glass'} • T{trackNo}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    );
+                  })()}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                    <div className="flex items-center gap-3">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-blue-100 border border-blue-500 inline-block" />
+                        Glass
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-emerald-100 border border-emerald-600 inline-block" />
+                        Mesh
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-slate-200 border border-slate-400 inline-block" />
+                        Fixed (Stationary)
+                      </span>
+                    </div>
+                    <span className="font-semibold text-blue-700">
+                      Selected: Sash {highlightedPanelIdx + 1}
+                    </span>
+                  </div>
+                </div>
+
+                {/* SECTION C: Customize Sash Panels */}
+                {onUpdateSashTypes && (
+                  <div className="flex flex-col gap-2.5 pt-2.5 border-t border-slate-200/80">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <label className="text-sm font-semibold text-slate-800">
+                          Customize sash panels
+                        </label>
+                        <span className="text-xs font-medium text-blue-700">
+                          {panelSummaryLine}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Quick presets:
+                          </span>
+                          <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5 gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSashTypes(Array.from({ length: safePanelCount }, () => 'glass'))
+                              }
+                              className="h-8 px-2.5 rounded-md bg-white text-xs font-semibold text-slate-700 hover:text-blue-700 shadow-2xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                            >
+                              All Glass
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSashTypes(
+                                  buildDefaultSashTypes(safePanelCount, typologyId, true, openingDirection)
+                                )
+                              }
+                              className="h-8 px-2.5 rounded-md bg-white text-xs font-semibold text-slate-700 hover:text-emerald-700 shadow-2xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                            >
+                              With Mesh
+                            </button>
+                          </div>
+                        </div>
+                        <span className="text-[11px] text-slate-500">
+                          Applies to all panels; edit individual panels below.
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 @[430px]:grid-cols-2 gap-2.5">
+                      {resolvedSashes.map((sType, sIdx) => {
+                        const isMovableSash = sType === 'glass' || sType === 'mesh';
+                        const sDir = resolvedDirs[sIdx] || 'left';
+                        const isSelected = highlightedPanelIdx === sIdx;
+                        const statusLabel = getMovementStatusLabel(sType, sDir);
+
+                        return (
+                          <div
+                            key={sIdx}
+                            onClick={() => handleSelectPanelIndex(sIdx)}
+                            className={`rounded-xl border p-3 flex flex-col gap-2 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/20'
+                                : 'border-slate-200 bg-white hover:border-slate-300'
+                            }`}
+                          >
+                            {/* Consistent Panel Card Header */}
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between gap-2 min-h-[36px]">
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`inline-flex items-center justify-center px-2.5 h-6 rounded-md text-xs font-bold ${
+                                      isSelected
+                                        ? 'bg-blue-600 text-white'
+                                        : sType === 'mesh'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    Sash {sIdx + 1}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="text-[11px] font-semibold text-blue-700">
+                                      Selected
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div
+                                  className={`inline-flex items-center rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 shrink-0 ${
+                                    !isMovableSash ? 'opacity-45' : ''
+                                  }`}
+                                  role="group"
+                                  aria-label={`Sash ${sIdx + 1} movement direction`}
+                                >
+                                  {(
+                                    [
+                                      { id: 'left', glyph: '←', label: 'Move left' },
+                                      { id: 'bi', glyph: '↔', label: 'Move both ways' },
+                                      { id: 'right', glyph: '→', label: 'Move right' },
+                                    ] as const
+                                  ).map((dirOpt) => {
+                                    const active = isMovableSash && sDir === dirOpt.id;
+                                    const disabled = !isMovableSash || !onUpdateSashDirections;
+                                    return (
+                                      <button
+                                        key={dirOpt.id}
+                                        type="button"
+                                        disabled={disabled}
+                                        title={isMovableSash ? dirOpt.label : 'Fixed sash cannot slide'}
+                                        aria-label={`Sash ${sIdx + 1} ${dirOpt.label}`}
+                                        aria-pressed={active}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleSelectPanelIndex(sIdx);
+                                          if (disabled || !onUpdateSashDirections) return;
+                                          const nextDirs = [...resolvedDirs];
+                                          nextDirs[sIdx] = dirOpt.id;
+                                          onUpdateSashDirections(nextDirs);
+                                        }}
+                                        className={`h-9 min-w-[32px] px-2 rounded-md text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                                          disabled
+                                            ? 'text-slate-400 cursor-not-allowed'
+                                            : active
+                                            ? 'bg-blue-600 text-white shadow-2xs cursor-pointer'
+                                            : 'text-slate-600 hover:text-slate-900 cursor-pointer'
+                                        }`}
+                                      >
+                                        {dirOpt.glyph}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                              <span className="text-xs text-slate-600 font-medium leading-tight">
+                                {statusLabel}
+                              </span>
+                            </div>
+
+                            {/* Segmented Panel Type Control */}
+                            <div
+                              className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 border border-slate-200/60"
+                              role="group"
+                              aria-label={`Sash ${sIdx + 1} panel type`}
+                            >
+                              {(
+                                [
+                                  { id: 'glass', label: 'Glass' },
+                                  { id: 'mesh', label: 'Mesh' },
+                                  { id: 'fixed', label: 'Fixed' },
+                                ] as const
+                              ).map((typeOpt) => {
+                                const active = sType === typeOpt.id;
+                                return (
+                                  <button
+                                    key={typeOpt.id}
+                                    type="button"
+                                    aria-label={`Sash ${sIdx + 1} ${typeOpt.label}`}
+                                    aria-pressed={active}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSelectPanelIndex(sIdx);
+                                      const nextList = [...resolvedSashes];
+                                      nextList[sIdx] = typeOpt.id;
+                                      onUpdateSashTypes(nextList);
+                                    }}
+                                    className={`h-9 rounded-md text-xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                                      active
+                                        ? 'bg-blue-50 border border-blue-300 text-blue-800 font-semibold shadow-2xs'
+                                        : 'text-slate-600 font-medium hover:text-slate-900 border border-transparent'
+                                    }`}
+                                  >
+                                    {typeOpt.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* If Openable / Casement: Panel Count (for Casement Window) + Opening Direction / Swing */}
+          {isOpenable && (
             <>
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-slate-700">Track &amp; Panel Configuration</label>
-                <div className="grid grid-cols-2 gap-2">
+              {typologyId === 'casement-openable-win' && (
+                <div className="flex flex-col gap-1">
+                  <label className="font-bold text-slate-700">Casement Panels</label>
                   <select
-                    value={trackCount}
-                    onChange={(e) => onUpdateTrackCount(parseInt(e.target.value) || 2)}
+                    aria-label="Casement Panel Count"
+                    value={panelCount >= 2 ? 2 : 1}
+                    onChange={(e) => onUpdatePanelCount(parseInt(e.target.value, 10) || 1)}
                     className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   >
-                    <option value={2}>2 Tracks</option>
-                    <option value={3}>3 Tracks</option>
-                    <option value={4}>4 Tracks</option>
-                  </select>
-                  <select
-                    value={panelCount}
-                    onChange={(e) => onUpdatePanelCount(parseInt(e.target.value) || 2)}
-                    className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    <option value={2}>2 Sashes</option>
-                    <option value={3}>3 Sashes</option>
-                    <option value={4}>4 Sashes</option>
+                    <option value={1}>1 Panel (Single Sash)</option>
+                    <option value={2}>2 Panels (Double Casement)</option>
                   </select>
                 </div>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="font-bold text-slate-700">Sliding Movement Direction</label>
-                <select
-                  value={openingDirection}
-                  onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
-                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  <option value="slide-left">Slide Left (Active Right)</option>
-                  <option value="slide-right">Slide Right (Active Left)</option>
-                  <option value="slide-bi">Bi-Parting (Center Split)</option>
-                </select>
+              )}
+              <div className={`flex flex-col gap-1 ${typologyId === 'casement-openable-win' ? '' : 'sm:col-span-2'}`}>
+                <label className="font-bold text-slate-700">Opening Direction &amp; Swing Action</label>
+                {typologyId === 'casement-openable-win' && panelCount >= 2 ? (
+                  <div className="h-9 px-2.5 rounded-lg bg-slate-100 border border-slate-200 font-bold text-slate-600 flex items-center">
+                    Dual Outward Swing (Left + Right)
+                  </div>
+                ) : (
+                  <select
+                    value={openingDirection}
+                    onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
+                    className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    <option value="swing-right">Side Hung (Hinges Left, Opens Right Outward)</option>
+                    <option value="swing-left">Side Hung (Hinges Right, Opens Left Outward)</option>
+                    {typologyId === 'tilt-turn-win' && <option value="tilt-turn">Dual Axis Tilt &amp; Turn (Inward)</option>}
+                    {typologyId === 'french-door' && <option value="french-door">French Double Swing (Dual Leaves)</option>}
+                  </select>
+                )}
               </div>
             </>
-          )}
-
-          {/* If Openable / Casement: Opening Direction / Swing */}
-          {isOpenable && (
-            <div className="flex flex-col gap-1 sm:col-span-2">
-              <label className="font-bold text-slate-700">Opening Direction &amp; Swing Action</label>
-              <select
-                value={openingDirection}
-                onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
-                className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                <option value="swing-right">Side Hung (Hinges Left, Opens Right Outward)</option>
-                <option value="swing-left">Side Hung (Hinges Right, Opens Left Outward)</option>
-                {typologyId === 'tilt-turn-win' && <option value="tilt-turn">Dual Axis Tilt &amp; Turn (Inward)</option>}
-                {typologyId === 'french-door' && <option value="french-door">French Double Swing (Dual Leaves)</option>}
-              </select>
-            </div>
           )}
 
           {/* If Ventilator: Louver Blades & Exhaust Cutout */}
@@ -576,7 +1205,122 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               />
             </div>
           )}
+
+          {/* If Combination Window: Fixed + Active Sash Split */}
+          {isCombination && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Section Split (Fixed + Active)</label>
+                <select
+                  value={panelCount}
+                  onChange={(e) => onUpdatePanelCount(parseInt(e.target.value, 10) || 2)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value={2}>2 Sections (Fixed + Openable)</option>
+                  <option value={3}>3 Sections (2 Fixed + 1 Openable)</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Active Leaf Action</label>
+                <select
+                  value={openingDirection}
+                  onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="slide-left">Slide Left (Fixed Left + Slider Right)</option>
+                  <option value="slide-right">Slide Right (Slider Left + Fixed Right)</option>
+                  <option value="swing-right">Casement Outward Right</option>
+                  <option value="swing-left">Casement Outward Left</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          {/* If Bi-Fold / Folding Door: Leaves & Folding Stack Direction */}
+          {isBifold && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Folding Leaves Count</label>
+                <select
+                  value={panelCount}
+                  onChange={(e) => onUpdatePanelCount(parseInt(e.target.value, 10) || 3)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value={3}>3 Folding Leaves</option>
+                  <option value={4}>4 Folding Leaves</option>
+                  <option value={5}>5 Folding Leaves</option>
+                  <option value={6}>6 Folding Leaves</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Accordion Stack Direction</label>
+                <select
+                  value={openingDirection}
+                  onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="slide-left">Fold &amp; Stack Left</option>
+                  <option value="slide-right">Fold &amp; Stack Right</option>
+                  <option value="slide-bi">Bi-Parting Stack (Both Sides)</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          {/* If Fixed Frame / Glass Partition: Mullion Bay Layout */}
+          {isFixed && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Mullion / Bay Division</label>
+                <select
+                  value={panelCount}
+                  onChange={(e) => onUpdatePanelCount(parseInt(e.target.value, 10) || 1)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value={1}>1 Full Picture Glass Bay</option>
+                  <option value={2}>2 Bays (Center Vertical Mullion)</option>
+                  <option value={3}>3 Bays (Dual Vertical Mullions)</option>
+                </select>
+              </div>
+              <div className="flex flex-col justify-center p-2 bg-white rounded-lg border border-slate-200 text-[11px] text-slate-600">
+                <span className="font-bold text-slate-800">Sealed Fixed Glazing</span>
+                <span>Perimeter glazing bead • Non-opening frame</span>
+              </div>
+            </>
+          )}
+
+          {/* If Custom Product: Panel Count & Operation */}
+          {isCustomProduct && (
+            <>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Sections / Panels</label>
+                <select
+                  value={panelCount}
+                  onChange={(e) => onUpdatePanelCount(parseInt(e.target.value, 10) || 1)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value={1}>1 Unit / Section</option>
+                  <option value={2}>2 Sections</option>
+                  <option value={3}>3 Sections</option>
+                  <option value={4}>4 Sections</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="font-bold text-slate-700">Sash Operation</label>
+                <select
+                  value={openingDirection}
+                  onChange={(e) => onUpdateOpeningDirection(e.target.value as OpeningDirection)}
+                  className="h-9 px-2 rounded-lg bg-white border border-slate-300 font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  <option value="fixed">Fixed / Standard Unit</option>
+                  <option value="slide-left">Sliding Left</option>
+                  <option value="swing-right">Openable Swing</option>
+                </select>
+              </div>
+            </>
+          )}
         </div>
+        )}
       </div>
 
       {/* ADVANCED MODE SECTION (Hidden by default, revealed only when isAdvancedMode is true) */}
@@ -878,7 +1622,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         <button
           onClick={onSubmitItem}
           disabled={!isReadyToSubmit}
-          className={`h-11 px-5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all ${
+          className={`hidden md:flex h-11 px-5 rounded-xl font-bold text-sm items-center justify-center gap-2 transition-all ${
             isReadyToSubmit
               ? 'bg-blue-600 text-white hover:bg-blue-700 active:scale-[0.99] shadow-md shadow-blue-500/20 cursor-pointer'
               : 'bg-slate-200 text-slate-400 cursor-not-allowed opacity-60'
@@ -892,6 +1636,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
           </kbd>
         </button>
       </div>
+      </fieldset>
     </div>
   );
 };
