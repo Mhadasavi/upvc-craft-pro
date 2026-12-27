@@ -19,6 +19,7 @@ import {
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
   formatINR,
+  formatItemPanelConfigBadge,
   formatRoundOff,
   getItemDimensionDisplays,
   numberToIndianCurrencyWords,
@@ -469,7 +470,10 @@ export function generateInvoicePrintHtml(
       <tr>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace;">${idx + 1}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0;">
-          <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
+          <div style="font-weight: bold; color: #0f172a;">${item.name}${(() => {
+            const cfgBadge = formatItemPanelConfigBadge(item);
+            return cfgBadge ? ` <span style="font-weight:600;color:#4338ca;font-size:11px;">(${cfgBadge})</span>` : '';
+          })()}</div>
           <div style="font-size: 11px; color: #64748b;">${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}${itemGstTag ? ` • <strong>${itemGstTag}</strong>` : ''}${itemDiscTag}</div>
         </td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-size: 11px; color: #334155;">${escapeHtml((item.hsnCode || hsnCode).trim())}</td>
@@ -1302,6 +1306,17 @@ export function generateQuotationPrintHtml(
   const grandTotal = quoteTaxSnap.grandTotal;
 
   const showCad = options?.showCadDiagrams !== false;
+  const showDiagramDims = options?.showDiagramDimensions !== false;
+  const showDiagramTags = options?.showDiagramTags !== false;
+  const showDiagramArrows = options?.showDiagramArrows !== false;
+  const showLocationTags = options?.showLocationTags !== false;
+  const showMaterialSpecs = options?.showMaterialSpecs !== false;
+  const showSignatures = options?.showSignatures !== false;
+  const svgPrintOpts = {
+    showDimensions: showDiagramDims,
+    showPanelTags: showDiagramTags,
+    showOpeningArrows: showDiagramArrows,
+  };
   const showBank = options?.showBankDetails !== false;
   const showTerms = options?.showTerms !== false;
   const dimMode: DimensionDisplayMode = options?.dimensionUnit || 'in-mm';
@@ -1323,13 +1338,17 @@ export function generateQuotationPrintHtml(
         <tr>
           <td style="padding: 8px 6px; border-bottom: 1.5px solid #cbd5e1; text-align: center; font-family: monospace; font-weight: 800; font-size: 13px; color: #1e3a8a;">
             #${idx + 1}
-            <div style="font-size: 10px; font-weight: bold; background: #e0f2fe; color: #0369a1; border-radius: 4px; padding: 2px 4px; margin-top: 4px;">
+            ${
+              showLocationTags
+                ? `<div style="font-size: 10px; font-weight: bold; background: #e0f2fe; color: #0369a1; border-radius: 4px; padding: 2px 4px; margin-top: 4px;">
               ${item.locationTag || 'General'}
-            </div>
+            </div>`
+                : ''
+            }
           </td>
-          <td style="padding: 8px 6px; border-bottom: 1.5px solid #cbd5e1; text-align: center; width: 170px;">
-            <div style="width: 160px; height: 115px; margin: 0 auto; background: #ffffff; border: 1.5px solid #94a3b8; border-radius: 6px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
-              ${generateElevationSvgString(item)}
+          <td style="padding: 8px 6px; border-bottom: 1.5px solid #cbd5e1; text-align: center; width: 185px;">
+            <div style="width: 176px; height: 128px; margin: 0 auto; background: #ffffff; border: 1.5px solid #94a3b8; border-radius: 6px; padding: 3px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
+              ${generateElevationSvgString(item, svgPrintOpts)}
             </div>
             <div style="font-family: monospace; font-size: 11px; font-weight: 800; color: #0f172a; margin-top: 3px;">
               ${dims.primary}
@@ -1341,7 +1360,10 @@ export function generateQuotationPrintHtml(
             }
           </td>
           <td style="padding: 8px 10px; border-bottom: 1.5px solid #cbd5e1;">
-            <div style="font-weight: 800; color: #0f172a; font-size: 13px;">${item.name}</div>
+            <div style="font-weight: 800; color: #0f172a; font-size: 13px;">${item.name}${(() => {
+              const cfgBadge = formatItemPanelConfigBadge(item);
+              return cfgBadge ? ` <span style="font-weight:600;color:#4338ca;font-size:11px;">(${cfgBadge})</span>` : '';
+            })()}</div>
             <div style="font-size: 11px; color: #334155; margin-top: 2px;">
               <strong>Typology:</strong> ${item.typologyId} • <strong>Category:</strong> ${item.category}
             </div>
@@ -1493,21 +1515,32 @@ export function generateQuotationPrintHtml(
           ${
             showCad
               ? `
-          <td style="padding: 4px 6px; border-bottom: 1px solid #e2e8f0; text-align: center; width: 85px;">
-            <div style="width: 78px; height: 56px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; display: flex; align-items: center; justify-content: center;">
-              ${generateElevationSvgString(item)}
+          <td style="padding: 4px 6px; border-bottom: 1px solid #e2e8f0; text-align: center; width: 104px;">
+            <div style="width: 96px; height: 70px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; display: flex; align-items: center; justify-content: center;">
+              ${generateElevationSvgString(item, svgPrintOpts)}
             </div>
           </td>
           `
               : ''
           }
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0;">
-            <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
-            <div style="font-size: 10.5px; color: #475569;">
-              ${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}
-              ${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
-              ${item.accessories.siteFitting ? ' • Installation Included' : ''}
-            </div>
+            <div style="font-weight: bold; color: #0f172a;">${item.name}${(() => {
+            const cfgBadge = formatItemPanelConfigBadge(item);
+            return cfgBadge ? ` <span style="font-weight:600;color:#4338ca;font-size:11px;">(${cfgBadge})</span>` : '';
+          })()}</div>
+            ${
+              showLocationTags || showMaterialSpecs
+                ? `<div style="font-size: 10.5px; color: #475569;">
+              ${showLocationTags && item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong>${showMaterialSpecs ? ' • ' : ''}` : ''}${
+                    showMaterialSpecs
+                      ? `${item.profileBrand} • ${item.glassPackage}${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}${
+                          item.accessories.siteFitting ? ' • Installation Included' : ''
+                        }`
+                      : ''
+                  }
+            </div>`
+                : ''
+            }
           </td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
             ${(() => {
@@ -1618,7 +1651,7 @@ export function generateQuotationPrintHtml(
             showBank
               ? `
           <div style="font-size: 10px; color: #334155; margin-top: 6px; border-top: 1px solid #e2e8f0; padding-top: 4px;">
-            Bank: <strong>${profile.bankName}</strong> | A/C: <span class="font-mono">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span> | UPI: <span class="font-mono" style="color: #047857;">${profile.upiId}</span>
+            Bank: <strong>${profile.bankName}</strong> | A/C: <span class="font-mono">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span>${profile.upiId?.trim() ? ` | UPI: <span class="font-mono" style="color: #047857;">${profile.upiId.trim()}</span>` : ''}
           </div>
           `
               : ''
@@ -1677,10 +1710,14 @@ export function generateQuotationPrintHtml(
 
       ${renderSiteReferencePhotosHtml(options)}
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
+      ${
+        showSignatures
+          ? `<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 16px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 10.5px;">
         ${renderCustomerApprovalBlockHtml(options, 'Customer Approval / Signature')}
         <div class="text-right">For <strong>${profile.shopName}</strong>: Authorized Signatory</div>
-      </div>
+      </div>`
+          : ''
+      }
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
@@ -1696,22 +1733,21 @@ export function generateQuotationPrintHtml(
         const dims = getItemDimensionDisplays(item, dimMode);
         return `
         <div style="background: #ffffff; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 14px; margin-bottom: 12px; display: flex; gap: 16px; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
-          <div style="text-align: center; width: 160px; shrink: 0;">
-            <div style="width: 155px; height: 115px; margin: 0 auto; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
-              ${generateElevationSvgString(item)}
+          <div style="text-align: center; width: 194px; shrink: 0;">
+            <div style="width: 188px; height: 136px; margin: 0 auto; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px; box-sizing: border-box; display: flex; align-items: center; justify-content: center;">
+              ${generateElevationSvgString(item, svgPrintOpts)}
             </div>
-            <div style="font-family: monospace; font-size: 11px; font-weight: 800; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 6px; margin: 4px auto 0 auto; display: inline-block;">
-              ${dims.primary}
-            </div>
-            ${dims.secondary ? `<div style="font-family: monospace; font-size: 10px; color: #64748b; margin-top: 2px;">${dims.secondary}</div>` : ''}
           </div>
 
           <div style="flex: 1;">
             <div style="display: flex; justify-content: space-between; align-items: flex-start;">
               <div>
                 <span style="background: #f1f5f9; color: #475569; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; text-transform: uppercase;">Item #${idx + 1}</span>
-                ${item.locationTag ? `<span style="background: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">${item.locationTag}</span>` : ''}
-                <h3 style="margin: 4px 0 0 0; font-size: 15px; font-weight: 800; color: #0f172a;">${item.name}</h3>
+                ${showLocationTags && item.locationTag ? `<span style="background: #e0f2fe; color: #0284c7; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">${item.locationTag}</span>` : ''}
+                <h3 style="margin: 4px 0 0 0; font-size: 15px; font-weight: 800; color: #0f172a;">${item.name}${(() => {
+                  const cfgBadge = formatItemPanelConfigBadge(item);
+                  return cfgBadge ? ` <span style="font-weight:600;color:#4338ca;font-size:12px;">(${cfgBadge})</span>` : '';
+                })()}</h3>
               </div>
               <div style="text-align: right;">
                 <div style="font-size: 16px; font-weight: 800; font-family: monospace; color: #0f172a;">₹${item.itemTotal.toLocaleString('en-IN')}</div>
@@ -1723,7 +1759,9 @@ export function generateQuotationPrintHtml(
               </div>
             </div>
 
-            <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px;">
+            ${
+              showMaterialSpecs
+                ? `<div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px;">
               <span style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 5px; color: #334155;">
                 <strong>Profile:</strong> ${item.profileBrand} (${item.colorFoil || 'White'})
               </span>
@@ -1732,7 +1770,9 @@ export function generateQuotationPrintHtml(
               </span>
               ${item.accessories.mosquitoMesh ? '<span style="background: #ecfdf5; border: 1px solid #a7f3d0; padding: 3px 8px; border-radius: 5px; color: #065f46; font-weight: 600;">✓ SS304 Mosquito Mesh</span>' : ''}
               ${item.accessories.siteFitting ? '<span style="background: #eff6ff; border: 1px solid #bfdbfe; padding: 3px 8px; border-radius: 5px; color: #1e40af; font-weight: 600;">✓ Weather Seal Fitting</span>' : ''}
-            </div>
+            </div>`
+                : ''
+            }
 
             <div style="margin-top: 6px; font-size: 10.5px; color: #64748b;">
               Total Area: <strong style="color: #0f172a;">${item.totalAreaSqFt.toFixed(1)} Sq.Ft</strong> • Dimensions: <span style="font-family: monospace;">${dims.parts.join(' / ')}</span>
@@ -1865,8 +1905,7 @@ export function generateQuotationPrintHtml(
               ? `
           <div style="font-size: 10.5px; color: #334155; margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 6px;">
             Bank: <strong>${profile.bankName}</strong><br/>
-            A/C: <span class="font-mono font-bold">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span><br/>
-            UPI ID: <span class="font-mono" style="color: #047857; font-weight: bold;">${profile.upiId}</span>
+            A/C: <span class="font-mono font-bold">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span>${profile.upiId?.trim() ? `<br/>UPI ID: <span class="font-mono" style="color: #047857; font-weight: bold;">${profile.upiId.trim()}</span>` : ''}
           </div>
           `
               : ''
@@ -1925,13 +1964,17 @@ export function generateQuotationPrintHtml(
 
       ${renderSiteReferencePhotosHtml(options)}
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+      ${
+        showSignatures
+          ? `<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
         ${renderCustomerApprovalBlockHtml(options, 'Client Proposal Acceptance')}
         <div class="text-right">
           <div>For <strong>${profile.shopName}</strong></div>
           <div style="margin-top: 26px; font-weight: 600;">Authorized Partner</div>
         </div>
-      </div>
+      </div>`
+          : ''
+      }
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
@@ -1946,48 +1989,60 @@ export function generateQuotationPrintHtml(
       const dims = getItemDimensionDisplays(item, dimMode);
       return `
       <tr>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace;">${idx + 1}</td>
+        <td style="padding: 8px 4px; border-bottom: 1px solid #e2e8f0; text-align: center; font-family: monospace; width: 26px;">${idx + 1}</td>
         ${
           showCad
             ? `
-        <td style="padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: center; width: 160px; vertical-align: middle;">
-          <div style="width: 155px; height: 112px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
-            ${generateElevationSvgString(item)}
+        <td style="padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: center; width: 182px; vertical-align: middle;">
+          <div style="width: 174px; height: 126px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 2px rgba(0,0,0,0.05);">
+            ${generateElevationSvgString(item, svgPrintOpts)}
           </div>
-          <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 11px; font-weight: 800; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 2px 6px; margin: 4px auto 0 auto; display: inline-block; letter-spacing: 0.3px;">
-            ${dims.primary}
-          </div>
-          ${dims.secondary ? `<div style="font-family: monospace; font-size: 10px; color: #64748b; margin-top: 2px;">${dims.secondary}</div>` : ''}
         </td>
         `
             : ''
         }
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0;">
-          <div style="font-weight: bold; color: #0f172a;">${item.name}</div>
-          <div style="font-size: 11px; color: #64748b; line-height: 1.4;">
-            ${item.locationTag ? `<strong style="color: #1e40af;">${item.locationTag}</strong> • ` : ''}${item.profileBrand} • ${item.glassPackage}
-            ${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
-            ${
-              item.accessories.siteFitting
-                ? (item.fittingCostPerSqFt ?? 40) === 0
-                  ? ' • <strong style="color: #047857;">Installation: Included Free</strong>'
-                  : ` • <strong>Installation: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft</strong>`
+        <td style="padding: 8px 8px; border-bottom: 1px solid #e2e8f0; min-width: 195px; vertical-align: middle;">
+          <div style="font-weight: 700; color: #0f172a; font-size: 12.5px; line-height: 1.3;">${item.name}</div>
+          ${(() => {
+            const cfgBadge = formatItemPanelConfigBadge(item);
+            const hasLoc = showLocationTags && item.locationTag;
+            if (!cfgBadge && !hasLoc) return '';
+            return `<div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px;">${
+              cfgBadge
+                ? `<span style="display: inline-block; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 600;">${cfgBadge}</span>`
                 : ''
-            }
-          </div>
+            }${
+              hasLoc
+                ? `<span style="display: inline-block; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 700;">${item.locationTag}</span>`
+                : ''
+            }</div>`;
+          })()}
+          ${
+            showMaterialSpecs
+              ? `<div style="font-size: 10.5px; color: #64748b; line-height: 1.35; margin-top: 3px;">
+            ${item.profileBrand} • ${item.glassPackage}${item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}${
+                  item.accessories.siteFitting
+                    ? (item.fittingCostPerSqFt ?? 40) === 0
+                      ? ' • <strong style="color: #047857;">Install: Free</strong>'
+                      : ` • <strong>Install: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft</strong>`
+                    : ''
+                }
+          </div>`
+              : ''
+          }
         </td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-family: monospace; white-space: nowrap;">
-          <div>${dims.primary}</div>
-          ${dims.secondary ? `<div style="font-size: 10px; color: #64748b;">${dims.secondary}</div>` : ''}
+        <td style="padding: 8px 6px; border-bottom: 1px solid #e2e8f0; font-family: monospace; font-size: 10.5px; max-width: 112px;">
+          <div style="font-weight: 600; color: #0f172a;">${dims.primary}</div>
+          ${dims.secondary ? `<div style="font-size: 9.5px; color: #64748b;">${dims.secondary}</div>` : ''}
         </td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${
+        <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold; width: 32px;">${item.quantity}</td>
+        <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-size: 11px; width: 52px;">${item.totalAreaSqFt.toFixed(1)}</td>
+        <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-size: 11px; width: 54px;">${
           item.pricingMode === 'fixed_unit'
             ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
             : `₹${item.ratePerSqFt}`
         }</td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
+        <td style="padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace; font-size: 11.5px; width: 72px;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
       </tr>
     `;
     })
@@ -2068,15 +2123,15 @@ export function generateQuotationPrintHtml(
         <div style="font-weight: bold; font-size: 11px; text-transform: uppercase; margin-bottom: 6px; color: #334155;">Configured UPVC Products (${totalUnits} Units • ${totalArea.toFixed(1)} Sq.Ft)</div>
         <table>
           <thead>
-            <tr style="background: #f1f5f9; text-align: left; font-size: 10.5px; text-transform: uppercase; color: #475569;">
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: center; width: 36px;">#</th>
-              ${showCad ? '<th style="padding: 8px 6px; border-bottom: 2px solid #cbd5e1; text-align: center; width: 160px;">Elevation (CAD)</th>' : ''}
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1;">Product Specification</th>
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1;">Dimensions</th>
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: center;">Qty</th>
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: right;">Area (Sq.Ft)</th>
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: right;">Rate (₹)</th>
-              <th style="padding: 8px 10px; border-bottom: 2px solid #cbd5e1; text-align: right;">Amount (₹)</th>
+            <tr style="background: #f1f5f9; text-align: left; font-size: 10px; text-transform: uppercase; color: #475569;">
+              <th style="padding: 8px 4px; border-bottom: 2px solid #cbd5e1; text-align: center; width: 26px;">#</th>
+              ${showCad ? '<th style="padding: 8px 6px; border-bottom: 2px solid #cbd5e1; text-align: center; width: 182px;">Elevation (CAD)</th>' : ''}
+              <th style="padding: 8px 8px; border-bottom: 2px solid #cbd5e1; min-width: 195px;">Product Specification</th>
+              <th style="padding: 8px 6px; border-bottom: 2px solid #cbd5e1; max-width: 112px;">Dimensions</th>
+              <th style="padding: 8px 5px; border-bottom: 2px solid #cbd5e1; text-align: center; width: 32px;">Qty</th>
+              <th style="padding: 8px 5px; border-bottom: 2px solid #cbd5e1; text-align: right; width: 52px;">Area</th>
+              <th style="padding: 8px 5px; border-bottom: 2px solid #cbd5e1; text-align: right; width: 54px;">Rate (₹)</th>
+              <th style="padding: 8px 6px; border-bottom: 2px solid #cbd5e1; text-align: right; width: 72px;">Amount (₹)</th>
             </tr>
           </thead>
           <tbody>
@@ -2097,7 +2152,7 @@ export function generateQuotationPrintHtml(
             showBank
               ? `
           <div style="font-size: 10.5px; color: #334155; margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 6px;">
-            Bank: <strong>${profile.bankName}</strong> | A/C: <span class="font-mono font-bold">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span> | UPI: <span class="font-mono" style="color: #047857;">${profile.upiId}</span>
+            Bank: <strong>${profile.bankName}</strong> | A/C: <span class="font-mono font-bold">${profile.accountNo}</span> | IFSC: <span class="font-mono">${profile.ifscCode}</span>${profile.upiId?.trim() ? ` | UPI: <span class="font-mono" style="color: #047857;">${profile.upiId.trim()}</span>` : ''}
           </div>
           `
               : ''
@@ -2182,13 +2237,17 @@ export function generateQuotationPrintHtml(
 
       ${renderSiteReferencePhotosHtml(options)}
 
-      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
+      ${
+        showSignatures
+          ? `<div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 11px;">
         ${renderCustomerApprovalBlockHtml(options, 'Customer Acceptance Signature')}
         <div class="text-right">
           <div>For <strong>${profile.shopName}</strong></div>
           <div style="margin-top: 26px; font-weight: 600;">Proprietor / Authorized Partner</div>
         </div>
-      </div>
+      </div>`
+          : ''
+      }
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>

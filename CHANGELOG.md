@@ -6,6 +6,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2026-12-26]
+
+### Changed
+- **Compact UPVC Window / Door Typology Selector & Distinct Technical SVGs**:
+  - Redesigned [`ProductSelector.tsx`](src/components/quotation/ProductSelector.tsx) into a clean, compact SaaS typology picker (`rounded-[11px]`, crisp border-first cards without heavy shadows, blue selected fill/border/checkmark, `~148px` min height, semantic full-card `<button type="button">` with `aria-pressed` & focus rings, `role="tablist"`/`role="tab"` category navigation with mobile `.no-scrollbar` horizontal swipe in [`index.css`](src/index.css), and responsive `1/2/3/4/5`-column grid breakpoints tuned for Android phones, tablets, laptops, and large desktops).
+  - Fixed live rate resolution in [`ProductSelector.tsx`](src/components/quotation/ProductSelector.tsx) so cards display active customized shop rates and pricing units (`/sq.ft` vs `/unit` for `fixed_unit`, or graceful fallback) from `rateSheet` instead of static defaults.
+  - Upgraded [`MiniDiagramThumbnail.tsx`](src/components/diagram/MiniDiagramThumbnail.tsx) with crisp `viewBox="0 0 64 44"` technical vector schematics distinguishing every typology (`top-hung-vent` awning triangle, `upvc-louver-vent` blades, `tilt-turn-win` dual-axis action, `combination-win` fixed+casement mullion, `french-door`, `folding-bifold-door`, `fixed-sliding-door`, `fixed-glass-partition`, `3track` mesh panel, `4track` bi-parting arrows, and `custom-upvc-product`).
+- **Action-Adjacent & Auto-Focused Form Validation (Options 1 + 2 + 4)**:
+  - Added [`formFocus.ts`](src/utils/formFocus.ts) (`focusInvalidField`) to smoothly scroll validation-failed inputs into view and focus them across [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx), [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx), [`CustomersView.tsx`](src/components/views/CustomersView.tsx), [`CustomerModal.tsx`](src/components/modals/CustomerModal.tsx), and [`CustomerDetailModal.tsx`](src/components/modals/CustomerDetailModal.tsx).
+  - Replaced silent native browser `required` tooltips with `noValidate` and post-submit inline field errors under Name/Mobile, moved `<ErrorAlert />` and `<DuplicateCustomerAlert />` right above **Save** / **Proceed** buttons (contextualizing stepper vs bottom-action errors), and made the Step 1 Invoice Continue CTA interactive so mobile taps immediately reveal why Save/Proceed is blocked without scrolling up.
+- **Compact Step 1 Client Picker & Sticky Mobile Proceed Bar**:
+  - Redesigned the Step 1 existing-client cards in [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx) into compact 2-line rows with inline `View / Edit / Delete` icon buttons (cutting vertical card height ~65%), prioritized the active customer first, added top-6 pagination (`Show All Clients (+N more)`) while keeping search across all clients, and added a sticky mobile `Selected Client -> Step 2: Add Items` bottom bar above Android navigation tabs.
+- **Mobile-First Quotation Metadata Header**:
+  - Replaced the wrapped multi-row dark header ribbon on `< sm` viewports in [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx) with a clean light 2-row metadata card featuring `Quote No`, active `Client`, item/unit badge, and a symmetrical 3-column `Date | Valid Upto | Term` grid with `.date-input-no-icon` in [`index.css`](src/index.css) (eliminating Android WebView's duplicate calendar icon and aligning Stepper horizontal padding `px-3 sm:px-6`), and removed the `• Vector CAD` suffix from the Step 2 stepper subtitle.
+- **Two-Row Segmented Control for Measurement Unit**:
+  - Redesigned the **Measurement Unit** selector in [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx) into a unified 3-column, 2-row segmented control (`Inches`, `In + Soot`, `Soot` / `mm`, `cm`, `Feet`) inside a `rounded-[14px]` neutral track (`p-[5px]`, `gap-[3px]`, `min-h-[44px]` touch segments, active blue fill + checkmark icon, active-unit badge, `aria-pressed`, and arrow-key navigation) while preserving all existing `toInches`/`fromInches`/`inchesToInchesAndSoot` conversion semantics.
+- **Typology & Client Toggle Deselection & Disabled Configuration Lock**:
+  - Enabled clicking/tapping an already-selected typology card ([`ProductSelector.tsx`](src/components/quotation/ProductSelector.tsx)) or existing customer row ([`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx)) again to deselect it cleanly.
+  - Locked **Dimensions & Configuration** ([`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx)) via a disabled `<fieldset>` (`opacity-50 pointer-events-none`), disabled mode toggle, and amber unlock prompt until a window/door typology is selected, and populated **Standard Configuration (Product Specific)** controls across `combination-win`, `folding-bifold-door`, `fixed-glazed-win`, `fixed-glass-partition`, and `custom-upvc-product` so no typology renders an empty configuration box.
+- **Mobile Drawer Edge Swipe Across Multi-Step Flows & Full Mobile Item Card Specs**:
+  - Updated [`backNavigation.ts`](src/utils/backNavigation.ts) & [`drawerSwipe.ts`](src/utils/drawerSwipe.ts) (`hasBlockingDrawerOverlay`, `{ blocksDrawerSwipe: false }` on step-history hooks in [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx) and [`CreateInvoiceView.tsx`](src/components/views/CreateInvoiceView.tsx)) so left-edge sidebar swipes work across Quotations, Step 2/3, and Invoices instead of being blocked by step history.
+  - Upgraded mobile `< md` cards in [`QuotationTable.tsx`](src/components/quotation/QuotationTable.tsx) via shared helpers (`renderItemSpecsBadges`, `renderItemTaxDiscountControls`, `renderInlinePriceControl`) to display Profile Brand, Glass Package, Hardware/Accessories summary, editable HSN / GST % / `+GST Excl|Incl` / Discount controls, and inline Rate editing matching desktop.
+- **Single Step 2 Add Action on Android & Cleaner Design Preview Header**:
+  - Removed the duplicate inline **Add** button on mobile viewports (`hidden md:flex` in [`ConfigurationForm.tsx`](src/components/quotation/ConfigurationForm.tsx)), keeping the thumb-friendly sticky **`Add to Quote`** bar active only once a typology is selected (`currentStep === 2 && Boolean(typologyId)` in [`NewQuotationBuilder.tsx`](src/components/views/NewQuotationBuilder.tsx)).
+  - Refined the preview header in [`ParametricElevation.tsx`](src/components/diagram/ParametricElevation.tsx) to **`Design Preview`** + **`Opening Size: ...`** using exact `widthDimLabel × heightDimLabel` (`actualW`/`actualH`), eliminating CAD jargon and dimension mismatches for sizes below `12"`.
+
+---
+
 ## [2026-12-25]
 
 ### Added

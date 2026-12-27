@@ -35,7 +35,6 @@ import { lookupGstDetails, parseGstinStructure, resolvePlaceOfSupply, isValidEWa
 import {
   buildDocumentFilename,
   printDocument,
-  downloadPrintableHtml,
   generateInvoicePrintHtml,
   generateReceiptVoucherHtml,
 } from '../../utils/printDocument';
@@ -760,18 +759,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
     }
   };
 
-  const handleDownloadHtml = () => {
-    const targetInvoice = getEffectiveInvoice();
-    const html = generateInvoicePrintHtml(targetInvoice, businessProfile, selectedTemplate, getPrintOpts());
-    const docFilename = buildDocumentFilename(
-      targetInvoice.customer.companyName || targetInvoice.customer.name,
-      targetInvoice.invoiceNumber
-    );
-    downloadPrintableHtml(docFilename, html);
-    setDownloadSuccess(true);
-    setTimeout(() => setDownloadSuccess(false), 2500);
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/70 backdrop-blur-xs overflow-hidden overscroll-contain animate-in fade-in printable-modal-overlay"
@@ -1009,18 +996,6 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                             <span>Send Auto WhatsApp Alert</span>
                           </button>
                         )}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowMoreActions(false);
-                            handleDownloadHtml();
-                          }}
-                          className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
-                        >
-                          <Download className="w-4 h-4 text-slate-500 shrink-0" />
-                          <span>{downloadSuccess ? 'HTML Saved!' : 'Download Printable HTML'}</span>
-                        </button>
 
                         <button
                           type="button"
@@ -2255,7 +2230,9 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                       <div>Bank Name: <strong>{businessProfile.bankName}</strong></div>
                       <div>Account No: <strong className="font-mono">{businessProfile.accountNo}</strong></div>
                       <div>IFSC Code: <strong className="font-mono">{businessProfile.ifscCode}</strong></div>
-                      <div>UPI ID: <strong className="font-mono text-emerald-800">{businessProfile.upiId}</strong></div>
+                      {businessProfile.upiId?.trim() && (
+                        <div>UPI ID: <strong className="font-mono text-emerald-800">{businessProfile.upiId.trim()}</strong></div>
+                      )}
                     </div>
                   </div>
 

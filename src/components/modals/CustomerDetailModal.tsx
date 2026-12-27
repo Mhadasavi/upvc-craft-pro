@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Customer, CustomerSiteAddress, CustomerType, Invoice, Quotation } from '../../types';
 import { computeGstTotals, formatINR } from '../../utils/calculations';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { focusInvalidField } from '../../utils/formFocus';
 import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
 import { PLACE_OF_SUPPLY_OPTIONS } from '../../utils/gstLookup';
@@ -165,16 +166,23 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const cleanPhone = customer.mobile.replace(/[^0-9]/g, '');
   const waUrl = cleanPhone.length >= 10 ? `https://wa.me/${cleanPhone}` : `https://wa.me/`;
 
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const [editSubmitted, setEditSubmitted] = useState(false);
+
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    setEditSubmitted(true);
     setEditError(null);
     if (!name.trim()) {
       setEditError('Customer name cannot be empty.');
+      focusInvalidField(nameInputRef);
       return;
     }
     const mobileCheck = validateIndianMobile(mobile);
     if (!mobileCheck.valid) {
       setEditError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      focusInvalidField(mobileInputRef);
       return;
     }
     const dupMatch = findDuplicateCustomer(
@@ -190,6 +198,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
       setEditError('Another customer already uses this mobile number. Confirm below if they intentionally share the same phone.');
       return;
     }
+    setEditSubmitted(false);
     setEditError(null);
 
     const cleanGstin = gstin.trim().toUpperCase();
@@ -295,18 +304,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
         <div className="p-4 sm:p-6 overflow-y-auto flex-1 flex flex-col gap-5">
           {/* Edit Form Mode */}
           {isEditing ? (
-            <form onSubmit={handleSaveEdit} className="bg-blue-50/50 rounded-xl p-5 border border-blue-200 flex flex-col gap-4">
-              {editError && (
-                <ErrorAlert message={editError} onDismiss={() => setEditError(null)} />
-              )}
-              <DuplicateCustomerAlert
-                match={editDuplicateMatch}
-                sharedMobileConfirmed={allowSharedMobileSave}
-                onConfirmSharedMobile={() => {
-                  setAllowSharedMobileSave(true);
-                  setEditError(null);
-                }}
-              />
+            <form noValidate onSubmit={handleSaveEdit} className="bg-blue-50/50 rounded-xl p-5 border border-blue-200 flex flex-col gap-4">
               <div className="flex items-center justify-between pb-2 border-b border-blue-200/60">
                 <div className="flex items-center gap-2">
                   <Edit2 className="w-4 h-4 text-blue-700" />
@@ -319,12 +317,22 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">Contact Person Name *</label>
                   <input
+                    ref={nameInputRef}
                     type="text"
-                    required
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className={`w-full h-9 px-3 rounded-lg border bg-white font-medium text-slate-900 focus:outline-none focus:ring-2 ${
+                      editSubmitted && !name.trim()
+                        ? 'border-red-400 bg-red-50/40 focus:ring-red-500'
+                        : 'border-slate-300 focus:ring-blue-600'
+                    }`}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (e.target.value.trim()) setEditError(null);
+                    }}
                   />
+                  {editSubmitted && !name.trim() && (
+                    <ErrorAlert variant="inline" message="Customer name cannot be empty." />
+                  )}
                 </div>
                 <div>
                   <label className="font-bold text-slate-800 block mb-1">Company / Project / Society</label>
@@ -340,7 +348,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   <label className="font-bold text-slate-800 block mb-1">Mobile Number *</label>
                   {(() => {
                     const liveCheck = validateIndianMobile(mobile);
-                    const showInvalid = Boolean(mobile.trim() && !liveCheck.valid);
+                    const showInvalid = Boolean((mobile.trim() || editSubmitted) && !liveCheck.valid);
                     return (
                       <>
                         <div className="relative flex items-center">
@@ -348,10 +356,10 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                             +91
                           </span>
                           <input
+                            ref={mobileInputRef}
                             type="tel"
                             inputMode="numeric"
                             maxLength={16}
-                            required
                             placeholder="9876543210"
                             className={`w-full h-9 pl-10 pr-3 rounded-lg border bg-white font-mono text-slate-900 focus:outline-none focus:ring-2 ${
                               showInvalid
@@ -359,7 +367,10 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                                 : 'border-slate-300 focus:ring-blue-600'
                             }`}
                             value={mobile}
-                            onChange={(e) => setMobile(sanitizePhoneInput(e.target.value))}
+                            onChange={(e) => {
+                              setMobile(sanitizePhoneInput(e.target.value));
+                              setEditError(null);
+                            }}
                           />
                         </div>
                         {showInvalid && (
@@ -564,10 +575,27 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                 )}
               </div>
 
+              <DuplicateCustomerAlert
+                match={editDuplicateMatch}
+                sharedMobileConfirmed={allowSharedMobileSave}
+                onConfirmSharedMobile={() => {
+                  setAllowSharedMobileSave(true);
+                  setEditError(null);
+                }}
+              />
+
+              {editError && (
+                <ErrorAlert message={editError} onDismiss={() => setEditError(null)} />
+              )}
+
               <div className="flex justify-end gap-2 pt-2 border-t border-blue-200/60">
                 <button
                   type="button"
-                  onClick={() => setIsEditing(false)}
+                  onClick={() => {
+                    setEditSubmitted(false);
+                    setEditError(null);
+                    setIsEditing(false);
+                  }}
                   className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold transition-colors"
                 >
                   Cancel

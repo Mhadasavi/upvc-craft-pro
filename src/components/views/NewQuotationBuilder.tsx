@@ -17,15 +17,22 @@ import {
   QuotationItem,
   QuotationStatus,
   RateSheetItem,
+  SashPanelType,
+  SashSlideDirection,
   SupplyNature,
   TaxCategory,
 } from '../../types';
 import { PRODUCT_TYPOLOGIES } from '../../data/initialData';
 import {
+  buildDefaultSashDirections,
+  buildDefaultSashTypes,
   calculateAreaSqFt,
   calculateItemCost,
+  clampSlidingPanelCount,
   fromInches,
   getHardwareCostPerUnit,
+  resolveSashDirections,
+  resolveSashTypes,
   toInches,
   dateStringToIso,
   isoToDisplayDate,
@@ -81,6 +88,7 @@ import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import { formatINR } from '../../utils/calculations';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { findDuplicateCustomer } from '../../utils/customerDedup';
+import { focusInvalidField } from '../../utils/formFocus';
 import { DuplicateCustomerAlert } from '../common/DuplicateCustomerAlert';
 import { ErrorAlert } from '../common/ErrorAlert';
 import { useLanguage } from '../../context/LanguageContext';
@@ -133,6 +141,29 @@ interface NewQuotationBuilderProps {
   onFinalizeInvoice: (targetQuote?: Quotation) => void;
 }
 
+/**
+ * Maps a sliding track count change to the matching sliding window/door typology
+ * so product name, rate-sheet price, and Print/Design CAD stay consistent.
+ */
+export function resolveSlidingTypologyForTracks(
+  currentId: ProductTypologyId | '',
+  nextTracks: number
+): ProductTypologyId | '' {
+  if (
+    currentId === '2track-sliding-win' ||
+    currentId === '3track-sliding-win' ||
+    currentId === '4track-sliding-win'
+  ) {
+    if (nextTracks === 3) return '3track-sliding-win';
+    if (nextTracks === 4) return '4track-sliding-win';
+    return '2track-sliding-win';
+  }
+  if (currentId === '2track-sliding-door' || currentId === '3track-sliding-door') {
+    return nextTracks === 3 ? '3track-sliding-door' : '2track-sliding-door';
+  }
+  return currentId;
+}
+
 export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   quoteNumber,
   quoteDate,
@@ -173,6 +204,24 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const { language, t } = useLanguage();
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(initialStep);
   const [builderError, setBuilderError] = useState<string | null>(null);
+  const [builderErrorLocation, setBuilderErrorLocation] = useState<
+    'stepper' | 'step1-form' | 'step2-footer' | 'step3-summary'
+  >('stepper');
+  const [newCustomerSubmitted, setNewCustomerSubmitted] = useState(false);
+  const newNameInputRef = useRef<HTMLInputElement>(null);
+  const newMobileInputRef = useRef<HTMLInputElement>(null);
+
+  const reportBuilderError = (
+    message: string,
+    location: 'stepper' | 'step1-form' | 'step2-footer' | 'step3-summary' = 'stepper'
+  ) => {
+    setBuilderError(message);
+    setBuilderErrorLocation(location);
+  };
+
+  const clearBuilderError = () => {
+    setBuilderError(null);
+  };
 
   // Customer Management Modals (View, Edit, Delete CRUD)
   const [modalCustomer, setModalCustomer] = useState<Customer | null>(null);
@@ -244,13 +293,17 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     }
   }, [currentStep]);
 
-  useRegisterBackDismiss(stepHistory.length > 0, () => {
-    const prev = stepHistory[stepHistory.length - 1];
-    if (!prev) return;
-    isPoppingStepRef.current = true;
-    setStepHistory((h) => h.slice(0, -1));
-    setCurrentStep(prev);
-  });
+  useRegisterBackDismiss(
+    stepHistory.length > 0,
+    () => {
+      const prev = stepHistory[stepHistory.length - 1];
+      if (!prev) return;
+      isPoppingStepRef.current = true;
+      setStepHistory((h) => h.slice(0, -1));
+      setCurrentStep(prev);
+    },
+    { blocksDrawerSwipe: false }
+  );
 
   // Extra charges, discount & supply nature state
   const [extraCharges, setExtraCharges] = useState<ExtraCharge[]>(() => initialExtraCharges || []);
@@ -277,10 +330,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   // Directly construct full quotation and trigger GST invoice conversion
   const handleFinalizeFromSummary = () => {
     if (!items || items.length === 0) {
-      setBuilderError('Please add at least one window or door to the quotation before creating a GST invoice.');
+      reportBuilderError(
+        'Please add at least one window or door to the quotation before creating a GST invoice.',
+        'step3-summary'
+      );
       return;
     }
-    setBuilderError(null);
+    clearBuilderError();
     const currentQuoteObj: Quotation = {
       id: `quo-${quoteNumber}`,
       quoteNumber,
@@ -307,6 +363,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   // Step 1: Customer Search & Quick Registration
   const [customerSearch, setCustomerSearch] = useState('');
   const [step1Mode, setStep1Mode] = useState<'existing' | 'new'>('existing');
+  const [showAllCustomers, setShowAllCustomers] = useState(false);
+  const STEP1_INITIAL_CUSTOMER_LIMIT = 6;
 
   // New Customer Form States
   const [newName, setNewName] = useState('');
@@ -360,13 +418,19 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
   const handleCreateAndSelectCustomer = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    setNewCustomerSubmitted(true);
     if (!newName.trim()) {
-      setBuilderError('Please enter Customer / Contact Person Name.');
+      reportBuilderError('Please enter Customer / Contact Person Name.', 'step1-form');
+      focusInvalidField(newNameInputRef);
       return;
     }
     const mobileCheck = validateIndianMobile(newMobile);
     if (!mobileCheck.valid) {
-      setBuilderError(mobileCheck.error || 'Please enter a valid 10-digit mobile number.');
+      reportBuilderError(
+        mobileCheck.error || 'Please enter a valid 10-digit mobile number.',
+        'step1-form'
+      );
+      focusInvalidField(newMobileInputRef);
       return;
     }
     const dupMatch = findDuplicateCustomer(allCustomers, {
@@ -375,14 +439,21 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       gstin: newGstin,
     });
     if (dupMatch?.isExact) {
-      setBuilderError(`${dupMatch.message} Click "Use Existing Customer" instead.`);
+      reportBuilderError(
+        `${dupMatch.message} Click "Use Existing Customer" instead.`,
+        'step1-form'
+      );
       return;
     }
     if (dupMatch && !dupMatch.isExact && !allowSharedMobileSave) {
-      setBuilderError('This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway".');
+      reportBuilderError(
+        'This mobile number already belongs to another customer. Use the existing customer or click "Save Separate Record Anyway".',
+        'step1-form'
+      );
       return;
     }
-    setBuilderError(null);
+    setNewCustomerSubmitted(false);
+    clearBuilderError();
     const cleanGst = newGstin.trim().toUpperCase();
     const resolvedState = newStateName.trim() || profile.state || '';
     const created: Customer = {
@@ -494,18 +565,35 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     onUpdateItems(updatedItems);
   };
 
-  // Filter existing customers by search query
-  const filteredCustomers = allCustomers.filter((c) => {
-    if (!customerSearch.trim()) return true;
-    const q = customerSearch.toLowerCase();
-    return (
-      c.name.toLowerCase().includes(q) ||
-      (c.companyName && c.companyName.toLowerCase().includes(q)) ||
-      c.mobile.toLowerCase().includes(q) ||
-      c.city.toLowerCase().includes(q) ||
-      (c.gstin && c.gstin.toLowerCase().includes(q))
-    );
-  });
+  // Filter existing customers by search query, keeping currently selected customer first
+  const filteredCustomers = React.useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    const matches = allCustomers.filter((c) => {
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.companyName && c.companyName.toLowerCase().includes(q)) ||
+        c.mobile.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        (c.gstin && c.gstin.toLowerCase().includes(q))
+      );
+    });
+    if (q || !customer?.id) return matches;
+    return [...matches].sort((a, b) => {
+      if (a.id === customer.id && b.id !== customer.id) return -1;
+      if (b.id === customer.id && a.id !== customer.id) return 1;
+      return 0;
+    });
+  }, [allCustomers, customerSearch, customer?.id]);
+
+  const visibleCustomers = React.useMemo(() => {
+    if (customerSearch.trim() || showAllCustomers) {
+      return filteredCustomers;
+    }
+    return filteredCustomers.slice(0, STEP1_INITIAL_CUSTOMER_LIMIT);
+  }, [filteredCustomers, customerSearch, showAllCustomers]);
+
+  const hiddenCustomerCount = Math.max(0, filteredCustomers.length - visibleCustomers.length);
 
   // Quotation Dates
   const [currentQuoteDate, setCurrentQuoteDate] = useState<string>(() => {
@@ -521,6 +609,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   // Date input refs for opening calendar picker
   const topQuoteDateRef = useRef<HTMLInputElement>(null);
   const topValidUptoRef = useRef<HTMLInputElement>(null);
+  const mobileQuoteDateRef = useRef<HTMLInputElement>(null);
+  const mobileValidUptoRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (quoteDate) setCurrentQuoteDate(quoteDate);
@@ -571,6 +661,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
   const [trackCount, setTrackCount] = useState<number>(2);
   const [panelCount, setPanelCount] = useState<number>(2);
+  const [sashTypes, setSashTypes] = useState<SashPanelType[]>([]);
+  const [sashDirections, setSashDirections] = useState<SashSlideDirection[]>([]);
+  const [selectedPanelIndex, setSelectedPanelIndex] = useState<number>(0);
   const [openingDirection, setOpeningDirection] = useState<OpeningDirection>('slide-left');
   const [pricingMode, setPricingMode] = useState<PricingMode>('auto');
   const [customRatePerSqFt, setCustomRatePerSqFt] = useState<number>(420);
@@ -642,10 +735,21 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   ]);
 
   const handleSelectTypology = (typ: ProductTypologyMeta, catalogItem?: RateSheetItem) => {
+    const nextDir: OpeningDirection = typ.isOpenable ? 'swing-right' : typ.isSliding ? 'slide-left' : 'fixed';
     setTypologyId(typ.id);
     setProductName(typ.name);
     setTrackCount(typ.defaultTracks);
-    setPanelCount(typ.defaultPanels);
+    const nextPanels = typ.isSliding
+      ? clampSlidingPanelCount(typ.defaultTracks, typ.defaultPanels)
+      : typ.defaultPanels;
+    setPanelCount(nextPanels);
+    setSashTypes(
+      typ.isSliding
+        ? buildDefaultSashTypes(nextPanels, typ.id, accessories.mosquitoMesh, nextDir)
+        : []
+    );
+    setSashDirections(typ.isSliding ? buildDefaultSashDirections(nextPanels, nextDir) : []);
+    setSelectedPanelIndex(0);
     setSelectedCatalogMeta(catalogItem);
     const typRate = catalogItem?.baseRatePerSqFt ?? rateSheet.find((r) => r.typologyId === typ.id)?.baseRatePerSqFt ?? typ.baseRatePerSqFt;
     setCustomRatePerSqFt(typRate);
@@ -659,17 +763,103 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     }
 
     // Default opening direction based on typology (leave dimensions & qty untouched for explicit entry)
-    if (typ.isOpenable) {
-      setOpeningDirection('swing-right');
-    } else if (typ.isSliding) {
-      setOpeningDirection('slide-left');
-    } else {
-      setOpeningDirection('fixed');
+    setOpeningDirection(nextDir);
+  };
+
+  const handleDeselectTypology = () => {
+    setTypologyId('');
+    setProductName('');
+    setSashTypes([]);
+    setSashDirections([]);
+    setSelectedCatalogMeta(undefined);
+  };
+
+  const handleUpdateTrackCount = (nextTracks: number) => {
+    if (typologyId === 'fixed-sliding-door') {
+      const clampedPanels = clampSlidingPanelCount(2, panelCount);
+      setTrackCount(2);
+      setPanelCount(clampedPanels);
+      setSashTypes((prev) =>
+        resolveSashTypes(clampedPanels, typologyId, accessories.mosquitoMesh, openingDirection, prev)
+      );
+      setSashDirections((prev) => resolveSashDirections(clampedPanels, openingDirection, prev));
+      setSelectedPanelIndex((prev) => Math.min(clampedPanels - 1, Math.max(0, prev)));
+      return;
+    }
+
+    const targetTypologyId = resolveSlidingTypologyForTracks(typologyId, nextTracks);
+    if (targetTypologyId && targetTypologyId !== typologyId) {
+      const targetMeta = PRODUCT_TYPOLOGIES.find((t) => t.id === targetTypologyId);
+      const targetCatalog = rateSheet.find((r) => r.typologyId === targetTypologyId);
+      if (targetMeta) {
+        const nextPanels = clampSlidingPanelCount(targetMeta.defaultTracks, targetMeta.defaultPanels);
+        setTypologyId(targetMeta.id);
+        setProductName(targetCatalog?.name || targetMeta.name);
+        setSelectedCatalogMeta(targetCatalog);
+        setTrackCount(targetMeta.defaultTracks);
+        setPanelCount(nextPanels);
+        setSashTypes(
+          buildDefaultSashTypes(nextPanels, targetMeta.id, accessories.mosquitoMesh, openingDirection)
+        );
+        setSashDirections(buildDefaultSashDirections(nextPanels, openingDirection));
+        setSelectedPanelIndex(0);
+        const typRate = targetCatalog?.baseRatePerSqFt ?? targetMeta.baseRatePerSqFt;
+        setCustomRatePerSqFt(typRate);
+        if (!editingItemId && pricingMode === 'fixed_unit') {
+          setFixedUnitPrice(typRate);
+        }
+        return;
+      }
+    }
+
+    const clampedPanels = clampSlidingPanelCount(nextTracks, panelCount);
+    setTrackCount(nextTracks);
+    setPanelCount(clampedPanels);
+    setSashTypes((prev) =>
+      resolveSashTypes(clampedPanels, typologyId, accessories.mosquitoMesh, openingDirection, prev)
+    );
+    setSashDirections((prev) => resolveSashDirections(clampedPanels, openingDirection, prev));
+    setSelectedPanelIndex((prev) => Math.min(clampedPanels - 1, Math.max(0, prev)));
+  };
+
+  const handleUpdatePanelCount = (nextPanels: number) => {
+    const isSlidingItem = typologyId.includes('sliding') && typologyId !== 'combination-win';
+    if (isSlidingItem) {
+      const effectiveTracks = typologyId === 'fixed-sliding-door' ? 2 : trackCount;
+      const clamped = clampSlidingPanelCount(effectiveTracks, nextPanels);
+      setPanelCount(clamped);
+      setSashTypes((prev) =>
+        resolveSashTypes(clamped, typologyId, accessories.mosquitoMesh, openingDirection, prev)
+      );
+      setSashDirections((prev) => resolveSashDirections(clamped, openingDirection, prev));
+      setSelectedPanelIndex((prev) => Math.min(clamped - 1, Math.max(0, prev)));
+      return;
+    }
+    setPanelCount(nextPanels);
+  };
+
+  const handleUpdateOpeningDirection = (nextDir: OpeningDirection) => {
+    setOpeningDirection(nextDir);
+    if (typologyId.includes('sliding') && typologyId !== 'combination-win') {
+      setSashDirections(buildDefaultSashDirections(panelCount, nextDir));
     }
   };
 
   const handleToggleAccessory = (key: keyof ItemAccessories) => {
-    setAccessories((prev) => ({ ...prev, [key]: !prev[key] }));
+    const nextValue = !accessories[key];
+    setAccessories((prev) => ({ ...prev, [key]: nextValue }));
+    if (key === 'mosquitoMesh' && typologyId.includes('sliding') && typologyId !== 'combination-win') {
+      setSashTypes((prev) => {
+        const current = resolveSashTypes(panelCount, typologyId, !nextValue, openingDirection, prev);
+        if (nextValue) {
+          if (current.includes('mesh')) return current;
+          const updated = [...current];
+          updated[updated.length - 1] = 'mesh';
+          return updated;
+        }
+        return current.map((t) => (t === 'mesh' ? 'glass' : t));
+      });
+    }
   };
 
   const handleAddOrUpdateItem = () => {
@@ -728,6 +918,14 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       itemTotal: costBreakdown.subtotal,
       trackCount,
       panelCount,
+      sashTypes:
+        typologyId.includes('sliding') && typologyId !== 'combination-win'
+          ? resolveSashTypes(panelCount, typologyId, accessories.mosquitoMesh, openingDirection, sashTypes)
+          : undefined,
+      sashDirections:
+        typologyId.includes('sliding') && typologyId !== 'combination-win'
+          ? resolveSashDirections(panelCount, openingDirection, sashDirections)
+          : undefined,
       openingDirection,
       profileSeries: '60mm Multi-Chamber Class A',
       reinforcementThickness: '1.2mm GI Galvanized',
@@ -754,6 +952,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         if (existing.glassPackage !== glassPackage) return false;
         if (existing.trackCount !== trackCount) return false;
         if (existing.panelCount !== panelCount) return false;
+        if (JSON.stringify(existing.sashTypes || []) !== JSON.stringify(newItem.sashTypes || [])) return false;
+        if (JSON.stringify(existing.sashDirections || []) !== JSON.stringify(newItem.sashDirections || [])) return false;
         if (existing.openingDirection !== openingDirection) return false;
         if ((existing.pricingMode || 'auto') !== pricingMode) return false;
         if (pricingMode === 'custom_sqft' && existing.ratePerSqFt !== baseRatePerSqFt) return false;
@@ -847,6 +1047,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     setFittingRatePerSqFt(item.fittingCostPerSqFt !== undefined ? item.fittingCostPerSqFt : 40);
     setTrackCount(item.trackCount || 2);
     setPanelCount(item.panelCount || 2);
+    setSashTypes(item.sashTypes ? [...item.sashTypes] : []);
+    setSashDirections(item.sashDirections ? [...item.sashDirections] : []);
     setOpeningDirection(item.openingDirection || 'slide-left');
     setPricingMode(item.pricingMode || 'auto');
     setCustomRatePerSqFt(item.ratePerSqFt);
@@ -929,8 +1131,140 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
 
   return (
     <div className="flex flex-col w-full pb-10">
-      {/* Top Action & Status Ribbon */}
-      <div className="bg-slate-900 text-white px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 text-xs border-b border-slate-800">
+      {/* Mobile-First Clean Quotation Metadata Header (< sm) */}
+      <div className="sm:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-2.5 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-md border border-blue-200/90 dark:border-blue-800 shrink-0">
+              <span className="font-sans text-[9.5px] uppercase tracking-wider font-semibold text-blue-600/80 dark:text-blue-400">
+                {language === 'hi' ? 'कोटे. नं.:' : 'Quote No:'}
+              </span>
+              <span>{quoteNumber}</span>
+            </span>
+            {isCustomerSelected && (
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                • {customer.name}
+              </span>
+            )}
+          </div>
+
+          {(currentStep > 1 || items.length > 0) && (
+            <span className="inline-flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2 py-0.5 rounded-md font-mono text-[10.5px] font-bold text-slate-800 dark:text-slate-100 shrink-0">
+              <span className={items.length === 0 ? 'text-amber-600 dark:text-amber-400' : 'text-blue-700 dark:text-blue-400'}>
+                {items.length}
+              </span>
+              <span>{items.length === 1 ? 'Item' : 'Items'}</span>
+              <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                ({totalUnits} {totalUnits === 1 ? 'Unit' : 'Units'})
+              </span>
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 items-stretch">
+          <div
+            onClick={() => {
+              try {
+                mobileQuoteDateRef.current?.showPicker();
+              } catch {
+                mobileQuoteDateRef.current?.focus();
+              }
+            }}
+            className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 flex flex-col justify-center cursor-pointer active:bg-slate-100 min-w-0"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400">
+                Date
+              </span>
+              <Calendar className="w-3 h-3 text-blue-600 shrink-0" />
+            </div>
+            <input
+              ref={mobileQuoteDateRef}
+              aria-label="Quotation Date"
+              type="date"
+              value={dateStringToIso(currentQuoteDate)}
+              onChange={(e) => {
+                const newDisplay = isoToDisplayDate(e.target.value);
+                setCurrentQuoteDate(newDisplay);
+                if (onUpdateQuoteDate) onUpdateQuoteDate(newDisplay);
+                const updatedValid = calculateValidUntilDate(newDisplay, validityDays);
+                setCurrentValidUntil(updatedValid);
+                if (onUpdateValidUntil) onUpdateValidUntil(updatedValid);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.showPicker();
+                } catch {}
+              }}
+              className="date-input-no-icon bg-transparent text-slate-900 dark:text-slate-100 font-mono font-bold text-[11.5px] leading-tight w-full cursor-pointer focus:outline-none p-0 mt-0.5"
+            />
+          </div>
+
+          <div
+            onClick={() => {
+              try {
+                mobileValidUptoRef.current?.showPicker();
+              } catch {
+                mobileValidUptoRef.current?.focus();
+              }
+            }}
+            className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 flex flex-col justify-center cursor-pointer active:bg-slate-100 min-w-0"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400">
+                Valid Upto
+              </span>
+              <Clock className="w-3 h-3 text-emerald-600 shrink-0" />
+            </div>
+            <input
+              ref={mobileValidUptoRef}
+              aria-label="Mobile Valid Upto Date"
+              type="date"
+              value={dateStringToIso(currentValidUntil)}
+              onChange={(e) => {
+                const newDisplay = isoToDisplayDate(e.target.value);
+                setCurrentValidUntil(newDisplay);
+                if (onUpdateValidUntil) onUpdateValidUntil(newDisplay);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                try {
+                  e.currentTarget.showPicker();
+                } catch {}
+              }}
+              className="date-input-no-icon bg-transparent text-emerald-700 dark:text-emerald-400 font-mono font-bold text-[11.5px] leading-tight w-full cursor-pointer focus:outline-none p-0 mt-0.5"
+            />
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 flex flex-col justify-center shrink-0">
+            <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 leading-none mb-0.5">
+              Term
+            </span>
+            <select
+              aria-label="Mobile Quote Validity Duration"
+              value={validityDays}
+              onChange={(e) => {
+                const days = parseInt(e.target.value, 10);
+                setValidityDays(days);
+                const newValid = calculateValidUntilDate(currentQuoteDate, days);
+                setCurrentValidUntil(newValid);
+                if (onUpdateValidUntil) onUpdateValidUntil(newValid);
+              }}
+              className="bg-transparent text-slate-800 dark:text-slate-100 font-mono text-[11.5px] font-bold cursor-pointer focus:outline-none leading-tight p-0"
+            >
+              <option value={15}>15d</option>
+              <option value={30}>30d</option>
+              <option value={45}>45d</option>
+              <option value={60}>60d</option>
+              <option value={90}>90d</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop Top Action & Status Ribbon (sm+) */}
+      <div className="hidden sm:flex bg-slate-900 text-white px-6 py-2.5 flex-wrap items-center justify-between gap-3 text-xs border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <span
@@ -1066,7 +1400,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       </div>
 
       {/* Workflow Stepper Strip */}
-      <div className="px-6 pt-5 pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
+      <div className="px-3 sm:px-6 pt-3 sm:pt-5 pb-3 sm:pb-4 bg-white border-b border-slate-200/80 shadow-2xs">
         <div className="max-w-[1520px] w-full mx-auto flex flex-col gap-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {/* Step 1: Customer Details */}
@@ -1197,7 +1531,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   <span className="text-xs text-slate-500 truncate">
                     {!canAccessStep2
                       ? 'Requires Step 1: Client selection'
-                      : `${items.length} ${items.length === 1 ? 'Item' : 'Items'} Configured • Vector CAD`}
+                      : `${items.length} ${items.length === 1 ? 'Item' : 'Items'} Configured`}
                   </span>
                 </div>
               </div>
@@ -1290,9 +1624,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         </div>
       </div>
 
-      {builderError && (
+      {builderError && builderErrorLocation === 'stepper' && (
         <div className="max-w-[1520px] w-full mx-auto px-3 sm:px-6 pt-3">
-          <ErrorAlert message={builderError} onDismiss={() => setBuilderError(null)} />
+          <ErrorAlert message={builderError} onDismiss={clearBuilderError} />
         </div>
       )}
 
@@ -1300,7 +1634,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
       {/* STEP 1: CUSTOMER DETAILS (Opens automatically when creating new quote)     */}
       {/* ========================================================================= */}
       {currentStep === 1 && (
-        <div className="max-w-[1520px] w-full mx-auto p-3 sm:p-6 flex flex-col gap-4 sm:gap-6">
+        <div className="max-w-[1520px] w-full mx-auto p-3 sm:p-6 pb-24 md:pb-6 flex flex-col gap-4 sm:gap-6">
           {/* Step 1 Header Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1361,146 +1695,168 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     <input
                       type="text"
                       aria-label="Search existing clients"
-                      placeholder="Search by client name, mobile number, company, city, or GSTIN..."
+                      placeholder="Search name, phone, company, or GSTIN..."
                       value={customerSearch}
                       onChange={(e) => setCustomerSearch(e.target.value)}
                       className="w-full h-11 pl-10 pr-4 rounded-xl border border-slate-300 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
 
-                  {/* Customers Grid (scrollable container only on lg+ desktop so mobile avoids nested scroll traps) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:max-h-[480px] lg:overflow-y-auto pr-0.5">
-                    {filteredCustomers.map((c) => {
-                      const isSelected = c.id === customer.id;
-                      return (
-                        <div
-                          key={c.id}
-                          className={`text-left p-3.5 rounded-xl border transition-all flex flex-col justify-between gap-2.5 relative group ${
-                            isSelected
-                              ? 'border-blue-600 bg-blue-50/70 shadow-sm ring-2 ring-blue-200'
-                              : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
-                          }`}
+                  {/* Compact 2-Line Client Picker Rows */}
+                  {filteredCustomers.length === 0 ? (
+                    <div className="p-6 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-center flex flex-col items-center gap-2.5">
+                      <p className="text-xs font-medium text-slate-600">
+                        No clients match "{customerSearch.trim()}".
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCustomerSearch('')}
+                          className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
                         >
-                          <button
-                            type="button"
-                            onClick={() => onUpdateCustomer(c)}
-                            className="text-left w-full flex flex-col gap-2 cursor-pointer focus:outline-none"
-                          >
-                            <div className="flex items-start justify-between gap-2 w-full">
-                              <div className="min-w-0">
-                                <div className="font-bold text-slate-900 text-sm truncate">{c.name}</div>
-                                {c.companyName && (
-                                  <div className="text-[11px] text-slate-600 font-medium truncate flex items-center gap-1 mt-0.5">
-                                    <Building className="w-3 h-3 text-slate-400 shrink-0" />
-                                    <span>{c.companyName}</span>
-                                  </div>
-                                )}
-                              </div>
-                              {isSelected ? (
-                                <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold shrink-0 whitespace-nowrap">
-                                  Selected ✓
-                                </span>
-                              ) : (
-                                <span className="text-[10px] text-slate-400 font-semibold shrink-0 whitespace-nowrap group-hover:text-blue-600">
-                                  Tap to select
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex flex-col gap-1 text-[11px] text-slate-500 pt-2 border-t border-slate-100 w-full">
-                              <div className="flex items-center gap-1.5 font-mono">
-                                <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
-                                <span>{c.mobile}</span>
-                              </div>
-                              <div className="flex items-center gap-1.5 truncate">
-                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                <span className="truncate">{c.city || 'Noida'}, {c.address}</span>
-                              </div>
-                              {c.gstin && (
-                                <div className="font-mono text-[10px] text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded w-fit border border-indigo-200 font-bold">
-                                  GSTIN: {c.gstin}
+                          Clear Search
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewName(customerSearch.trim());
+                            setStep1Mode('new');
+                          }}
+                          className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          + Register New Customer
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 lg:max-h-[460px] lg:overflow-y-auto pr-0.5">
+                        {visibleCustomers.map((c) => {
+                          const isSelected = c.id === customer.id;
+                          const secondaryLine = [c.mobile, c.companyName, c.city]
+                            .filter(Boolean)
+                            .join(' • ');
+                          return (
+                            <div
+                              key={c.id}
+                              className={`p-2.5 sm:p-3 rounded-xl border transition-colors flex items-center justify-between gap-2 min-w-0 ${
+                                isSelected
+                                  ? 'border-blue-600 bg-blue-50/75 ring-1 ring-blue-600'
+                                  : 'border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={isSelected}
+                                title={isSelected ? 'Click again to deselect client' : undefined}
+                                onClick={() => {
+                                  if (isSelected) {
+                                    onUpdateCustomer({
+                                      id: '',
+                                      name: '',
+                                      mobile: '',
+                                      address: '',
+                                      city: '',
+                                    });
+                                    return;
+                                  }
+                                  onUpdateCustomer(c);
+                                }}
+                                className="flex-1 min-w-0 text-left flex flex-col gap-0.5 cursor-pointer focus:outline-none py-0.5"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-bold text-slate-900 text-[13px] sm:text-sm truncate">
+                                    {c.name}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold shrink-0 whitespace-nowrap">
+                                      Selected ✓
+                                    </span>
+                                  )}
+                                  {c.gstin && (
+                                    <span
+                                      title={`GSTIN: ${c.gstin}`}
+                                      className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 font-mono text-[9.5px] font-bold shrink-0"
+                                    >
+                                      GST
+                                    </span>
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          </button>
-
-                          {/* Customer Actions Toolbar (sibling of select button, never nested) */}
-                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-                            <span className="text-[10px] text-slate-400 font-semibold">Client Record:</span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                title="View Customer Profile & History"
-                                aria-label={`View ${c.name}`}
-                                onClick={() => {
-                                  setModalCustomer(c);
-                                  setModalEditMode(false);
-                                }}
-                                className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
+                                <div className="text-[11px] text-slate-500 font-mono truncate">
+                                  {secondaryLine}
+                                </div>
                               </button>
 
-                              <button
-                                type="button"
-                                title="Edit Customer Details"
-                                aria-label={`Edit ${c.name}`}
-                                onClick={() => {
-                                  setModalCustomer(c);
-                                  setModalEditMode(true);
-                                }}
-                                className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-
-                              {onDeleteCustomer && (
+                              {/* Sibling Action Icons (compact right-aligned, no extra vertical footer bar) */}
+                              <div className="flex items-center gap-0.5 shrink-0">
                                 <button
                                   type="button"
-                                  title="Delete Customer from Database"
-                                  aria-label={`Delete ${c.name}`}
-                                  onClick={() => setCustomerToDelete(c)}
-                                  className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                  title="View Customer Profile & History"
+                                  aria-label={`View ${c.name}`}
+                                  onClick={() => {
+                                    setModalCustomer(c);
+                                    setModalEditMode(false);
+                                  }}
+                                  className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Eye className="w-3.5 h-3.5" />
                                 </button>
-                              )}
+
+                                <button
+                                  type="button"
+                                  title="Edit Customer Details"
+                                  aria-label={`Edit ${c.name}`}
+                                  onClick={() => {
+                                    setModalCustomer(c);
+                                    setModalEditMode(true);
+                                  }}
+                                  className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+
+                                {onDeleteCustomer && (
+                                  <button
+                                    type="button"
+                                    title="Delete Customer from Database"
+                                    aria-label={`Delete ${c.name}`}
+                                    onClick={() => setCustomerToDelete(c)}
+                                    className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                          );
+                        })}
+                      </div>
+
+                      {!customerSearch.trim() && filteredCustomers.length > STEP1_INITIAL_CUSTOMER_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllCustomers((prev) => !prev)}
+                          className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <span>
+                            {showAllCustomers
+                              ? `Show Fewer Clients (Top ${STEP1_INITIAL_CUSTOMER_LIMIT})`
+                              : `Show All Clients (+${hiddenCustomerCount} more)`}
+                          </span>
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
               )}
 
               {/* MODE B: Register New Customer Form */}
               {step1Mode === 'new' && (
                 <form
+                  noValidate
                   onSubmit={handleCreateAndSelectCustomer}
                   className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-4"
                 >
-                  <DuplicateCustomerAlert
-                    match={duplicateCustomerMatch}
-                    useExistingLabel="Use Existing Customer"
-                    onUseExisting={(existing) => {
-                      onUpdateCustomer(existing);
-                      setAllowSharedMobileSave(false);
-                      setBuilderError(null);
-                      setStep1Mode('existing');
-                      setNewName('');
-                      setNewCompanyName('');
-                      setNewMobile('');
-                      setNewAddress('');
-                      setNewGstin('');
-                      setGstAutoFilled(false);
-                    }}
-                    sharedMobileConfirmed={allowSharedMobileSave}
-                    onConfirmSharedMobile={() => {
-                      setAllowSharedMobileSave(true);
-                      setBuilderError(null);
-                    }}
-                  />
                   {/* GSTIN auto-lookup prompt */}
                   <div className="p-3 bg-indigo-50/70 rounded-xl border border-indigo-200 flex flex-col gap-1.5">
                     <label className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
@@ -1527,13 +1883,26 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                         Customer / Contact Person Name *
                       </label>
                       <input
+                        ref={newNameInputRef}
                         type="text"
-                        required
                         placeholder="e.g. Rajesh Kumar"
                         value={newName}
-                        onChange={(e) => setNewName(e.target.value)}
-                        className="w-full h-9 px-3 rounded-lg border border-slate-300 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        onChange={(e) => {
+                          setNewName(e.target.value);
+                          if (e.target.value.trim()) clearBuilderError();
+                        }}
+                        className={`w-full h-9 px-3 rounded-lg border text-xs font-medium focus:outline-none focus:ring-2 ${
+                          newCustomerSubmitted && !newName.trim()
+                            ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
+                            : 'border-slate-300 focus:ring-blue-600'
+                        }`}
                       />
+                      {newCustomerSubmitted && !newName.trim() && (
+                        <ErrorAlert
+                          variant="inline"
+                          message="Please enter Customer / Contact Person Name."
+                        />
+                      )}
                     </div>
 
                     <div>
@@ -1555,7 +1924,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                       </label>
                       {(() => {
                         const liveCheck = validateIndianMobile(newMobile);
-                        const showInvalid = Boolean(newMobile.trim() && !liveCheck.valid);
+                        const showInvalid = Boolean(
+                          (newMobile.trim() || newCustomerSubmitted) && !liveCheck.valid
+                        );
                         return (
                           <>
                             <div className="relative flex items-center">
@@ -1563,13 +1934,16 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                                 +91
                               </span>
                               <input
+                                ref={newMobileInputRef}
                                 type="tel"
                                 inputMode="numeric"
                                 maxLength={16}
-                                required
                                 placeholder="9876543210"
                                 value={newMobile}
-                                onChange={(e) => setNewMobile(sanitizePhoneInput(e.target.value))}
+                                onChange={(e) => {
+                                  setNewMobile(sanitizePhoneInput(e.target.value));
+                                  clearBuilderError();
+                                }}
                                 className={`w-full h-9 pl-10 pr-3 rounded-lg border font-mono text-xs font-medium focus:outline-none focus:ring-2 ${
                                   showInvalid
                                     ? 'border-red-400 focus:ring-red-500 bg-red-50/40'
@@ -1612,10 +1986,41 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     </div>
                   </div>
 
+                  <DuplicateCustomerAlert
+                    match={duplicateCustomerMatch}
+                    useExistingLabel="Use Existing Customer"
+                    onUseExisting={(existing) => {
+                      onUpdateCustomer(existing);
+                      setAllowSharedMobileSave(false);
+                      setNewCustomerSubmitted(false);
+                      clearBuilderError();
+                      setStep1Mode('existing');
+                      setNewName('');
+                      setNewCompanyName('');
+                      setNewMobile('');
+                      setNewAddress('');
+                      setNewGstin('');
+                      setGstAutoFilled(false);
+                    }}
+                    sharedMobileConfirmed={allowSharedMobileSave}
+                    onConfirmSharedMobile={() => {
+                      setAllowSharedMobileSave(true);
+                      clearBuilderError();
+                    }}
+                  />
+
+                  {builderError && builderErrorLocation === 'step1-form' && (
+                    <ErrorAlert message={builderError} onDismiss={clearBuilderError} />
+                  )}
+
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                     <button
                       type="button"
-                      onClick={() => setStep1Mode('existing')}
+                      onClick={() => {
+                        setNewCustomerSubmitted(false);
+                        clearBuilderError();
+                        setStep1Mode('existing');
+                      }}
                       className="h-9 px-4 rounded-lg border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
                     >
                       Cancel
@@ -1635,7 +2040,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             <div className="lg:col-span-4 flex flex-col gap-4">
               {isCustomerSelected ? (
                 <div className="bg-white rounded-2xl border-2 border-blue-600 shadow-md p-5 flex flex-col gap-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                     <span className="text-[11px] uppercase font-bold text-blue-700 tracking-wider flex items-center gap-1.5">
                       <UserCheck className="w-4 h-4" />
                       Selected Client for Quote
@@ -1795,6 +2200,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             selectedTypologyId={typologyId}
             rateSheet={rateSheet}
             onSelectTypology={handleSelectTypology}
+            onDeselectTypology={handleDeselectTypology}
           />
 
           {/* Two-Column Primary Stage: Configuration & Live Parametric CAD Elevation */}
@@ -1818,6 +2224,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 accessories={accessories}
                 trackCount={trackCount}
                 panelCount={panelCount}
+                sashTypes={sashTypes}
+                sashDirections={sashDirections}
+                selectedPanelIndex={selectedPanelIndex}
+                onSelectPanel={setSelectedPanelIndex}
                 openingDirection={openingDirection}
                 isEditing={Boolean(editingItemId)}
                 orgRole={orgRole}
@@ -1834,15 +2244,17 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 onToggleAccessory={handleToggleAccessory}
                 fittingRatePerSqFt={fittingRatePerSqFt}
                 onUpdateFittingRate={setFittingRatePerSqFt}
-                onUpdateTrackCount={setTrackCount}
-                onUpdatePanelCount={setPanelCount}
-                onUpdateOpeningDirection={setOpeningDirection}
+                onUpdateTrackCount={handleUpdateTrackCount}
+                onUpdatePanelCount={handleUpdatePanelCount}
+                onUpdateSashTypes={setSashTypes}
+                onUpdateSashDirections={setSashDirections}
+                onUpdateOpeningDirection={handleUpdateOpeningDirection}
                 onSubmitItem={handleAddOrUpdateItem}
               />
             </div>
 
-            {/* Right Column: Dynamic Parametric Vector CAD Elevation & Live Calculation (7 cols) */}
-            <div className="xl:col-span-7 flex flex-col gap-4">
+            {/* Right Column: Sticky Dynamic Vector CAD Elevation & Live Calculation (7 cols) */}
+            <div className="xl:col-span-7 flex flex-col gap-4 xl:sticky xl:top-20 xl:max-h-[calc(100vh-5.75rem)] xl:overflow-y-auto xl:pr-1">
               {!typologyId ? (
                 <div className="bg-white rounded-xl border-2 border-dashed border-slate-200 p-8 text-center flex flex-col items-center justify-center gap-2 min-h-[260px]">
                   <span className="text-sm font-bold text-slate-800">No Product Selected Yet</span>
@@ -1864,6 +2276,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                       unit={unit}
                       trackCount={trackCount}
                       panelCount={panelCount}
+                      sashTypes={sashTypes}
+                      sashDirections={sashDirections}
+                      selectedPanelIndex={selectedPanelIndex}
+                      onSelectPanel={setSelectedPanelIndex}
                       openingDirection={openingDirection}
                       profileBrand={profileBrand}
                       colorFoil={colorFoil}
@@ -1915,6 +2331,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             onOpenCutList={() => setIsCutListOpen(true)}
           />
 
+          {builderError && builderErrorLocation === 'step2-footer' && (
+            <ErrorAlert message={builderError} onDismiss={clearBuilderError} />
+          )}
+
           {/* Step Navigation Bar between Step 2 and Step 3 */}
           <div className="flex items-center justify-between gap-4 py-2">
             <button
@@ -1923,7 +2343,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               className="h-10 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>← Back to Step 1: Customer Details</span>
+              <span>Back to Step 1: Customer Details</span>
             </button>
 
             <button
@@ -1931,10 +2351,13 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               disabled={!hasItems}
               onClick={() => {
                 if (!hasItems) {
-                  setBuilderError('Please add at least one window or door configuration in the studio above to proceed to Step 3.');
+                  reportBuilderError(
+                    'Please add at least one window or door configuration in the studio above to proceed to Step 3.',
+                    'step2-footer'
+                  );
                   return;
                 }
-                setBuilderError(null);
+                clearBuilderError();
                 setCurrentStep(3);
               }}
               className={`h-10 px-5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm ${
@@ -1960,7 +2383,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-mono font-bold text-xs border border-emerald-300">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-mono font-bold text-xs border border-emerald-300 whitespace-nowrap shrink-0">
                   {quoteNumber}
                 </span>
                 <h2 className="text-xl font-bold text-slate-900">Step 3: Review, GST &amp; Quotation Finalization</h2>
@@ -2319,6 +2742,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             ) : null}
           </div>
 
+          {builderError && builderErrorLocation === 'step3-summary' && (
+            <ErrorAlert message={builderError} onDismiss={clearBuilderError} />
+          )}
+
           {/* Fixed Quotation Summary & Action Card at the end of Quotation */}
           <SummaryBar
             items={items}
@@ -2531,7 +2958,29 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         }}
       />
 
-      {currentStep === 2 && (
+      {currentStep === 1 && isCustomerSelected && step1Mode === 'existing' && (
+        <div className="md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-3 shadow-lg">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+              Selected Client
+            </div>
+            <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+              {customer.name}
+              {customer.city ? ` • ${customer.city}` : ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCurrentStep(2)}
+            className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+          >
+            <span>Step 2: Add Items</span>
+            <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+          </button>
+        </div>
+      )}
+
+      {currentStep === 2 && Boolean(typologyId) && (widthInInches > 0 || heightInInches > 0 || Boolean(editingItemId)) && (
         <div className="md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-3 shadow-lg">
           <div className="min-w-0">
             <div className="text-[10.5px] font-mono text-slate-500 truncate">

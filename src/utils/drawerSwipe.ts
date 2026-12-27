@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { hasActiveBackOverlay } from './backNavigation';
+import { hasBlockingDrawerOverlay } from './backNavigation';
 
 export interface DrawerOpenSwipeParams {
   startX: number;
@@ -174,7 +174,7 @@ export function useDrawerEdgeSwipe(options: {
       const touch = e.touches[0];
 
       if (!isOpenRef.current) {
-        if (hasActiveBackOverlay() || hasAnyVisibleDialog()) {
+        if (hasBlockingDrawerOverlay() || hasAnyVisibleDialog()) {
           reset();
           return;
         }
@@ -213,7 +213,7 @@ export function useDrawerEdgeSwipe(options: {
 
       if (axisLock === 'none') {
         if (Math.abs(dx) < 8 && dy < 8) return;
-        if (dy > Math.abs(dx) * 1.1) {
+        if (dy > Math.abs(dx) * 1.4) {
           axisLock = 'vertical';
           active = false;
           setDragProgress(null);
@@ -251,7 +251,7 @@ export function useDrawerEdgeSwipe(options: {
 
       if (mode === 'opening') {
         if (
-          !hasActiveBackOverlay() &&
+          !hasBlockingDrawerOverlay() &&
           !hasAnyVisibleDialog() &&
           (lastProgress >= 0.34 || (dx >= 48 && velocityPxPerMs >= 0.3))
         ) {

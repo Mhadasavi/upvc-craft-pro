@@ -5,6 +5,11 @@ import type { NavTab } from '../components/layout/Sidebar';
 interface BackOverlayEntry {
   id: number;
   dismiss: () => void;
+  blocksDrawerSwipe: boolean;
+}
+
+export interface RegisterBackDismissOptions {
+  blocksDrawerSwipe?: boolean;
 }
 
 let nextOverlayEntryId = 1;
@@ -16,9 +21,13 @@ export const DOUBLE_BACK_EXIT_WINDOW_MS = 2000;
  * Registers an open modal/drawer/sheet handler on the LIFO Android Back stack.
  * Returns a cleanup callback that unregisters the handler.
  */
-export function registerBackDismissHandler(dismiss: () => void): () => void {
+export function registerBackDismissHandler(
+  dismiss: () => void,
+  options?: RegisterBackDismissOptions
+): () => void {
   const id = nextOverlayEntryId++;
-  activeOverlayStack.push({ id, dismiss });
+  const blocksDrawerSwipe = options?.blocksDrawerSwipe !== false;
+  activeOverlayStack.push({ id, dismiss, blocksDrawerSwipe });
   return () => {
     const idx = activeOverlayStack.findIndex((entry) => entry.id === id);
     if (idx !== -1) {
@@ -47,6 +56,16 @@ export function hasActiveBackOverlay(): boolean {
   return activeOverlayStack.length > 0;
 }
 
+/**
+ * Returns true only for overlays (modals/sheets/menus/drawer) that should prevent
+ * opening the navigation drawer by swiping from the left edge. Step-history handlers
+ * opt out via `blocksDrawerSwipe: false` so users can still swipe open navigation on
+ * multi-step quotation and invoice pages.
+ */
+export function hasBlockingDrawerOverlay(): boolean {
+  return activeOverlayStack.some((entry) => entry.blocksDrawerSwipe);
+}
+
 /** Test-only helper to clear any lingering overlay handlers between assertions. */
 export function _resetBackOverlayStackForTest(): void {
   activeOverlayStack.length = 0;
@@ -55,14 +74,19 @@ export function _resetBackOverlayStackForTest(): void {
 /**
  * React hook to automatically register an open overlay/modal/sheet for hardware Back dismissal.
  */
-export function useRegisterBackDismiss(isOpen: boolean, onDismiss: () => void): void {
+export function useRegisterBackDismiss(
+  isOpen: boolean,
+  onDismiss: () => void,
+  options?: RegisterBackDismissOptions
+): void {
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const blocksDrawerSwipe = options?.blocksDrawerSwipe !== false;
 
   useEffect(() => {
     if (!isOpen) return;
-    return registerBackDismissHandler(() => onDismissRef.current());
-  }, [isOpen]);
+    return registerBackDismissHandler(() => onDismissRef.current(), { blocksDrawerSwipe });
+  }, [isOpen, blocksDrawerSwipe]);
 }
 
 let activeScrollLockCount = 0;

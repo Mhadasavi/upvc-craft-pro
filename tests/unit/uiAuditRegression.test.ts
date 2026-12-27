@@ -6,7 +6,7 @@ import { LanguageProvider } from '../../src/context/LanguageContext';
 import { Header } from '../../src/components/layout/Header';
 import { Sidebar } from '../../src/components/layout/Sidebar';
 import { QuotationsView } from '../../src/components/views/QuotationsView';
-import { NewQuotationBuilder } from '../../src/components/views/NewQuotationBuilder';
+import { NewQuotationBuilder, resolveSlidingTypologyForTracks } from '../../src/components/views/NewQuotationBuilder';
 import { DashboardView } from '../../src/components/views/DashboardView';
 import { AuthProvider } from '../../src/context/AuthContext';
 import { AuthScreen } from '../../src/components/auth/AuthScreen';
@@ -15,6 +15,7 @@ import {
   dismissTopOverlayIfAny,
   evaluateDashboardExit,
   hasActiveBackOverlay,
+  hasBlockingDrawerOverlay,
   pushTabToHistory,
   registerBackDismissHandler,
   replaceHistoryAfterCommit,
@@ -31,6 +32,8 @@ import { ProductsRatesView } from '../../src/components/views/ProductsRatesView'
 import { WorkshopView } from '../../src/components/views/WorkshopView';
 import { ReportsView } from '../../src/components/views/ReportsView';
 import { QuotationTable } from '../../src/components/quotation/QuotationTable';
+import { ProductSelector } from '../../src/components/quotation/ProductSelector';
+import { MiniDiagramThumbnail } from '../../src/components/diagram/MiniDiagramThumbnail';
 import { InvoiceDetailModal } from '../../src/components/modals/InvoiceDetailModal';
 import { ProductCatalogModal } from '../../src/components/modals/ProductCatalogModal';
 import { ConfigurationForm } from '../../src/components/quotation/ConfigurationForm';
@@ -44,7 +47,18 @@ import {
 import { findDuplicateCustomer } from '../../src/utils/customerDedup';
 import { translateErrorMessage } from '../../src/utils/errorTranslator';
 import { ErrorAlert } from '../../src/components/common/ErrorAlert';
+import { focusInvalidField } from '../../src/utils/formFocus';
 import { ParametricElevation } from '../../src/components/diagram/ParametricElevation';
+import { generateElevationSvgString } from '../../src/utils/elevationSvg';
+import { generateQuotationPrintHtml } from '../../src/utils/printDocument';
+import { PrintQuoteModal } from '../../src/components/modals/PrintQuoteModal';
+import {
+  buildDefaultSashDirections,
+  clampSlidingPanelCount,
+  formatPanelSummaryLine,
+  formatSashMixLabel,
+  getSlidingPanelRange,
+} from '../../src/utils/calculations';
 import { ConfirmDialog } from '../../src/components/common/ConfirmDialog';
 import {
   INITIAL_APP_SETTINGS,
@@ -823,6 +837,7 @@ test('Quotation Builder ribbon displays Quote No label, stabilizes client width,
   assert.ok(step2EmptyHtml.includes('text-amber-300'));
   assert.ok(step2EmptyHtml.includes('Items'));
   assert.ok(step2EmptyHtml.includes('Units)'));
+  assert.equal(step2EmptyHtml.includes('Items Configured • Vector CAD'), false);
   assert.ok(step2EmptyHtml.includes('No Product Selected Yet'));
   assert.equal(step2EmptyHtml.includes('Living Room Balcony (Front)'), false);
   assert.equal(step2EmptyHtml.includes('Standard Indian extrusion profiles with multi-track and sash variations'), false);
@@ -987,4 +1002,1044 @@ test('ConfigurationForm keeps Width/Height/Quantity grid before Soot helper and 
   assert.ok(ocrHiHtml.includes('पंक्ति जोड़ें'));
   assert.ok(ocrHiHtml.includes('रद्द करें'));
   assert.ok(ocrHiHtml.includes('कोटेशन में जोड़ें'));
+});
+
+test('ProductSelector renders compact accessible cards with live rateSheet pricing and MiniDiagramThumbnail renders distinct SVGs', () => {
+  const customRates = INITIAL_RATE_SHEET.map((item) =>
+    item.typologyId === '2track-sliding-win'
+      ? { ...item, baseRatePerSqFt: 485 }
+      : item.typologyId === 'fixed-glazed-win'
+        ? { ...item, baseRatePerSqFt: 1200, defaultPricingMode: 'fixed_unit' as const }
+        : item
+  );
+
+  const selectorHtml = renderToStaticMarkup(
+    React.createElement(ProductSelector, {
+      selectedTypologyId: '2track-sliding-win',
+      rateSheet: customRates,
+      onSelectTypology: noop,
+    })
+  );
+
+  // Preserves all 4 concise category labels
+  assert.ok(selectorHtml.includes('>Windows<'));
+  assert.ok(selectorHtml.includes('>Doors<'));
+  assert.ok(selectorHtml.includes('>Ventilators<'));
+  assert.ok(selectorHtml.includes('>Custom<'));
+
+  // Uses live rateSheet rates and pricing mode suffixes rather than hardcoded default rates
+  assert.ok(selectorHtml.includes('₹485/sq.ft'));
+  assert.ok(selectorHtml.includes('₹1200/unit'));
+  assert.equal(selectorHtml.includes('₹420/sq.ft'), false);
+
+  // Accessible tablist/tab semantics + aria-pressed full-card buttons
+  assert.ok(selectorHtml.includes('role="tablist"'));
+  assert.ok(selectorHtml.includes('role="tab"'));
+  assert.ok(selectorHtml.includes('aria-pressed="true"'));
+  assert.ok(selectorHtml.includes('aria-pressed="false"'));
+
+  // Distinct vector diagrams per typology instead of collapsing top-hung vents or combo/tilt-turn windows
+  const louverSvg = renderToStaticMarkup(
+    React.createElement(MiniDiagramThumbnail, { typologyId: 'upvc-louver-vent' })
+  );
+  const topHungSvg = renderToStaticMarkup(
+    React.createElement(MiniDiagramThumbnail, { typologyId: 'top-hung-vent' })
+  );
+  const tiltTurnSvg = renderToStaticMarkup(
+    React.createElement(MiniDiagramThumbnail, { typologyId: 'tilt-turn-win' })
+  );
+  const comboSvg = renderToStaticMarkup(
+    React.createElement(MiniDiagramThumbnail, { typologyId: 'combination-win' })
+  );
+  assert.notEqual(louverSvg, topHungSvg);
+  assert.notEqual(tiltTurnSvg, comboSvg);
+});
+
+test('focusInvalidField scrolls and focuses target inputs safely and CreateInvoiceView renders interactive Step 1 CTA button', () => {
+  let scrolledArgs: unknown = null;
+  let focusedOpts: unknown = null;
+  const fakeEl = {
+    scrollIntoView: (opts: unknown) => {
+      scrolledArgs = opts;
+    },
+    focus: (opts: unknown) => {
+      focusedOpts = opts;
+    },
+  } as unknown as HTMLInputElement;
+
+  focusInvalidField({ current: fakeEl });
+  assert.deepEqual(scrolledArgs, { behavior: 'smooth', block: 'center' });
+  assert.deepEqual(focusedOpts, { preventScroll: true });
+
+  // Safe no-op when ref is null
+  focusInvalidField({ current: null });
+});
+
+test('NewQuotationBuilder Step 1 renders compact client rows, Show All Clients toggle when > 6 customers, and sticky mobile Step 2 bar', () => {
+  const manyCustomers = Array.from({ length: 8 }, (_, idx) => ({
+    ...INITIAL_CUSTOMERS[0],
+    id: `cust-many-${idx}`,
+    name: `Customer ${idx + 1}`,
+    mobile: `987654321${idx}`,
+    city: 'Noida',
+  }));
+
+  const html = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(NewQuotationBuilder, {
+        quoteNumber: 'QUO-TEST-LIST',
+        customer: manyCustomers[0],
+        allCustomers: manyCustomers,
+        items: [],
+        profile: INITIAL_BUSINESS_PROFILE,
+        rateSheet: INITIAL_RATE_SHEET,
+        initialStep: 1,
+        onUpdateCustomer: noop,
+        onAddNewCustomer: noop,
+        onUpdateItems: noop,
+        onSaveQuotation: noop,
+        onSendWhatsApp: noop,
+        onFinalizeInvoice: noop,
+      })
+    )
+  );
+
+  // Shows top 6 first + Show All toggle for the remaining 2
+  assert.ok(html.includes('Customer 1'));
+  assert.ok(html.includes('Customer 6'));
+  assert.equal(html.includes('Customer 7'), false);
+  assert.ok(html.includes('Show All Clients (+2 more)'));
+  // Uses compact rows (no bulky Client Record: footer row) and renders sticky mobile Step 2 bar
+  assert.equal(html.includes('Client Record:'), false);
+  assert.ok(html.includes('Step 2: Add Items'));
+  assert.ok(html.includes('aria-pressed="true"'));
+  assert.ok(html.includes('Click again to deselect client'));
+  // Mobile-first quotation metadata bar renders crisp 3-col date/term tiles alongside desktop ribbon
+  assert.ok(html.includes('date-input-no-icon'));
+  assert.ok(html.includes('Term'));
+  assert.ok(html.includes('hidden sm:flex bg-slate-900'));
+});
+
+test('ConfigurationForm renders unified 2-row 3-col Measurement Unit segmented control with accessible selection cues', () => {
+  const formHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '2track-sliding-win',
+        rawWidth: 48,
+        rawHeight: 60,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 2,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          heavyDutyRollers: true,
+          crescentLock: true,
+          mosquitoMesh: false,
+          siteFitting: true,
+          steelReinforcement: true,
+          georgianBars: false,
+          exhaustFanCutout: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+
+  // Unified 3-column 2-row segmented control with group semantics and concise labels
+  assert.ok(formHtml.includes('role="group"'));
+  assert.ok(formHtml.includes('aria-labelledby="cfg-measurement-unit-label"'));
+  assert.ok(formHtml.includes('grid-cols-3'));
+  assert.ok(formHtml.includes('>Inches<'));
+  assert.ok(formHtml.includes('>In + Soot<'));
+  assert.ok(formHtml.includes('>Soot<'));
+  assert.ok(formHtml.includes('>mm<'));
+  assert.ok(formHtml.includes('>cm<'));
+  assert.ok(formHtml.includes('>Feet<'));
+  assert.ok(formHtml.includes('aria-pressed="true"'));
+  assert.ok(formHtml.includes('aria-pressed="false"'));
+  assert.ok(formHtml.includes('Area: 20.0 sq.ft / unit'));
+  assert.ok(formHtml.includes('Batch Total: 40.0 sq.ft'));
+
+  // Disables dimensions & configuration cleanly until a typology is selected
+  const lockedFormHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '',
+        rawWidth: 0,
+        rawHeight: 0,
+        unit: 'in',
+        quantity: 0,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          heavyDutyRollers: true,
+          crescentLock: true,
+          mosquitoMesh: false,
+          siteFitting: true,
+          steelReinforcement: true,
+          georgianBars: false,
+          exhaustFanCutout: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(lockedFormHtml.includes('<fieldset disabled="" aria-disabled="true"'));
+  assert.ok(
+    lockedFormHtml.includes(
+      'Select a UPVC window or door typology above to unlock dimensions and configuration.'
+    )
+  );
+});
+
+test('hasBlockingDrawerOverlay allows drawer swipe during step-history, ConfigurationForm populates non-sliding typologies, and mobile QuotationTable renders full specs', () => {
+  _resetBackOverlayStackForTest();
+  const unregStep = registerBackDismissHandler(noop, { blocksDrawerSwipe: false });
+  assert.equal(hasActiveBackOverlay(), true);
+  assert.equal(hasBlockingDrawerOverlay(), false);
+  const unregModal = registerBackDismissHandler(noop);
+  assert.equal(hasBlockingDrawerOverlay(), true);
+  unregModal();
+  assert.equal(hasBlockingDrawerOverlay(), false);
+  unregStep();
+
+  const comboHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: 'combination-win',
+        rawWidth: 48,
+        rawHeight: 60,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          heavyDutyRollers: true,
+          crescentLock: true,
+          mosquitoMesh: false,
+          siteFitting: true,
+          steelReinforcement: true,
+          georgianBars: false,
+          exhaustFanCutout: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(comboHtml.includes('Section Split (Fixed + Active)'));
+  assert.ok(comboHtml.includes('Active Leaf Action'));
+
+  const tableHtml = renderToStaticMarkup(
+    React.createElement(QuotationTable, {
+      items: INITIAL_QUOTATIONS_LIST[0].items,
+      customer: INITIAL_CUSTOMERS[0],
+      onEditItem: noop,
+      onDuplicateItem: noop,
+      onDeleteItem: noop,
+      onUpdateItemPrice: noop,
+      onUpdateItemTaxAndDiscount: noop,
+      onOpenCutList: noop,
+    })
+  );
+  const mobileSection = tableHtml.split('<!-- Desktop Table Content -->')[0] || tableHtml.split('hidden md:block')[0];
+  assert.ok(mobileSection.includes('Crescent Lock'));
+  assert.ok(mobileSection.includes('HSN code for'));
+  assert.ok(mobileSection.includes('+GST Excl'));
+
+  // Design Preview header replaces technical CAD jargon and matches actual dimensions cleanly
+  const previewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '2track-sliding-win',
+      widthInInches: 48,
+      heightInInches: 11,
+      unit: 'in',
+      trackCount: 2,
+      panelCount: 2,
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(previewHtml.includes('Design Preview'));
+  assert.equal(previewHtml.includes('Dynamic Parametric Elevation'), false);
+  assert.equal(previewHtml.includes('Live Vector CAD'), false);
+  assert.equal(previewHtml.includes('Detail Cross-Cut'), false);
+  assert.equal(previewHtml.includes('Front Elevation'), false);
+  assert.ok(previewHtml.includes('48&quot; × 11&quot; (1219.2 × 279.4 mm)'));
+
+  // Live plain-language selection summary cards replace hardcoded technical jargon
+  assert.ok(previewHtml.includes('Profile &amp; Finish'));
+  assert.ok(previewHtml.includes('Kommerling White'));
+  assert.ok(previewHtml.includes('Classic White Finish'));
+  assert.ok(previewHtml.includes('5mm Clear Float'));
+  assert.ok(previewHtml.includes('2 Tracks • 2 Panels'));
+  assert.ok(previewHtml.includes('All Glass (No Mesh)'));
+  assert.equal(previewHtml.includes('DIN EN 12608'), false);
+  assert.equal(previewHtml.includes('1.8 W/m²K'), false);
+  assert.equal(previewHtml.includes('Class C3 (160 km/h)'), false);
+
+  // Blank/zero dimensions must not display hardcoded 48" × 60" measurements
+  const blankPreviewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '2track-sliding-win',
+      widthInInches: 0,
+      heightInInches: 0,
+      unit: 'in',
+      trackCount: 2,
+      panelCount: 2,
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(blankPreviewHtml.includes('Enter width and height to calculate opening dimensions'));
+  assert.ok(blankPreviewHtml.includes('W: —'));
+  assert.ok(blankPreviewHtml.includes('H: —'));
+  assert.equal(blankPreviewHtml.includes('48&quot;'), false);
+  assert.equal(blankPreviewHtml.includes('60&quot;'), false);
+  assert.equal(blankPreviewHtml.includes('1219.2'), false);
+  assert.equal(blankPreviewHtml.includes('1524'), false);
+  assert.equal(blankPreviewHtml.includes('P1:'), false);
+
+  const partialWidthPreviewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '2track-sliding-win',
+      widthInInches: 48,
+      heightInInches: 0,
+      unit: 'in',
+      trackCount: 2,
+      panelCount: 2,
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(partialWidthPreviewHtml.includes('Opening Size: 48&quot; (1219.2 mm) × —'));
+  assert.ok(partialWidthPreviewHtml.includes('W: 48&quot; (1219.2 mm)'));
+  assert.ok(partialWidthPreviewHtml.includes('H: —'));
+  assert.equal(partialWidthPreviewHtml.includes('60&quot;'), false);
+
+  // Sliding track count stays synced with matching sliding typology and rate
+  assert.equal(resolveSlidingTypologyForTracks('2track-sliding-win', 3), '3track-sliding-win');
+  assert.equal(resolveSlidingTypologyForTracks('3track-sliding-win', 4), '4track-sliding-win');
+  assert.equal(resolveSlidingTypologyForTracks('4track-sliding-win', 2), '2track-sliding-win');
+  assert.equal(resolveSlidingTypologyForTracks('2track-sliding-door', 3), '3track-sliding-door');
+  assert.equal(resolveSlidingTypologyForTracks('3track-sliding-door', 2), '2track-sliding-door');
+  assert.equal(resolveSlidingTypologyForTracks('fixed-sliding-door', 3), 'fixed-sliding-door');
+
+  const slidingDoorConfigHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '2track-sliding-door',
+        rawWidth: 72,
+        rawHeight: 84,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          mosquitoMesh: false,
+          heavyDutyRollers: true,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: false,
+          georgianBars: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        fittingRatePerSqFt: 45,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateWidthSoot: noop,
+        onUpdateHeightSoot: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(slidingDoorConfigHtml.includes('2 Tracks'));
+  assert.ok(slidingDoorConfigHtml.includes('3 Tracks'));
+  assert.equal(slidingDoorConfigHtml.includes('4 Tracks'), false);
+  assert.ok(slidingDoorConfigHtml.includes('Tracks are the frame channels (2 tracks allow 2–4 panels; changing tracks updates type &amp; rate).'));
+
+  const fixedSlidingDoorConfigHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: 'fixed-sliding-door',
+        rawWidth: 72,
+        rawHeight: 84,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          mosquitoMesh: false,
+          heavyDutyRollers: true,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: false,
+          georgianBars: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        fittingRatePerSqFt: 45,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateWidthSoot: noop,
+        onUpdateHeightSoot: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(fixedSlidingDoorConfigHtml.includes('Fixed + Sliding uses 2 frame channels (2–4 panels).'));
+  assert.equal(fixedSlidingDoorConfigHtml.includes('3 Tracks'), false);
+
+  // 3-Track + 4-Sash narrow preview avoids clipped "SLIDE LEFT" text, staggers badges cleanly, and reports included wire mesh
+  const threeTrackFourSashHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '3track-sliding-win',
+      widthInInches: 0,
+      heightInInches: 0,
+      unit: 'in',
+      trackCount: 3,
+      panelCount: 4,
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+      hasMesh: false,
+    })
+  );
+  assert.ok(threeTrackFourSashHtml.includes('3 Tracks • 4 Panels'));
+  assert.ok(threeTrackFourSashHtml.includes('Mosquito Mesh Included'));
+  assert.equal(threeTrackFourSashHtml.includes('No Mosquito Mesh'), false);
+  assert.equal(threeTrackFourSashHtml.includes('SLIDE LEFT'), false);
+
+  // Casement Openable supports 1-Panel and 2-Panel selection in form, Design Preview, Print SVG, and Quotation Table
+  const casementFormHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: 'casement-openable-win',
+        rawWidth: 48,
+        rawHeight: 48,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          mosquitoMesh: false,
+          heavyDutyRollers: false,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: false,
+          georgianBars: false,
+        },
+        trackCount: 1,
+        panelCount: 2,
+        openingDirection: 'swing-right',
+        isEditing: false,
+        fittingRatePerSqFt: 45,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateWidthSoot: noop,
+        onUpdateHeightSoot: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(casementFormHtml.includes('Casement Panels'));
+  assert.ok(casementFormHtml.includes('1 Panel (Single Sash)'));
+  assert.ok(casementFormHtml.includes('2 Panels (Double Casement)'));
+  assert.ok(casementFormHtml.includes('Dual Outward Swing (Left + Right)'));
+
+  const casementTwoPanelPreviewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: 'casement-openable-win',
+      widthInInches: 48,
+      heightInInches: 48,
+      unit: 'in',
+      trackCount: 1,
+      panelCount: 2,
+      openingDirection: 'swing-right',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(casementTwoPanelPreviewHtml.includes('DOUBLE CASEMENT'));
+  assert.ok(casementTwoPanelPreviewHtml.includes('2 Panels • Double Casement'));
+  assert.ok(casementTwoPanelPreviewHtml.includes('P1: 24.0&quot;'));
+  assert.ok(casementTwoPanelPreviewHtml.includes('P2: 24.0&quot;'));
+
+  const casementPrintSvg = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: 'casement-openable-win',
+    name: 'Casement Openable',
+    panelCount: 2,
+  });
+  const polylineMatches = casementPrintSvg.match(/<polyline/g) || [];
+  assert.equal(polylineMatches.length, 2);
+
+  const casementTableHtml = renderToStaticMarkup(
+    React.createElement(QuotationTable, {
+      items: [
+        {
+          ...INITIAL_QUOTATIONS_LIST[0].items[0],
+          typologyId: 'casement-openable-win',
+          name: 'Casement Openable',
+          panelCount: 2,
+        },
+      ],
+      customer: INITIAL_CUSTOMERS[0],
+      onEditItem: noop,
+      onDuplicateItem: noop,
+      onDeleteItem: noop,
+      onUpdateItemPrice: noop,
+      onUpdateItemTaxAndDiscount: noop,
+      onOpenCutList: noop,
+    })
+  );
+  assert.ok(casementTableHtml.includes('2 Panels (Double)'));
+  const tableCasementThumbPolylines = casementTableHtml.match(/<polyline/g) || [];
+  assert.ok(tableCasementThumbPolylines.length >= 2);
+
+  // Thumbnail and Print SVG align with Design Preview across 3-track 4-sash, Top-Hung, Tilt-Turn, and Combination
+  const thumbSliding4 = renderToStaticMarkup(
+    React.createElement(MiniDiagramThumbnail, {
+      typologyId: '3track-sliding-win',
+      panelCount: 4,
+      trackCount: 3,
+      openingDirection: 'slide-left',
+      hasMesh: false,
+    })
+  );
+  // Outer frame + 4 sliding panel rects = 5 rects
+  assert.equal((thumbSliding4.match(/<rect/g) || []).length, 5);
+
+  const printSliding4 = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: '3track-sliding-win',
+    panelCount: 4,
+    trackCount: 3,
+  });
+  // 4 sliding panels + 2 dimension badge rects + 1 outer frame = 7 rects
+  assert.equal((printSliding4.match(/<rect/g) || []).length, 7);
+
+  const printTopHung = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: 'top-hung-vent',
+  });
+  assert.equal((printTopHung.match(/<polyline/g) || []).length, 1);
+
+  const printTiltTurn = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: 'tilt-turn-win',
+  });
+  assert.equal((printTiltTurn.match(/<polyline/g) || []).length, 2);
+
+  // Sliding track-to-sash ranges (2T: 2..4, 3T: 3..6, 4T: 4..8) and custom sash types (2 Mesh + 1 Glass, All Glass)
+  assert.deepEqual(getSlidingPanelRange(2), { min: 2, max: 4 });
+  assert.deepEqual(getSlidingPanelRange(3), { min: 3, max: 6 });
+  assert.deepEqual(getSlidingPanelRange(4), { min: 4, max: 8 });
+  assert.equal(clampSlidingPanelCount(3, 2), 3);
+  assert.equal(clampSlidingPanelCount(3, 6), 6);
+  assert.equal(clampSlidingPanelCount(4, 3), 4);
+  assert.equal(clampSlidingPanelCount(4, 8), 8);
+  assert.equal(formatSashMixLabel(['mesh', 'mesh', 'glass']), '1 Glass + 2 Mesh');
+
+  const threeTrackConfigHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '3track-sliding-win',
+        rawWidth: 72,
+        rawHeight: 60,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          mosquitoMesh: true,
+          heavyDutyRollers: true,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: false,
+          georgianBars: false,
+        },
+        trackCount: 3,
+        panelCount: 5,
+        sashTypes: ['glass', 'glass', 'fixed', 'mesh', 'mesh'],
+        openingDirection: 'slide-left',
+        isEditing: false,
+        fittingRatePerSqFt: 45,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateWidthSoot: noop,
+        onUpdateHeightSoot: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateSashTypes: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(threeTrackConfigHtml.includes('3 Sashes'));
+  assert.ok(threeTrackConfigHtml.includes('6 Sashes'));
+  assert.equal(threeTrackConfigHtml.includes('2 Sashes'), false);
+  assert.ok(threeTrackConfigHtml.includes('Customize sash panels'));
+  assert.ok(threeTrackConfigHtml.includes('5 panels: 2 glass, 1 fixed, 2 mesh'));
+  assert.ok(threeTrackConfigHtml.includes('Interactive Frame Preview'));
+  assert.ok(threeTrackConfigHtml.includes('Quick presets:'));
+
+  const custom2MeshPreviewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '3track-sliding-win',
+      widthInInches: 72,
+      heightInInches: 60,
+      unit: 'in',
+      trackCount: 3,
+      panelCount: 3,
+      sashTypes: ['mesh', 'mesh', 'glass'],
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(custom2MeshPreviewHtml.includes('2 Mesh Sashes (SS304)'));
+
+  const customAllGlassPreviewHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '3track-sliding-win',
+      widthInInches: 72,
+      heightInInches: 60,
+      unit: 'in',
+      trackCount: 3,
+      panelCount: 3,
+      sashTypes: ['glass', 'glass', 'glass'],
+      openingDirection: 'slide-left',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(customAllGlassPreviewHtml.includes('All Glass (No Mesh)'));
+
+  const printCustom2MeshSvg = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: '3track-sliding-win',
+    trackCount: 3,
+    panelCount: 3,
+    sashTypes: ['mesh', 'mesh', 'glass'],
+  });
+  assert.equal((printCustom2MeshSvg.match(/stroke-dasharray="2 2"/g) || []).length, 2);
+
+  const print8SashSvg = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    typologyId: '4track-sliding-win',
+    trackCount: 4,
+    panelCount: 8,
+  });
+  // 8 sliding panels + 2 dimension badge rects + 1 outer frame = 11 rects
+  assert.equal((print8SashSvg.match(/<rect/g) || []).length, 11);
+
+  // Bi-parting default on 6 sashes splits 3 Left + 3 Right (so active S2,S3 go Left and S4,S5 go Right)
+  assert.deepEqual(buildDefaultSashDirections(6, 'slide-bi'), [
+    'left',
+    'left',
+    'left',
+    'right',
+    'right',
+    'right',
+  ]);
+  const sixSashBiHtml = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '3track-sliding-win',
+      widthInInches: 165.354,
+      heightInInches: 82.677,
+      unit: 'in',
+      trackCount: 3,
+      panelCount: 6,
+      sashTypes: ['fixed', 'glass', 'mesh', 'mesh', 'glass', 'fixed'],
+      openingDirection: 'slide-bi',
+      profileBrand: 'Kommerling White',
+      colorFoil: 'white',
+      glassPackage: '5mm Clear Float',
+    })
+  );
+  assert.ok(sixSashBiHtml.includes('>LEFT<'));
+  assert.ok(sixSashBiHtml.includes('>RIGHT<'));
+  assert.equal(sixSashBiHtml.includes('BI-PARTING'), false);
+
+  const customDirConfigHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '3track-sliding-win',
+        rawWidth: 165,
+        rawHeight: 82,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          mosquitoMesh: true,
+          heavyDutyRollers: true,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: false,
+          georgianBars: false,
+        },
+        trackCount: 3,
+        panelCount: 6,
+        sashTypes: ['fixed', 'glass', 'mesh', 'mesh', 'glass', 'fixed'],
+        sashDirections: ['left', 'left', 'left', 'right', 'right', 'right'],
+        openingDirection: 'slide-bi',
+        isEditing: false,
+        fittingRatePerSqFt: 45,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateWidthSoot: noop,
+        onUpdateHeightSoot: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateSashTypes: noop,
+        onUpdateSashDirections: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(customDirConfigHtml.includes('Sash 2 movement direction'));
+  assert.ok(customDirConfigHtml.includes('Sash 5 movement direction'));
+  assert.ok(customDirConfigHtml.includes('Sash 2 Move left'));
+  assert.ok(customDirConfigHtml.includes('Sash 5 Move right'));
+  assert.ok(customDirConfigHtml.includes('Sash 2 Glass'));
+  assert.ok(customDirConfigHtml.includes('Sash 3 Mesh'));
+  assert.ok(customDirConfigHtml.includes('Sash 1 Fixed'));
+  assert.ok(customDirConfigHtml.includes('Sash 1'));
+  assert.ok(customDirConfigHtml.includes('Selected: Sash 1'));
+  assert.ok(customDirConfigHtml.includes('xl:hidden bg-white rounded-xl'));
+  assert.ok(customDirConfigHtml.includes('Fixed sash cannot slide'));
+  assert.ok(customDirConfigHtml.includes('Stationary'));
+  assert.ok(customDirConfigHtml.includes('Frame &amp; Sash Layout'));
+  assert.equal(formatPanelSummaryLine(['glass', 'fixed', 'fixed', 'fixed', 'mesh', 'mesh']), '6 panels: 1 glass, 3 fixed, 2 mesh');
+
+  // Print Preview navy dimension pills expand dynamically for long decimal values like 165.354" × 82.677"
+  const longDimPrintSvg = generateElevationSvgString({
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    widthInInches: 165.354,
+    heightInInches: 82.677,
+    typologyId: '3track-sliding-win' as const,
+    trackCount: 3,
+    panelCount: 6,
+    sashTypes: ['fixed', 'glass', 'mesh', 'mesh', 'glass', 'fixed'],
+  });
+  assert.ok(longDimPrintSvg.includes('viewBox="0 0 204 '));
+  assert.ok(longDimPrintSvg.includes('165.354"'));
+  assert.ok(longDimPrintSvg.includes('82.677"'));
+  assert.ok(longDimPrintSvg.includes('data-sash-tag="fixed"'));
+  assert.ok(longDimPrintSvg.includes('data-sash-tag="glass"'));
+  assert.ok(longDimPrintSvg.includes('data-sash-tag="mesh"'));
+  assert.ok(longDimPrintSvg.includes('id="cad-mesh-grid"'));
+  assert.ok(longDimPrintSvg.includes('data-sash-legend="true"'));
+  assert.ok(longDimPrintSvg.includes('>Glass<'));
+  assert.ok(longDimPrintSvg.includes('>Mesh<'));
+  assert.ok(longDimPrintSvg.includes('>Fixed<'));
+  assert.ok(longDimPrintSvg.includes('stroke="#ffffff"'));
+  assert.ok(longDimPrintSvg.includes('opacity="0.88"'));
+  const pillWidths = Array.from(longDimPrintSvg.matchAll(/fill="#1e3a8a"/g));
+  assert.equal(pillWidths.length, 2);
+  assert.equal(longDimPrintSvg.includes('width="40" height="17"'), false);
+  assert.equal(longDimPrintSvg.includes('width="38" height="18"'), false);
+
+  // Architectural print HTML enlarges CAD diagram box and omits duplicate dimension pills under Elevation (CAD)
+  const archPrintHtml = generateQuotationPrintHtml(
+    'QUO-2026-099',
+    '27 Dec 2026',
+    '26 Jan 2027',
+    INITIAL_CUSTOMERS[0],
+    [
+      {
+        ...INITIAL_QUOTATIONS_LIST[0].items[0],
+        unit: 'mm',
+        rawWidth: 4200,
+        rawHeight: 2100,
+        widthInInches: 165.354,
+        heightInInches: 82.677,
+        typologyId: '3track-sliding-win',
+        trackCount: 3,
+        panelCount: 6,
+        sashTypes: ['fixed', 'glass', 'mesh', 'mesh', 'glass', 'fixed'],
+      },
+    ],
+    INITIAL_BUSINESS_PROFILE,
+    [],
+    'architectural',
+    { showCadDiagrams: true }
+  );
+  assert.ok(archPrintHtml.includes('width: 174px; height: 126px;'));
+  assert.ok(archPrintHtml.includes('min-width: 195px;'));
+  // Only the Dimensions column shows "165.354&quot; × 82.677&quot;" or raw quotes; never duplicated under Elevation (CAD)
+  const dimCellMatches = archPrintHtml.match(/165\.354" × 82\.677"|165\.354&quot; × 82\.677&quot;/g) || [];
+  assert.equal(dimCellMatches.length, 1);
+
+  // Print diagram option modes: Just W×H (no tags/arrows) and Tags Only (no W×H)
+  const sampleSixSash = {
+    ...INITIAL_QUOTATIONS_LIST[0].items[0],
+    unit: 'mm' as const,
+    rawWidth: 4200,
+    rawHeight: 2100,
+    widthInInches: 165.354,
+    heightInInches: 82.677,
+    typologyId: '3track-sliding-win' as const,
+    trackCount: 3,
+    panelCount: 6,
+    sashTypes: ['fixed', 'glass', 'mesh', 'mesh', 'glass', 'fixed'] as ('fixed' | 'glass' | 'mesh')[],
+    locationTag: 'Living Balcony',
+  };
+
+  const justWhSvg = generateElevationSvgString(sampleSixSash, {
+    showDimensions: true,
+    showPanelTags: false,
+    showOpeningArrows: false,
+  });
+  assert.ok(justWhSvg.includes('165.354"'));
+  assert.ok(justWhSvg.includes('82.677"'));
+  assert.equal(justWhSvg.includes('data-sash-tag='), false);
+  assert.equal(justWhSvg.includes('data-sash-legend='), false);
+  assert.equal(justWhSvg.includes('<polygon'), false);
+
+  const tagsOnlySvg = generateElevationSvgString(sampleSixSash, {
+    showDimensions: false,
+    showPanelTags: true,
+    showOpeningArrows: false,
+  });
+  assert.ok(tagsOnlySvg.includes('viewBox="0 0 136 '));
+  assert.equal(tagsOnlySvg.includes('fill="#1e3a8a"'), false);
+  assert.ok(tagsOnlySvg.includes('data-sash-tag="mesh"'));
+  assert.ok(tagsOnlySvg.includes('data-sash-legend="true"'));
+
+  const minimalPrintHtml = generateQuotationPrintHtml(
+    'QUO-2026-100',
+    '27 Dec 2026',
+    '26 Jan 2027',
+    INITIAL_CUSTOMERS[0],
+    [sampleSixSash],
+    INITIAL_BUSINESS_PROFILE,
+    [],
+    'architectural',
+    {
+      showCadDiagrams: true,
+      showDiagramDimensions: true,
+      showDiagramTags: false,
+      showDiagramArrows: false,
+      showLocationTags: false,
+      showMaterialSpecs: false,
+      showSignatures: false,
+    }
+  );
+  assert.equal(minimalPrintHtml.includes('data-sash-tag='), false);
+  assert.equal(minimalPrintHtml.includes('Living Balcony'), false);
+  assert.equal(minimalPrintHtml.includes(sampleSixSash.profileBrand), false);
+  assert.equal(minimalPrintHtml.includes('Customer Acceptance Signature'), false);
+
+  const printModalHtml = renderToStaticMarkup(
+    React.createElement(PrintQuoteModal, {
+      isOpen: true,
+      onClose: noop,
+      quoteNumber: 'UC-26-1',
+      date: '27 Dec 2026',
+      validUntil: '26 Jan 2027',
+      customer: INITIAL_CUSTOMERS[0],
+      items: [sampleSixSash],
+      profile: INITIAL_BUSINESS_PROFILE,
+    })
+  );
+  assert.ok(printModalHtml.includes('Full CAD'));
+  assert.ok(printModalHtml.includes('W×H + Tags'));
+  assert.ok(printModalHtml.includes('Just W×H'));
+  assert.ok(printModalHtml.includes('Plain Frame'));
+  assert.ok(printModalHtml.includes('W×H on Diagram'));
+  assert.ok(printModalHtml.includes('Glass / Mesh / Fixed Tags'));
+  assert.ok(printModalHtml.includes('Opening Arrows'));
+  assert.ok(printModalHtml.includes('Location Tags'));
+  assert.ok(printModalHtml.includes('Profile &amp; Glass Specs'));
+  assert.ok(printModalHtml.includes('Signatures'));
+  assert.ok(printModalHtml.includes('Print &amp; CAD Setup'));
+  assert.ok(printModalHtml.includes('aria-label="Close preview"'));
+  assert.equal(printModalHtml.includes('Download standalone printable HTML file'), false);
+
+  // Blank UPI ID does not leave a dangling "UPI:" label in preview or print HTML
+  const noUpiProfile = { ...INITIAL_BUSINESS_PROFILE, upiId: '' };
+  const noUpiModalHtml = renderToStaticMarkup(
+    React.createElement(PrintQuoteModal, {
+      isOpen: true,
+      onClose: noop,
+      quoteNumber: 'UC-26-1',
+      date: '27 Dec 2026',
+      validUntil: '26 Jan 2027',
+      customer: INITIAL_CUSTOMERS[0],
+      items: [sampleSixSash],
+      profile: noUpiProfile,
+    })
+  );
+  assert.equal(noUpiModalHtml.includes('| UPI:'), false);
+  const noUpiPrintHtml = generateQuotationPrintHtml(
+    'UC-26-1',
+    '27 Dec 2026',
+    '26 Jan 2027',
+    INITIAL_CUSTOMERS[0],
+    [sampleSixSash],
+    noUpiProfile
+  );
+  assert.equal(noUpiPrintHtml.includes('| UPI:'), false);
 });

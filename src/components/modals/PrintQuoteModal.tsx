@@ -16,6 +16,7 @@ import {
   computeMultiRateInvoiceSummary,
   explainSupplyTaxTreatment,
   formatINR,
+  formatItemPanelConfigBadge,
   formatRoundOff,
   generateWhatsAppMessage,
   getItemDimensionDisplays,
@@ -25,7 +26,6 @@ import { parseGstinStructure, resolvePlaceOfSupply } from '../../utils/gstLookup
 import {
   buildDocumentFilename,
   printDocument,
-  downloadPrintableHtml,
   generateQuotationPrintHtml,
 } from '../../utils/printDocument';
 import {
@@ -53,6 +53,10 @@ import {
   Hammer,
   MessageSquare,
   Loader2,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  MoreHorizontal,
 } from 'lucide-react';
 
 interface PrintQuoteModalProps {
@@ -142,10 +146,18 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
 }) => {
   const [selectedTemplate, setSelectedTemplate] = useState<QuotationPrintTemplate>(defaultTemplate);
   const [showCadDiagrams, setShowCadDiagrams] = useState<boolean>(true);
+  const [showDiagramDimensions, setShowDiagramDimensions] = useState<boolean>(true);
+  const [showDiagramTags, setShowDiagramTags] = useState<boolean>(true);
+  const [showDiagramArrows, setShowDiagramArrows] = useState<boolean>(true);
+  const [showLocationTags, setShowLocationTags] = useState<boolean>(true);
+  const [showMaterialSpecs, setShowMaterialSpecs] = useState<boolean>(true);
+  const [showSignatures, setShowSignatures] = useState<boolean>(true);
   const [showBankDetails, setShowBankDetails] = useState<boolean>(true);
   const [showTerms, setShowTerms] = useState<boolean>(true);
   const [applyRoundOff, setApplyRoundOff] = useState<boolean>(initialAutoRoundOff);
   const [dimensionUnit, setDimensionUnit] = useState<DimensionDisplayMode>('in-mm');
+  const [showPrintSetup, setShowPrintSetup] = useState<boolean>(false);
+  const [showMoreActions, setShowMoreActions] = useState<boolean>(false);
 
   const [downloadSuccess, setDownloadSuccess] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
@@ -241,6 +253,12 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const getPrintOpts = (): PrintOptions => ({
     template: selectedTemplate,
     showCadDiagrams,
+    showDiagramDimensions,
+    showDiagramTags,
+    showDiagramArrows,
+    showLocationTags,
+    showMaterialSpecs,
+    showSignatures,
     showBankDetails,
     showTerms,
     dimensionUnit,
@@ -307,24 +325,6 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     } finally {
       setIsDownloadingPdf(false);
     }
-  };
-
-  const handleDownloadHtml = () => {
-    const html = generateQuotationPrintHtml(
-      quoteNumber,
-      date,
-      validUntil,
-      customer,
-      items,
-      profile,
-      extraCharges,
-      selectedTemplate,
-      getPrintOpts()
-    );
-    const docFilename = buildDocumentFilename(customer.companyName || customer.name, quoteNumber);
-    downloadPrintableHtml(docFilename, html);
-    setDownloadSuccess(true);
-    setTimeout(() => setDownloadSuccess(false), 2500);
   };
 
   const handleSharePdfWhatsApp = async () => {
@@ -421,26 +421,36 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
         className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[96dvh] overflow-hidden flex flex-col mx-auto printable-modal-container"
       >
         {/* Top Controls Bar (Hidden on print) */}
-        <div className="p-3 sm:px-5 sm:py-3.5 border-b border-slate-200 bg-slate-100 flex flex-col gap-2.5 shrink-0 no-print">
+        <div className="p-3 sm:px-5 sm:py-3.5 border-b border-slate-200 bg-slate-100 flex flex-col gap-2 shrink-0 no-print">
           {/* Main Action Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-800">Print / PDF Preview</span>
-              <span className="text-xs text-blue-700 font-mono font-bold">({quoteNumber})</span>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-slate-800 whitespace-nowrap">Print / PDF Preview</span>
+                <span className="text-xs text-blue-700 font-mono font-bold whitespace-nowrap">({quoteNumber})</span>
+              </div>
+              <button
+                onClick={onClose}
+                className="sm:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors shrink-0"
+                type="button"
+                aria-label="Close preview"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {onConvertToInvoice && (
                 <button
                   onClick={() => {
                     onClose();
                     onConvertToInvoice();
                   }}
-                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                  className="hidden sm:inline-flex h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                   type="button"
                   title="Generate official GST Tax Invoice from this quotation"
                 >
-                  <Receipt className="w-3.5 h-3.5" />
+                  <Receipt className="w-3.5 h-3.5 shrink-0" />
                   <span>Create GST Invoice</span>
                 </button>
               )}
@@ -448,27 +458,28 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               <button
                 onClick={handleSharePdfWhatsApp}
                 disabled={isSharingPdf}
-                className="h-8 px-3 rounded-lg bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#16a34a] hover:bg-[#15803d] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                 type="button"
                 title="Generate PDF document and share via WhatsApp"
               >
                 {isSharingPdf ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 ) : (
-                  <MessageSquare className="w-3.5 h-3.5" />
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{isSharingPdf ? 'Preparing PDF...' : 'WhatsApp PDF'}</span>
+                <span className="sm:hidden">{isSharingPdf ? 'PDF...' : 'WhatsApp'}</span>
+                <span className="hidden sm:inline">{isSharingPdf ? 'Preparing PDF...' : 'WhatsApp PDF'}</span>
               </button>
 
               {isSupabaseConfigured && (
                 <button
                   onClick={handleCloudWhatsApp}
                   disabled={isSharingPdf}
-                  className="h-8 px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 text-xs font-bold items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   type="button"
                   title="Send automated text update via WhatsApp"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden md:inline">Cloud WA</span>
                 </button>
               )}
@@ -476,59 +487,123 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               <button
                 onClick={handleDownloadPdf}
                 disabled={isDownloadingPdf}
-                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                className="h-8 px-2.5 sm:px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                 type="button"
                 title="Download A4 PDF directly with all CAD diagrams & graphics"
               >
                 {isDownloadingPdf ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                 ) : (
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>{isDownloadingPdf ? 'Saving PDF...' : 'Save PDF'}</span>
-              </button>
-
-              <button
-                onClick={handleDownloadHtml}
-                className="h-8 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 transition-colors shadow-2xs"
-                type="button"
-                title="Download standalone printable HTML file"
-              >
-                <Download className="w-3.5 h-3.5 text-blue-600" />
-                <span className="hidden sm:inline">{downloadSuccess ? 'Downloaded!' : 'HTML'}</span>
+                <span>{isDownloadingPdf ? 'Saving...' : 'Save PDF'}</span>
               </button>
 
               <button
                 onClick={handlePrint}
-                className="h-8 px-4 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-xs cursor-pointer"
+                className="h-8 px-3 sm:px-4 rounded-lg bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-blue-700 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                 type="button"
                 title="Open print dialog"
               >
-                <Printer className="w-3.5 h-3.5" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 <span>Print</span>
               </button>
 
+              {(onConvertToInvoice || isSupabaseConfigured) && (
+                <div className="relative sm:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreActions((prev) => !prev)}
+                    className="h-8 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    aria-expanded={showMoreActions}
+                  >
+                    <MoreHorizontal className="w-3.5 h-3.5" />
+                    <span>More</span>
+                  </button>
+                  {showMoreActions && (
+                    <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30">
+                      {onConvertToInvoice && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            onClose();
+                            onConvertToInvoice();
+                          }}
+                          className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5 shrink-0" />
+                          <span>Create GST Invoice</span>
+                        </button>
+                      )}
+                      {isSupabaseConfigured && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMoreActions(false);
+                            handleCloudWhatsApp();
+                          }}
+                          disabled={isSharingPdf}
+                          className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                          <span>Send Cloud WhatsApp</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors"
+                className="hidden sm:inline-flex p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 transition-colors shrink-0"
                 type="button"
+                aria-label="Close preview"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
           </div>
 
-          {/* Template Selector & Options Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/80">
+          {/* Mobile Print & CAD Setup Summary Toggle (keeps document preview spacious on phones) */}
+          <div className="sm:hidden flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200/80">
+            <span className="text-[11px] text-slate-600 font-medium truncate">
+              {TEMPLATES.find((t) => t.id === selectedTemplate)?.label} •{' '}
+              {showCadDiagrams || selectedTemplate === 'workshop'
+                ? showDiagramDimensions && showDiagramTags && showDiagramArrows
+                  ? 'Full CAD'
+                  : showDiagramDimensions && showDiagramTags
+                  ? 'W×H + Tags'
+                  : showDiagramDimensions
+                  ? 'Just W×H'
+                  : 'Plain Frame'
+                : 'No CAD'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPrintSetup((prev) => !prev)}
+              className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              aria-expanded={showPrintSetup}
+            >
+              <SlidersHorizontal className="w-3 h-3 text-blue-600" />
+              <span>Print &amp; CAD Setup</span>
+              {showPrintSetup ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+          </div>
+
+          {/* Template Selector & Options Toolbar (Collapsible on mobile, always shown on sm+) */}
+          <div className={`${showPrintSetup ? 'flex' : 'hidden sm:flex'} flex-col gap-2.5 pt-2 border-t border-slate-200/80`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Template Selector Pills */}
-            <div className="flex items-center gap-1.5 bg-slate-200/80 p-1 rounded-xl">
+            <div className="flex items-center gap-1.5 bg-slate-200/80 p-1 rounded-xl overflow-x-auto max-w-full">
               {TEMPLATES.map((tmpl) => {
                 const isActive = selectedTemplate === tmpl.id;
                 return (
                   <button
                     key={tmpl.id}
                     onClick={() => setSelectedTemplate(tmpl.id)}
-                    className={`h-7 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    className={`h-7 px-2.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? 'bg-white text-blue-900 shadow-xs ring-1 ring-slate-300'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
@@ -570,6 +645,24 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <span>CAD Elevations</span>
                 </label>
               )}
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={showLocationTags}
+                  onChange={(e) => setShowLocationTags(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span>Location Tags</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={showMaterialSpecs}
+                  onChange={(e) => setShowMaterialSpecs(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-blue-500"
+                />
+                <span>Profile &amp; Glass Specs</span>
+              </label>
               {selectedTemplate !== 'workshop' && (
                 <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
                   <input
@@ -596,6 +689,17 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
                   <input
                     type="checkbox"
+                    checked={showSignatures}
+                    onChange={(e) => setShowSignatures(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Signatures</span>
+                </label>
+              )}
+              {selectedTemplate !== 'workshop' && (
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
                     checked={applyRoundOff}
                     onChange={(e) => setApplyRoundOff(e.target.checked)}
                     className="rounded text-blue-600 focus:ring-blue-500"
@@ -604,6 +708,100 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 </label>
               )}
             </div>
+          </div>
+
+          {(showCadDiagrams || selectedTemplate === 'workshop') && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl bg-white/90 border border-slate-200/90 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-slate-700 mr-1">CAD View:</span>
+                {[
+                  {
+                    id: 'full',
+                    label: 'Full CAD',
+                    active: showDiagramDimensions && showDiagramTags && showDiagramArrows,
+                    onClick: () => {
+                      setShowDiagramDimensions(true);
+                      setShowDiagramTags(true);
+                      setShowDiagramArrows(true);
+                    },
+                  },
+                  {
+                    id: 'dims-tags',
+                    label: 'W×H + Tags',
+                    active: showDiagramDimensions && showDiagramTags && !showDiagramArrows,
+                    onClick: () => {
+                      setShowDiagramDimensions(true);
+                      setShowDiagramTags(true);
+                      setShowDiagramArrows(false);
+                    },
+                  },
+                  {
+                    id: 'just-wh',
+                    label: 'Just W×H',
+                    active: showDiagramDimensions && !showDiagramTags && !showDiagramArrows,
+                    onClick: () => {
+                      setShowDiagramDimensions(true);
+                      setShowDiagramTags(false);
+                      setShowDiagramArrows(false);
+                    },
+                  },
+                  {
+                    id: 'plain',
+                    label: 'Plain Frame',
+                    active: !showDiagramDimensions && !showDiagramTags && !showDiagramArrows,
+                    onClick: () => {
+                      setShowDiagramDimensions(false);
+                      setShowDiagramTags(false);
+                      setShowDiagramArrows(false);
+                    },
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={preset.onClick}
+                    className={`h-6 px-2.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                      preset.active
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-slate-700">
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={showDiagramDimensions}
+                    onChange={(e) => setShowDiagramDimensions(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>W×H on Diagram</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={showDiagramTags}
+                    onChange={(e) => setShowDiagramTags(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Glass / Mesh / Fixed Tags</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-medium select-none hover:text-slate-900">
+                  <input
+                    type="checkbox"
+                    checked={showDiagramArrows}
+                    onChange={(e) => setShowDiagramArrows(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Opening Arrows</span>
+                </label>
+              </div>
+            </div>
+          )}
           </div>
 
           {shareFeedback && (
@@ -684,7 +882,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] border-y border-slate-300">
                       <th className="py-2 px-3 text-center w-12">Tag</th>
-                      <th className="py-2 px-3 text-center w-44">Elevation Diagram</th>
+                      <th className="py-2 px-3 text-center w-48">Elevation Diagram</th>
                       <th className="py-2 px-3">System &amp; Specifications</th>
                       <th className="py-2 px-3 text-right">Dimensions</th>
                       <th className="py-2 px-3 text-center">Qty</th>
@@ -699,24 +897,43 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <tr key={item.id} className="text-xs">
                         <td className="py-3 px-3 text-center font-mono font-bold text-blue-900 align-top">
                           #{idx + 1}
-                          <div className="text-[10px] bg-blue-50 text-blue-700 px-1 py-0.5 rounded mt-1 font-sans">
-                            {item.locationTag || 'General'}
-                          </div>
+                          {showLocationTags && (
+                            <div className="text-[10px] bg-blue-50 text-blue-700 px-1 py-0.5 rounded mt-1 font-sans">
+                              {item.locationTag || 'General'}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-2 text-center w-44 align-middle">
-                          <ElevationDiagram item={item} className="w-[145px] h-[105px] mx-auto" />
-                          <div className="font-mono text-[10.5px] font-bold text-blue-900 mt-1 bg-blue-50 rounded px-1.5 py-0.5 inline-block">
-                            {dims.primary}
-                          </div>
+                        <td className="py-3 px-2 text-center w-48 align-middle">
+                          <ElevationDiagram
+                            item={item}
+                            className="w-[180px] h-[130px] mx-auto"
+                            showDimensions={showDiagramDimensions}
+                            showPanelTags={showDiagramTags}
+                            showOpeningArrows={showDiagramArrows}
+                          />
                         </td>
                         <td className="py-3 px-3 align-top space-y-1">
-                          <p className="font-bold text-slate-900">{item.name}</p>
-                          <p className="text-[11px] text-slate-600"><strong>Profile:</strong> {item.profileBrand} ({item.colorFoil || 'White'})</p>
-                          <p className="text-[11px] text-blue-700 font-medium"><strong>Glass:</strong> {item.glassPackage}</p>
-                          <p className="text-[10.5px] text-slate-500">
-                            {item.accessories.mosquitoMesh ? '✓ SS304 Mesh' : '✕ No Mesh'}
-                            {item.accessories.siteFitting ? ' • ✓ Installation Required' : ''}
+                          <p className="font-bold text-slate-900">
+                            {item.name}
+                            {(() => {
+                              const cfgBadge = formatItemPanelConfigBadge(item);
+                              return cfgBadge ? (
+                                <span className="ml-1.5 text-[10.5px] font-semibold text-indigo-700">
+                                  ({cfgBadge})
+                                </span>
+                              ) : null;
+                            })()}
                           </p>
+                          {showMaterialSpecs && (
+                            <>
+                              <p className="text-[11px] text-slate-600"><strong>Profile:</strong> {item.profileBrand} ({item.colorFoil || 'White'})</p>
+                              <p className="text-[11px] text-blue-700 font-medium"><strong>Glass:</strong> {item.glassPackage}</p>
+                              <p className="text-[10.5px] text-slate-500">
+                                {item.accessories.mosquitoMesh ? '✓ SS304 Mesh' : '✕ No Mesh'}
+                                {item.accessories.siteFitting ? ' • ✓ Installation Required' : ''}
+                              </p>
+                            </>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono align-top whitespace-nowrap">
                           <div className="font-bold">{dims.primary}</div>
@@ -808,21 +1025,34 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                       <td className="py-2.5 px-2 text-center font-mono font-bold text-slate-400">{idx + 1}</td>
                       {showCadDiagrams && (
                         <td className="py-2 px-2 text-center w-28 align-middle">
-                          <ElevationDiagram item={item} className="w-[85px] h-[60px] mx-auto" />
+                          <ElevationDiagram
+                            item={item}
+                            className="w-[100px] h-[72px] mx-auto"
+                            showDimensions={showDiagramDimensions}
+                            showPanelTags={showDiagramTags}
+                            showOpeningArrows={showDiagramArrows}
+                          />
                         </td>
                       )}
                       <td className="py-2.5 px-3">
                         <p className="font-bold text-slate-900">{item.name}</p>
-                        <p className="text-[11px] text-slate-500">
-                          {item.locationTag ? (
-                            <>
-                              <strong className="text-blue-700">{item.locationTag}</strong> •{' '}
-                            </>
-                          ) : null}
-                          {item.profileBrand} • {item.glassPackage}
-                          {item.accessories.mosquitoMesh ? ' • Mesh' : ''}
-                          {item.accessories.siteFitting ? ' • Installation Inc.' : ''}
-                        </p>
+                        {(showLocationTags || showMaterialSpecs) && (
+                          <p className="text-[11px] text-slate-500">
+                            {showLocationTags && item.locationTag ? (
+                              <>
+                                <strong className="text-blue-700">{item.locationTag}</strong>
+                                {showMaterialSpecs ? ' • ' : ''}
+                              </>
+                            ) : null}
+                            {showMaterialSpecs && (
+                              <>
+                                {item.profileBrand} • {item.glassPackage}
+                                {item.accessories.mosquitoMesh ? ' • Mesh' : ''}
+                                {item.accessories.siteFitting ? ' • Installation Inc.' : ''}
+                              </>
+                            )}
+                          </p>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                         {(() => {
@@ -857,7 +1087,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <p>• 50% Advance with PO • 40% on material dispatch • 10% on handover</p>
                   {showBankDetails && (
                     <div className="text-[11px] font-mono text-slate-700 pt-1">
-                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode} | UPI: {profile.upiId}
+                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode}
+                      {profile.upiId?.trim() ? ` | UPI: ${profile.upiId.trim()}` : ''}
                     </div>
                   )}
                 </div>
@@ -968,20 +1199,20 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   const dims = getItemDimensionDisplays(item, dimensionUnit);
                   return (
                   <div key={item.id} className="p-4 rounded-xl border border-slate-200 bg-white shadow-xs flex flex-col sm:flex-row items-center gap-4">
-                    <div className="text-center w-40 shrink-0">
-                      <ElevationDiagram item={item} className="w-[145px] h-[105px] mx-auto" />
-                      <div className="font-mono text-xs font-bold text-blue-900 mt-1 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 inline-block">
-                        {dims.primary}
-                      </div>
-                      {dims.secondary && (
-                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">{dims.secondary}</div>
-                      )}
+                    <div className="text-center w-48 shrink-0">
+                      <ElevationDiagram
+                        item={item}
+                        className="w-[186px] h-[134px] mx-auto"
+                        showDimensions={showDiagramDimensions}
+                        showPanelTags={showDiagramTags}
+                        showOpeningArrows={showDiagramArrows}
+                      />
                     </div>
                     <div className="flex-1 space-y-1.5 w-full">
                       <div className="flex justify-between items-start">
                         <div>
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 uppercase">Item #{idx + 1}</span>
-                          {item.locationTag && (
+                          {showLocationTags && item.locationTag && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-700 ml-2">{item.locationTag}</span>
                           )}
                           <h4 className="text-sm font-bold text-slate-900 mt-1">{item.name}</h4>
@@ -995,12 +1226,14 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                           </div>
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 text-[11px]">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">Profile: {item.profileBrand}</span>
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">Glass: {item.glassPackage}</span>
-                        {item.accessories.mosquitoMesh && <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-medium">✓ SS304 Mesh</span>}
-                        {item.accessories.siteFitting && <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium">✓ Site Weather Seal</span>}
-                      </div>
+                      {showMaterialSpecs && (
+                        <div className="flex flex-wrap gap-1.5 text-[11px]">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">Profile: {item.profileBrand}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">Glass: {item.glassPackage}</span>
+                          {item.accessories.mosquitoMesh && <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-medium">✓ SS304 Mesh</span>}
+                          {item.accessories.siteFitting && <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-medium">✓ Site Weather Seal</span>}
+                        </div>
+                      )}
                       <div className="text-[11px] text-slate-500 font-mono">
                         Area: {item.totalAreaSqFt.toFixed(1)} Sq.Ft • Qty: {item.quantity} Unit(s) • Size: {dims.parts.join(' / ')}
                       </div>
@@ -1019,7 +1252,8 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <p>• <strong>10% Handover</strong> post site glazing &amp; sealant</p>
                   {showBankDetails && (
                     <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-700">
-                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode} | UPI: {profile.upiId}
+                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode}
+                      {profile.upiId?.trim() ? ` | UPI: ${profile.upiId.trim()}` : ''}
                     </div>
                   )}
                 </div>
@@ -1124,69 +1358,85 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">
                   Configured UPVC Window &amp; Door Schedule ({totalUnits} Units, {totalArea.toFixed(1)} Sq.Ft)
                 </h3>
-                <table className="w-full text-left text-xs border-collapse">
+                <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px] border-y border-slate-300">
-                      <th className="py-2.5 px-3 w-10 text-center">#</th>
-                      {showCadDiagrams && <th className="py-2.5 px-3 w-44 text-center">Elevation (CAD)</th>}
-                      <th className="py-2.5 px-3">Description &amp; Specifications</th>
-                      <th className="py-2.5 px-3 text-right">Dimensions</th>
-                      <th className="py-2.5 px-3 text-center">Qty</th>
-                      <th className="py-2.5 px-3 text-right">Area (Sq.Ft)</th>
-                      <th className="py-2.5 px-3 text-right">Rate (₹)</th>
-                      <th className="py-2.5 px-3 text-right">Total (₹)</th>
+                      <th className="py-2.5 px-1.5 w-8 text-center">#</th>
+                      {showCadDiagrams && <th className="py-2.5 px-2 w-48 text-center">Elevation (CAD)</th>}
+                      <th className="py-2.5 px-2.5 min-w-[205px]">Product Specification</th>
+                      <th className="py-2.5 px-2 text-right w-28">Dimensions</th>
+                      <th className="py-2.5 px-2 text-center w-10">Qty</th>
+                      <th className="py-2.5 px-2 text-right w-16">Area</th>
+                      <th className="py-2.5 px-2 text-right w-16">Rate (₹)</th>
+                      <th className="py-2.5 px-2 text-right w-20">Total (₹)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {items.map((item, index) => {
                       const dims = getItemDimensionDisplays(item, dimensionUnit);
+                      const cfgBadge = formatItemPanelConfigBadge(item);
+                      const hasLocBadge = showLocationTags && Boolean(item.locationTag);
                       return (
                       <tr key={item.id} className="text-xs">
-                        <td className="py-3 px-3 text-center font-mono font-bold text-slate-400">
+                        <td className="py-3 px-1.5 text-center font-mono font-bold text-slate-400">
                           {String(index + 1).padStart(2, '0')}
                         </td>
                         {showCadDiagrams && (
-                          <td className="py-3 px-2 text-center w-44 align-middle">
+                          <td className="py-3 px-2 text-center w-48 align-middle">
                             <div className="flex flex-col items-center justify-center">
-                              <ElevationDiagram item={item} className="w-[155px] h-[112px] mx-auto" />
-                              <div className="font-mono text-[11px] font-extrabold text-blue-900 bg-blue-50 border border-blue-200 rounded px-2 py-0.5 mt-1.5 shadow-2xs">
-                                {dims.primary}
-                              </div>
-                              {dims.secondary && (
-                                <div className="font-mono text-[10px] text-slate-500 mt-0.5">{dims.secondary}</div>
-                              )}
+                              <ElevationDiagram
+                                item={item}
+                                className="w-[174px] h-[126px] mx-auto"
+                                showDimensions={showDiagramDimensions}
+                                showPanelTags={showDiagramTags}
+                                showOpeningArrows={showDiagramArrows}
+                              />
                             </div>
                           </td>
                         )}
-                        <td className="py-3 px-3">
-                          <p className="font-bold text-slate-900">{item.name}</p>
-                          {item.locationTag && (
-                            <p className="text-[11px] text-blue-700 font-medium">{item.locationTag}</p>
+                        <td className="py-3 px-2.5 min-w-[205px] align-middle">
+                          <p className="font-bold text-slate-900 leading-snug">{item.name}</p>
+                          {(cfgBadge || hasLocBadge) && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {cfgBadge && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10.5px] font-semibold text-indigo-700">
+                                  {cfgBadge}
+                                </span>
+                              )}
+                              {hasLocBadge && (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[10.5px] font-bold text-blue-700">
+                                  {item.locationTag}
+                                </span>
+                              )}
+                            </div>
                           )}
-                          <p className="text-[11px] text-slate-500">
-                            {item.profileBrand} • {item.glassPackage}
-                            {item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
-                            {item.accessories.siteFitting
-                              ? (item.fittingCostPerSqFt ?? 40) === 0
-                                ? ' • Installation: Included Free'
-                                : ` • Installation: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft`
-                              : ''}
-                          </p>
+                          {showMaterialSpecs && (
+                            <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                              {item.profileBrand} • {item.glassPackage}
+                              {item.accessories.mosquitoMesh ? ' • SS304 Mesh' : ''}
+                              {item.accessories.siteFitting
+                                ? (item.fittingCostPerSqFt ?? 40) === 0
+                                  ? ' • Install: Free'
+                                  : ` • Install: ₹${item.fittingCostPerSqFt ?? 40}/sq.ft`
+                                : ''}
+                            </p>
+                          )}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono font-medium whitespace-nowrap">
+                        <td className="py-3 px-2 text-right font-mono text-[11px] font-medium w-28">
                           <div>{dims.primary}</div>
                           {dims.secondary && (
                             <div className="text-[10px] text-slate-500">{dims.secondary}</div>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-center font-mono font-bold">{item.quantity}</td>
-                        <td className="py-3 px-3 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
-                        <td className="py-3 px-3 text-right font-mono">
+                        <td className="py-3 px-2 text-center font-mono font-bold">{item.quantity}</td>
+                        <td className="py-3 px-2 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
+                        <td className="py-3 px-2 text-right font-mono">
                           {item.pricingMode === 'fixed_unit'
                             ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
                             : `₹${item.ratePerSqFt}`}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">
+                        <td className="py-3 px-2 text-right font-mono font-bold text-slate-900">
                           {formatINR(item.itemTotal)}
                         </td>
                       </tr>
@@ -1194,25 +1444,31 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               {/* Pricing Totals & Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t-2 border-slate-300">
                 {/* Payment Milestones & Warranty */}
                 <div className="text-xs text-slate-600 space-y-2">
-                  <h5 className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
-                    Standard Terms &amp; Payment Milestones:
-                  </h5>
-                  <ul className="list-disc pl-4 space-y-1 text-[11px]">
-                    <li>50% Advance with Purchase Order confirmation &amp; profile booking</li>
-                    <li>40% Advance against inspection / dispatch from workshop</li>
-                    <li>10% Handover on final installation &amp; silicon sealing</li>
-                    <li>10-Year warranty on UPVC profile color stability against yellowing</li>
-                    <li>1-Year warranty on locks, rollers, and moving hardware</li>
-                  </ul>
+                  {showTerms && (
+                    <>
+                      <h5 className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
+                        Standard Terms &amp; Payment Milestones:
+                      </h5>
+                      <ul className="list-disc pl-4 space-y-1 text-[11px]">
+                        <li>50% Advance with Purchase Order confirmation &amp; profile booking</li>
+                        <li>40% Advance against inspection / dispatch from workshop</li>
+                        <li>10% Handover on final installation &amp; silicon sealing</li>
+                        <li>10-Year warranty on UPVC profile color stability against yellowing</li>
+                        <li>1-Year warranty on locks, rollers, and moving hardware</li>
+                      </ul>
+                    </>
+                  )}
                   {showBankDetails && (
-                    <div className="pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-700">
-                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode} | UPI: {profile.upiId}
+                    <div className={showTerms ? 'pt-2 border-t border-slate-200 text-[11px] font-mono text-slate-700' : 'text-[11px] font-mono text-slate-700'}>
+                      Bank: {profile.bankName} | A/C: {profile.accountNo} | IFSC: {profile.ifscCode}
+                      {profile.upiId?.trim() ? ` | UPI: ${profile.upiId.trim()}` : ''}
                     </div>
                   )}
                 </div>
@@ -1293,18 +1549,20 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               </div>
 
               {/* Signatures */}
-              <div className="mt-12 pt-6 border-t border-slate-200 flex justify-between items-end text-xs text-slate-500">
-                <div>
-                  <p>Prepared By:</p>
-                  <p className="font-bold text-slate-900 mt-8">{profile.ownerName} ({profile.role})</p>
-                  <p>{profile.shopName}</p>
+              {showSignatures && (
+                <div className="mt-12 pt-6 border-t border-slate-200 flex justify-between items-end text-xs text-slate-500">
+                  <div>
+                    <p>Prepared By:</p>
+                    <p className="font-bold text-slate-900 mt-8">{profile.ownerName} ({profile.role})</p>
+                    <p>{profile.shopName}</p>
+                  </div>
+                  <div className="text-right">
+                    <p>Customer Approval / Signature:</p>
+                    <p className="mt-8 border-b border-slate-400 w-44 inline-block"></p>
+                    <p className="mt-1">Date: ________________</p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p>Customer Approval / Signature:</p>
-                  <p className="mt-8 border-b border-slate-400 w-44 inline-block"></p>
-                  <p className="mt-1">Date: ________________</p>
-                </div>
-              </div>
+              )}
             </div>
           )}
         </div>

@@ -33,6 +33,10 @@ export type OpeningDirection =
 
 export type ProfileFoilColor = 'white' | 'wooden' | 'grey';
 
+export type SashPanelType = 'glass' | 'mesh' | 'fixed';
+
+export type SashSlideDirection = 'left' | 'right' | 'bi';
+
 export type PricingMode = 'auto' | 'custom_sqft' | 'fixed_unit';
 
 export type TaxpayerScheme = 'regular' | 'composition' | 'unregistered';
@@ -138,6 +142,8 @@ export interface QuotationItem {
   // Advanced configuration
   trackCount: number;
   panelCount: number;
+  sashTypes?: SashPanelType[];
+  sashDirections?: SashSlideDirection[];
   openingDirection: OpeningDirection;
   profileSeries: string;
   reinforcementThickness: string;
@@ -591,6 +597,12 @@ export type SubscriptionStatus = 'active' | 'trialing' | 'past_due' | 'cancelled
 export interface PrintOptions {
   template?: QuotationPrintTemplate | InvoicePrintTemplate;
   showCadDiagrams?: boolean;
+  showDiagramDimensions?: boolean;
+  showDiagramTags?: boolean;
+  showDiagramArrows?: boolean;
+  showLocationTags?: boolean;
+  showMaterialSpecs?: boolean;
+  showSignatures?: boolean;
   showBankDetails?: boolean;
   showTerms?: boolean;
   showPaymentHistory?: boolean;
