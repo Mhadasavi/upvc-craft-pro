@@ -49,10 +49,12 @@ import { translateErrorMessage } from '../../src/utils/errorTranslator';
 import { ErrorAlert } from '../../src/components/common/ErrorAlert';
 import { focusInvalidField } from '../../src/utils/formFocus';
 import { ParametricElevation } from '../../src/components/diagram/ParametricElevation';
+import { LivePricingCard } from '../../src/components/quotation/LivePricingCard';
 import { generateElevationSvgString } from '../../src/utils/elevationSvg';
 import { generateQuotationPrintHtml } from '../../src/utils/printDocument';
 import { PrintQuoteModal } from '../../src/components/modals/PrintQuoteModal';
 import {
+  applyMosquitoMeshToggleToSashes,
   buildDefaultSashDirections,
   clampSlidingPanelCount,
   formatPanelSummaryLine,
@@ -866,11 +868,40 @@ test('Quotation Builder ribbon displays Quote No label, stabilizes client width,
       })
     )
   );
+  assert.ok(step3ReviewHtml.includes('lg:col-span-5 lg:sticky lg:top-20'));
+  assert.ok(step3ReviewHtml.includes('lg:col-span-7'));
+  assert.ok(step3ReviewHtml.includes('grid-cols-1 lg:grid-cols-12 gap-4 items-start'));
+  assert.equal(step3ReviewHtml.includes('lg:grid-cols-12 gap-4 items-stretch'), false);
+  assert.ok(step3ReviewHtml.includes('Site / City'));
+  assert.ok(step3ReviewHtml.includes('Tax / GSTIN'));
+  assert.ok(step3ReviewHtml.includes('Configured Items Subtotal'));
+  assert.ok(step3ReviewHtml.includes('<svg'));
   assert.ok(step3ReviewHtml.includes('Additional Charges &amp; Transportation'));
+  // Side-by-side Client & Products appear first, followed by Additional Charges and 3-column Commercial Terms
+  assert.ok(
+    step3ReviewHtml.indexOf('Client Details') < step3ReviewHtml.indexOf('Configured Products') &&
+      step3ReviewHtml.indexOf('Configured Products') <
+        step3ReviewHtml.indexOf('Additional Charges &amp; Transportation') &&
+      step3ReviewHtml.indexOf('Additional Charges &amp; Transportation') <
+        step3ReviewHtml.indexOf('Commercial Terms &amp; Scope')
+  );
+  assert.ok(step3ReviewHtml.includes('md:grid-cols-3'));
   assert.ok(step3ReviewHtml.includes('Save Quotation'));
   assert.ok(step3ReviewHtml.includes('Print / Save PDF'));
   assert.ok(step3ReviewHtml.includes('Share WhatsApp'));
   assert.ok(step3ReviewHtml.includes('Create GST Invoice'));
+  // SummaryBar omits redundant client, GST subtitle, total-area pill, supply-reason, and engine-sync footer lines
+  assert.equal(step3ReviewHtml.includes('Standard fabrication breakdown with itemized'), false);
+  assert.equal(step3ReviewHtml.includes('Sq.Ft Total Area'), false);
+  assert.equal(step3ReviewHtml.includes('Client: <strong'), false);
+  assert.equal(step3ReviewHtml.includes('matches Place of Supply'), false);
+  assert.equal(step3ReviewHtml.includes('synced with GST Invoice engine'), false);
+  assert.equal(step3ReviewHtml.includes('Add freight, crane lifting'), false);
+  assert.ok(step3ReviewHtml.includes('grid grid-cols-2 sm:flex sm:flex-wrap'));
+  assert.ok(step3ReviewHtml.includes('+ Transport (₹1,500)'));
+  assert.ok(step3ReviewHtml.includes('+ Other Charge'));
+  assert.equal(step3ReviewHtml.includes('<span>Add Charge</span>'), false);
+  assert.equal(step3ReviewHtml.includes('Custom Fee'), false);
 
   const headerHtml = renderToStaticMarkup(
     React.createElement(
@@ -1122,7 +1153,7 @@ test('NewQuotationBuilder Step 1 renders compact client rows, Show All Clients t
   assert.ok(html.includes('hidden sm:flex bg-slate-900'));
 });
 
-test('ConfigurationForm renders unified 2-row 3-col Measurement Unit segmented control with accessible selection cues', () => {
+test('ConfigurationForm renders inline Measurements & Dimensions row with Unit dropdown and accessible selection cues', () => {
   const formHtml = renderToStaticMarkup(
     React.createElement(
       LanguageProvider,
@@ -1169,20 +1200,72 @@ test('ConfigurationForm renders unified 2-row 3-col Measurement Unit segmented c
     )
   );
 
-  // Unified 3-column 2-row segmented control with group semantics and concise labels
-  assert.ok(formHtml.includes('role="group"'));
-  assert.ok(formHtml.includes('aria-labelledby="cfg-measurement-unit-label"'));
-  assert.ok(formHtml.includes('grid-cols-3'));
-  assert.ok(formHtml.includes('>Inches<'));
+  // Compact Measurements & Dimensions card with 4-col desktop / 2-col mobile grid and Unit select dropdown
+  assert.ok(formHtml.includes('Measurements &amp; Dimensions'));
+  assert.ok(formHtml.includes('id="cfg-unit-select"'));
+  assert.ok(formHtml.includes('aria-label="Measurement Unit"'));
+  assert.ok(formHtml.includes('grid-cols-2 sm:grid-cols-4'));
+  assert.ok(formHtml.includes('>Inches (in)<'));
   assert.ok(formHtml.includes('>In + Soot<'));
-  assert.ok(formHtml.includes('>Soot<'));
-  assert.ok(formHtml.includes('>mm<'));
-  assert.ok(formHtml.includes('>cm<'));
-  assert.ok(formHtml.includes('>Feet<'));
-  assert.ok(formHtml.includes('aria-pressed="true"'));
-  assert.ok(formHtml.includes('aria-pressed="false"'));
-  assert.ok(formHtml.includes('Area: 20.0 sq.ft / unit'));
-  assert.ok(formHtml.includes('Batch Total: 40.0 sq.ft'));
+  assert.ok(formHtml.includes('>Soot (1/8 in)<'));
+  assert.ok(formHtml.includes('>Millimeters (mm)<'));
+  assert.ok(formHtml.includes('>Centimeters (cm)<'));
+  assert.ok(formHtml.includes('>Feet (ft)<'));
+  assert.ok(formHtml.includes('Area: 20.00 sq.ft / unit'));
+  assert.ok(formHtml.includes('Batch Total: 40.00 sq.ft'));
+  assert.ok(formHtml.includes('[appearance:textfield]'));
+
+  // In + Soot renders expanded responsive grid so "in" and "st" inputs never trim numbers
+  const inSootFormHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '2track-sliding-win',
+        rawWidth: 15,
+        rawHeight: 10,
+        rawWidthSoot: 0,
+        rawHeightSoot: 0,
+        unit: 'in-soot',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: '5mm Clear Float',
+        profileBrand: 'Kommerling White',
+        colorFoil: 'white',
+        accessories: {
+          heavyDutyRollers: true,
+          crescentLock: true,
+          mosquitoMesh: false,
+          siteFitting: true,
+          steelReinforcement: true,
+          georgianBars: false,
+          exhaustFanCutout: false,
+        },
+        trackCount: 2,
+        panelCount: 2,
+        openingDirection: 'slide-left',
+        isEditing: false,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(formHtml.includes('placeholder="inch"'));
+  assert.ok(inSootFormHtml.includes('lg:grid-cols-[1.2fr_1.2fr_1fr_1fr]'));
+  assert.ok(inSootFormHtml.includes('aria-label="Width Inches"'));
+  assert.ok(inSootFormHtml.includes('aria-label="Width Soot"'));
+  assert.ok(inSootFormHtml.includes('placeholder="soot"'));
 
   // Disables dimensions & configuration cleanly until a typology is selected
   const lockedFormHtml = renderToStaticMarkup(
@@ -1802,8 +1885,10 @@ test('hasBlockingDrawerOverlay allows drawer swipe during step-history, Configur
       glassPackage: '5mm Clear Float',
     })
   );
-  assert.ok(sixSashBiHtml.includes('>LEFT<'));
-  assert.ok(sixSashBiHtml.includes('>RIGHT<'));
+  assert.ok(sixSashBiHtml.includes('data-slide-dir="left"'));
+  assert.ok(sixSashBiHtml.includes('data-slide-dir="right"'));
+  assert.equal(sixSashBiHtml.includes('SLIDE LEFT'), false);
+  assert.equal(sixSashBiHtml.includes('SLIDE RIGHT'), false);
   assert.equal(sixSashBiHtml.includes('BI-PARTING'), false);
 
   const customDirConfigHtml = renderToStaticMarkup(
@@ -1872,6 +1957,89 @@ test('hasBlockingDrawerOverlay allows drawer swipe during step-history, Configur
   assert.ok(customDirConfigHtml.includes('Stationary'));
   assert.ok(customDirConfigHtml.includes('Frame &amp; Sash Layout'));
   assert.equal(formatPanelSummaryLine(['glass', 'fixed', 'fixed', 'fixed', 'mesh', 'mesh']), '6 panels: 1 glass, 3 fixed, 2 mesh');
+
+  // 1) Profile Finish / Foil Color selector renders inside Advanced Mode
+  const advFinishHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(ConfigurationForm, {
+        typologyId: '4track-sliding-win',
+        rawWidth: 50,
+        rawHeight: 20,
+        unit: 'in',
+        quantity: 1,
+        locationTag: '',
+        glassPackage: 'Double Glazed (5+12A+5) DGU 22mm',
+        profileBrand: 'Prominance',
+        colorFoil: 'wooden',
+        accessories: {
+          mosquitoMesh: false,
+          heavyDutyRollers: true,
+          crescentLock: true,
+          siteFitting: true,
+          exhaustFanCutout: false,
+          steelReinforcement: true,
+          georgianBars: false,
+        },
+        trackCount: 4,
+        panelCount: 4,
+        openingDirection: 'slide-right',
+        isEditing: false,
+        initialAdvancedMode: true,
+        onUpdateWidth: noop,
+        onUpdateHeight: noop,
+        onUpdateUnit: noop,
+        onUpdateQuantity: noop,
+        onUpdateLocationTag: noop,
+        onUpdateGlassPackage: noop,
+        onUpdateProfileBrand: noop,
+        onUpdateColorFoil: noop,
+        onToggleAccessory: noop,
+        onUpdateTrackCount: noop,
+        onUpdatePanelCount: noop,
+        onUpdateOpeningDirection: noop,
+        onSubmitItem: noop,
+      })
+    )
+  );
+  assert.ok(advFinishHtml.includes('Profile Finish / Foil Color'));
+  assert.ok(advFinishHtml.includes('Wooden / Oak'));
+  assert.ok(advFinishHtml.includes('aria-pressed="true"'));
+
+  // 2) Double Glazed omits redundant "Double Glazed (Sound & Heat)" subtitle
+  // 3) Mixed Left + Right sliding directions report "Slides Left + Right"
+  const mixedDirDguPreview = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '4track-sliding-win',
+      widthInInches: 50,
+      heightInInches: 20,
+      unit: 'in',
+      trackCount: 4,
+      panelCount: 4,
+      sashTypes: ['fixed', 'glass', 'mesh', 'glass'],
+      sashDirections: ['left', 'left', 'right', 'right'],
+      openingDirection: 'slide-right',
+      profileBrand: 'Prominance',
+      colorFoil: 'wooden',
+      glassPackage: 'Double Glazed (5+12A+5) DGU 22mm',
+      hasMesh: true,
+    })
+  );
+  assert.equal(mixedDirDguPreview.includes('Double Glazed (Sound &amp; Heat)'), false);
+  assert.ok(mixedDirDguPreview.includes('Slides Left + Right'));
+  assert.ok(mixedDirDguPreview.includes('Wooden / Oak Finish'));
+
+  // 4) Toggling mosquitoMesh OFF and ON preserves custom Sash 3 mesh position instead of shifting to Sash 4
+  const afterMeshOff = applyMosquitoMeshToggleToSashes(['fixed', 'glass', 'mesh', 'glass'], false, []);
+  assert.deepEqual(afterMeshOff.nextSashes, ['fixed', 'glass', 'glass', 'glass']);
+  assert.deepEqual(afterMeshOff.savedMeshIndices, [2]);
+  const afterMeshOn = applyMosquitoMeshToggleToSashes(
+    afterMeshOff.nextSashes,
+    true,
+    afterMeshOff.savedMeshIndices
+  );
+  assert.deepEqual(afterMeshOn.nextSashes, ['fixed', 'glass', 'mesh', 'glass']);
 
   // Print Preview navy dimension pills expand dynamically for long decimal values like 165.354" × 82.677"
   const longDimPrintSvg = generateElevationSvgString({
@@ -2042,4 +2210,82 @@ test('hasBlockingDrawerOverlay allows drawer swipe during step-history, Configur
     noUpiProfile
   );
   assert.equal(noUpiPrintHtml.includes('| UPI:'), false);
+});
+
+test('ParametricElevation aligns 4-panel labels cleanly, normalizes spec card subtext, and LivePricingCard reconciles surcharges with tabular-nums', () => {
+  const noop = () => {};
+  const fourPanelPreview = renderToStaticMarkup(
+    React.createElement(ParametricElevation, {
+      typologyId: '4track-sliding-win',
+      widthInInches: 50,
+      heightInInches: 25,
+      unit: 'in',
+      trackCount: 4,
+      panelCount: 4,
+      sashTypes: ['fixed', 'glass', 'mesh', 'glass'],
+      sashDirections: ['left', 'left', 'right', 'right'],
+      openingDirection: 'slide-right',
+      profileBrand: 'Prominance',
+      colorFoil: 'grey',
+      glassPackage: '5mm Clear Float',
+      hasMesh: true,
+      hasLock: true,
+      hasRollers: true,
+    })
+  );
+
+  // All 4 sash label cards share one clean horizontal baseline (identical Y transform)
+  const labelTransforms = Array.from(
+    fourPanelPreview.matchAll(/<g transform="translate\([0-9.]+,\s*([0-9.]+)\)"[^>]*><rect width="[0-9.]+" height="38"/g)
+  ).map((m) => m[1]);
+  assert.equal(labelTransforms.length, 4);
+  assert.equal(new Set(labelTransforms).size, 1);
+
+  // Clean flat directional arrows replace bold SLIDE LEFT / RIGHT pills inside the glass
+  assert.ok(fourPanelPreview.includes('data-slide-dir="left"'));
+  assert.ok(fourPanelPreview.includes('data-slide-dir="right"'));
+  assert.equal(fourPanelPreview.includes('SLIDE LEFT'), false);
+  assert.equal(fourPanelPreview.includes('SLIDE RIGHT'), false);
+
+  // 4-panel dimension labels drop redundant "P1:" prefix and display explicit "mm" unit cleanly
+  assert.ok(fourPanelPreview.includes('12.5&quot; (318 mm)'));
+  assert.equal(fourPanelPreview.includes('P1: 12.5'), false);
+
+  // Spec cards keep uniform muted slate subtext (no accidental blue link or green alert colors) and surface hardware pills
+  assert.equal(fourPanelPreview.includes('text-blue-700 font-medium'), false);
+  assert.equal(fourPanelPreview.includes('text-emerald-700 font-medium'), false);
+  assert.ok(fourPanelPreview.includes('Hardware:'));
+  assert.ok(fourPanelPreview.includes('Crescent Lock'));
+
+  // LivePricingCard reconciles steel (+₹15) surcharge in effective rate formula, uses tabular-nums sans-serif, and shows Incl. GST divider
+  const pricingHtml = renderToStaticMarkup(
+    React.createElement(LivePricingCard, {
+      totalAreaSqFt: 8.68,
+      quantity: 1,
+      ratePerSqFt: 450,
+      defaultRatePerSqFt: 590,
+      pricingMode: 'custom_sqft',
+      customRatePerSqFt: 450,
+      fixedUnitPrice: 4500,
+      hasSteelReinforcement: true,
+      hasGeorgianBars: false,
+      onChangePricingMode: noop,
+      onChangeCustomRate: noop,
+      onChangeFixedUnitPrice: noop,
+      materialBase: 4036.2,
+      hardwareTotal: 600,
+      fittingTotal: 0,
+      meshTotal: 303.8,
+      subtotal: 4940,
+      gstAmount: 889.2,
+      totalWithGst: 5829.2,
+      orgRole: 'owner',
+    })
+  );
+  assert.ok(pricingHtml.includes('8.68 sq.ft × ₹465 (₹450 + ₹15 Steel)'));
+  assert.ok(pricingHtml.includes('8.68 sq.ft × ₹35'));
+  assert.ok(pricingHtml.includes('w-14 tabular-nums'));
+  assert.ok(pricingHtml.includes('Incl. GST: ₹5,829.20'));
+  assert.equal(pricingHtml.includes('font-mono'), false);
+  assert.equal(pricingHtml.includes('Weather seal &amp; fix'), false);
 });

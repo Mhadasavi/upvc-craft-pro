@@ -242,7 +242,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                     <div>
                       <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t('quotations.colItemsArea')}</span>
                       <span className="font-mono text-slate-800 font-medium">
-                        {quote.items.length} ({totalUnits}u) • {totalArea.toFixed(1)} ft²
+                        {quote.items.length} ({totalUnits}u) • {totalArea.toFixed(2)} ft²
                       </span>
                     </div>
                     <div className="text-right">
@@ -477,7 +477,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                     <td className="py-3 px-2 text-center font-mono text-slate-800 whitespace-nowrap">
                       {quote.items.length} ({totalUnits}u)
                     </td>
-                    <td className="py-3 px-2 text-right font-mono text-slate-700 whitespace-nowrap">{totalArea.toFixed(1)} ft²</td>
+                    <td className="py-3 px-2 text-right font-mono text-slate-700 whitespace-nowrap">{totalArea.toFixed(2)} ft²</td>
                     <td className="py-3 px-2.5 text-right font-mono font-bold text-slate-900 text-xs xl:text-sm whitespace-nowrap">
                       {formatINR(grand)}
                     </td>

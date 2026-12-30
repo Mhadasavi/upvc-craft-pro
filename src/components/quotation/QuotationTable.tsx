@@ -325,7 +325,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-500 font-medium">
-              Combined Area: {totalArea.toFixed(1)} Sq.Ft • Prepared for {customer.companyName || customer.name}, {customer.city}
+              Combined Area: {totalArea.toFixed(2)} Sq.Ft • Prepared for {customer.companyName || customer.name}, {customer.city}
             </p>
           </div>
         </div>
@@ -392,7 +392,7 @@ export const QuotationTable: React.FC<QuotationTableProps> = ({
                       {item.name} {item.locationTag ? `(${item.locationTag})` : ''}
                     </div>
                     <div className="text-[11px] font-mono text-slate-600 mt-0.5">
-                      {dims.imperial} ({dims.metric}) • {item.quantity} Qty • {item.totalAreaSqFt.toFixed(1)} Sq.Ft
+                      {dims.imperial} ({dims.metric}) • {item.quantity} Qty • {item.totalAreaSqFt.toFixed(2)} Sq.Ft
                     </div>
                     <div className="mt-1">{renderInlinePriceControl(item, 'left')}</div>
                   </div>

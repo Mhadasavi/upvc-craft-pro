@@ -24,6 +24,7 @@ import {
 } from '../../types';
 import { PRODUCT_TYPOLOGIES } from '../../data/initialData';
 import {
+  applyMosquitoMeshToggleToSashes,
   buildDefaultSashDirections,
   buildDefaultSashTypes,
   calculateAreaSqFt,
@@ -42,6 +43,7 @@ import { ProductSelector } from '../quotation/ProductSelector';
 import { ConfigurationForm } from '../quotation/ConfigurationForm';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import { ParametricElevation } from '../diagram/ParametricElevation';
+import { MiniDiagramThumbnail } from '../diagram/MiniDiagramThumbnail';
 import { SectionErrorBoundary } from '../common/AppErrorBoundary';
 import { LivePricingCard } from '../quotation/LivePricingCard';
 import { QuotationTable } from '../quotation/QuotationTable';
@@ -85,7 +87,7 @@ import {
   Camera,
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
-import { formatINR } from '../../utils/calculations';
+import { formatINR, formatSashMixLabel } from '../../utils/calculations';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
 import { findDuplicateCustomer } from '../../utils/customerDedup';
 import { focusInvalidField } from '../../utils/formFocus';
@@ -662,6 +664,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [trackCount, setTrackCount] = useState<number>(2);
   const [panelCount, setPanelCount] = useState<number>(2);
   const [sashTypes, setSashTypes] = useState<SashPanelType[]>([]);
+  const lastMeshIndicesRef = React.useRef<number[]>([]);
   const [sashDirections, setSashDirections] = useState<SashSlideDirection[]>([]);
   const [selectedPanelIndex, setSelectedPanelIndex] = useState<number>(0);
   const [openingDirection, setOpeningDirection] = useState<OpeningDirection>('slide-left');
@@ -749,6 +752,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         : []
     );
     setSashDirections(typ.isSliding ? buildDefaultSashDirections(nextPanels, nextDir) : []);
+    lastMeshIndicesRef.current = [];
     setSelectedPanelIndex(0);
     setSelectedCatalogMeta(catalogItem);
     const typRate = catalogItem?.baseRatePerSqFt ?? rateSheet.find((r) => r.typologyId === typ.id)?.baseRatePerSqFt ?? typ.baseRatePerSqFt;
@@ -771,6 +775,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     setProductName('');
     setSashTypes([]);
     setSashDirections([]);
+    lastMeshIndicesRef.current = [];
     setSelectedCatalogMeta(undefined);
   };
 
@@ -845,19 +850,29 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
     }
   };
 
+  const handleUpdateSashTypes = (nextSashTypes: SashPanelType[]) => {
+    setSashTypes(nextSashTypes);
+    if (typologyId.includes('sliding') && typologyId !== 'combination-win') {
+      const meshIndices = nextSashTypes
+        .map((t, idx) => (t === 'mesh' ? idx : -1))
+        .filter((idx) => idx >= 0);
+      if (meshIndices.length > 0) {
+        lastMeshIndicesRef.current = meshIndices;
+      }
+      const anyMesh = meshIndices.length > 0;
+      setAccessories((prev) => (prev.mosquitoMesh === anyMesh ? prev : { ...prev, mosquitoMesh: anyMesh }));
+    }
+  };
+
   const handleToggleAccessory = (key: keyof ItemAccessories) => {
     const nextValue = !accessories[key];
     setAccessories((prev) => ({ ...prev, [key]: nextValue }));
     if (key === 'mosquitoMesh' && typologyId.includes('sliding') && typologyId !== 'combination-win') {
       setSashTypes((prev) => {
         const current = resolveSashTypes(panelCount, typologyId, !nextValue, openingDirection, prev);
-        if (nextValue) {
-          if (current.includes('mesh')) return current;
-          const updated = [...current];
-          updated[updated.length - 1] = 'mesh';
-          return updated;
-        }
-        return current.map((t) => (t === 'mesh' ? 'glass' : t));
+        const res = applyMosquitoMeshToggleToSashes(current, nextValue, lastMeshIndicesRef.current);
+        lastMeshIndicesRef.current = res.savedMeshIndices;
+        return res.nextSashes;
       });
     }
   };
@@ -2246,7 +2261,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 onUpdateFittingRate={setFittingRatePerSqFt}
                 onUpdateTrackCount={handleUpdateTrackCount}
                 onUpdatePanelCount={handleUpdatePanelCount}
-                onUpdateSashTypes={setSashTypes}
+                onUpdateSashTypes={handleUpdateSashTypes}
                 onUpdateSashDirections={setSashDirections}
                 onUpdateOpeningDirection={handleUpdateOpeningDirection}
                 onSubmitItem={handleAddOrUpdateItem}
@@ -2300,6 +2315,8 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     pricingMode={pricingMode}
                     customRatePerSqFt={customRatePerSqFt}
                     fixedUnitPrice={fixedUnitPrice}
+                    hasSteelReinforcement={accessories.steelReinforcement}
+                    hasGeorgianBars={accessories.georgianBars}
                     onChangePricingMode={handleChangePricingMode}
                     onChangeCustomRate={setCustomRatePerSqFt}
                     onChangeFixedUnitPrice={setFixedUnitPrice}
@@ -2427,173 +2444,237 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
             </div>
           )}
 
-          {/* Two-Column Review Stage */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 8 Cols: Itemized Summary & Terms */}
-            <div className="lg:col-span-8 flex flex-col gap-5">
-              {/* Customer Verification Box */}
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">Client Details</span>
-                  <div className="text-base font-bold text-slate-900">{customer.name}</div>
-                  {customer.companyName && (
-                    <div className="text-xs text-slate-600 font-medium">{customer.companyName}</div>
-                  )}
-                  <div className="text-xs text-slate-500 font-mono">{customer.mobile} • {customer.city}</div>
+          {/* Top Side-by-Side Row: Client Details (Left 5) + Configured Products (Right 7) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Customer Verification Card (natural compact height; never stretches with item list) */}
+            <div className="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center shrink-0">
+                    {(customer.name || 'C').trim().charAt(0).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] uppercase tracking-wider font-semibold text-slate-400">
+                        Client Details
+                      </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 capitalize">
+                        {customer.gstin ? 'Registered B2B' : customer.customerType || 'Retail'}
+                      </span>
+                    </div>
+                    <div className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                      {customer.name}
+                      {customer.companyName ? (
+                        <span className="font-medium text-xs text-slate-500 ml-1.5">
+                          • {customer.companyName}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
+
                 <button
                   type="button"
                   onClick={() => setCurrentStep(1)}
-                  className="px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
                 >
                   <RefreshCw className="w-3 h-3" />
                   <span>Change Client</span>
                 </button>
               </div>
 
-              {/* Configured Items Preview */}
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <h3 className="font-bold text-slate-900 text-sm">
-                    Configured Products ({items.length} {items.length === 1 ? 'Item' : 'Items'})
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setCurrentStep(2)}
-                    className="text-blue-600 hover:text-blue-800 text-xs font-bold"
-                  >
-                    + Add / Edit Items
-                  </button>
+              {/* Compact 2+1 Customer Metadata Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-slate-100 text-xs">
+                <div className="flex items-start gap-2 bg-slate-50/80 rounded-lg px-2.5 py-2 min-w-0">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-medium text-slate-400 uppercase">Contact</div>
+                    <div className="font-semibold text-slate-800 tabular-nums truncate">
+                      {customer.mobile || '—'}
+                    </div>
+                    {customer.email ? (
+                      <div className="text-[11px] text-slate-500 truncate">{customer.email}</div>
+                    ) : null}
+                  </div>
                 </div>
 
-                <div className="divide-y divide-slate-100">
-                  {items.map((item, idx) => (
-                    <div key={item.id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono font-bold text-slate-400 w-5">#{idx + 1}</span>
-                        <div>
-                          <div className="font-bold text-slate-800">{item.name}</div>
-                          <div className="text-[11px] text-slate-500">
-                            {item.locationTag} • {item.widthInInches}&quot;W × {item.heightInInches}&quot;H ({item.areaPerUnitSqFt} sq.ft × {item.quantity} Qty)
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-mono font-bold text-slate-900">
-                          {formatINR(item.itemTotal)}
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-500">
-                          {item.pricingMode === 'fixed_unit'
-                            ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit (Fixed)`
-                            : `₹${item.ratePerSqFt}/sq.ft${item.pricingMode === 'custom_sqft' ? ' (Custom)' : ''}`}
-                        </div>
-                      </div>
+                <div className="flex items-start gap-2 bg-slate-50/80 rounded-lg px-2.5 py-2 min-w-0">
+                  <Building className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-medium text-slate-400 uppercase">Tax / GSTIN</div>
+                    <div className="font-semibold text-slate-800 tabular-nums truncate">
+                      {customer.gstin || 'Unregistered (B2C)'}
                     </div>
-                  ))}
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {supplyNature === 'goods'
+                        ? 'Goods Supply'
+                        : supplyNature === 'service'
+                        ? 'Service'
+                        : 'Supply + Installation'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2 flex items-start gap-2 bg-slate-50/80 rounded-lg px-2.5 py-2 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-medium text-slate-400 uppercase">Site / City</div>
+                    <div className="font-semibold text-slate-800 truncate">
+                      {[customer.city, customer.state].filter(Boolean).join(', ') || '—'}
+                      {customer.address ? (
+                        <span className="font-normal text-slate-500"> • {customer.address}</span>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Right 4 Cols: Commercial Milestones & Warranty Verification */}
-            <div className="lg:col-span-4 flex flex-col gap-4">
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-4">
-                <div className="flex items-center gap-2 pb-2.5 border-b border-slate-100">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            {/* Configured Products Card */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h3 className="font-bold text-slate-900 text-sm">
-                    Commercial Terms &amp; Scope
+                    Configured Products ({items.length} {items.length === 1 ? 'Item' : 'Items'})
                   </h3>
+                  <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full tabular-nums">
+                    {totalUnits} {totalUnits === 1 ? 'Unit' : 'Units'} • {totalArea.toFixed(2)} Sq.Ft
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setCurrentStep(2)}
+                  className="text-blue-600 hover:text-blue-800 text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  + Add / Edit Items
+                </button>
+              </div>
 
-                <div className="space-y-3.5 text-xs">
-                  <div>
-                    <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1">
-                      Payment Milestones
-                    </span>
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-1.5 font-medium text-slate-700 text-[11px]">
-                      <div className="flex justify-between">
-                        <span>• Advance on Order Confirmation:</span>
-                        <strong className="text-slate-900 font-mono">50%</strong>
+              <div className="divide-y divide-slate-100">
+                {items.map((item, idx) => {
+                  const isSlidingItem =
+                    item.typologyId.includes('sliding') && item.typologyId !== 'combination-win';
+                  const sashMix = isSlidingItem ? formatSashMixLabel(item.sashTypes) : '';
+                  const finishLabel =
+                    item.colorFoil === 'wooden'
+                      ? 'Wooden'
+                      : item.colorFoil === 'grey'
+                      ? 'Grey'
+                      : 'White';
+                  const quickSpecLine = [
+                    `${item.widthInInches}" × ${item.heightInInches}" (${item.areaPerUnitSqFt.toFixed(2)} sq.ft × ${item.quantity})`,
+                    `${item.profileBrand} ${finishLabel}`,
+                    isSlidingItem
+                      ? `${item.trackCount}T • ${item.panelCount}S${sashMix ? ` (${sashMix})` : ''}`
+                      : null,
+                    item.accessories?.mosquitoMesh ? 'Mesh' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ');
+                  const effectiveSqFtRate =
+                    item.ratePerSqFt +
+                    (item.accessories?.steelReinforcement ? 15 : 0) +
+                    (item.accessories?.georgianBars ? 35 : 0);
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="py-2 first:pt-0.5 last:pb-0.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      {/* Left: Index + Mini CAD Thumbnail + Title & Concise Spec */}
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span className="tabular-nums font-semibold text-slate-400 text-[11px] w-4 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="p-0.5 rounded-lg bg-slate-50 border border-slate-200/80 shrink-0">
+                          <MiniDiagramThumbnail
+                            typologyId={item.typologyId}
+                            colorFoil={item.colorFoil}
+                            panelCount={item.panelCount}
+                            trackCount={item.trackCount}
+                            sashTypes={item.sashTypes}
+                            sashDirections={item.sashDirections}
+                            openingDirection={item.openingDirection}
+                            glassPackage={item.glassPackage}
+                            hasMesh={item.accessories?.mosquitoMesh}
+                            hasExhaustCutout={item.accessories?.exhaustFanCutout}
+                            className="w-12 h-9"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900 text-xs sm:text-[13px] truncate">
+                              {item.name}
+                            </span>
+                            {item.locationTag ? (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                {item.locationTag}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-[11px] text-slate-500 leading-snug line-clamp-2 sm:line-clamp-1 tabular-nums mt-0.5" title={quickSpecLine}>
+                            {quickSpecLine}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex justify-between">
-                        <span>• Pre-Dispatch from Workshop:</span>
-                        <strong className="text-slate-900 font-mono">40%</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>• Site Handover &amp; Sealing:</span>
-                        <strong className="text-slate-900 font-mono">10%</strong>
+
+                      {/* Right: Item Total & Effective Rate */}
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-sm font-bold text-slate-900">
+                          {formatINR(item.itemTotal)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {item.pricingMode === 'fixed_unit'
+                            ? `₹${(
+                                item.fixedUnitPrice ??
+                                Math.round(item.itemTotal / (item.quantity || 1))
+                              ).toLocaleString('en-IN')}/unit`
+                            : effectiveSqFtRate !== item.ratePerSqFt
+                            ? `₹${effectiveSqFtRate}/sq.ft (incl. add-ons)`
+                            : `₹${item.ratePerSqFt}/sq.ft${
+                                item.pricingMode === 'custom_sqft' ? ' (Custom)' : ''
+                              }`}
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  );
+                })}
+              </div>
 
-                  <div>
-                    <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1">
-                      Warranty &amp; Quality Assurances
-                    </span>
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2 text-slate-700 text-[11px]">
-                      <div className="flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span><strong>10-Year Warranty</strong> on UPVC profiles against UV yellowing</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span><strong>1-Year Warranty</strong> on rollers, locks &amp; hardware</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Reinforced with Hot-Dip Galvanized Steel (GI 1.2mm)</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="text-[11px] font-bold text-slate-500 uppercase block mb-1">
-                      Fabrication &amp; Delivery Timeline
-                    </span>
-                    <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 text-slate-700 text-[11px] flex items-center justify-between">
-                      <span className="font-medium">Estimated Dispatch:</span>
-                      <strong className="text-blue-700 font-semibold">10 to 14 Working Days</strong>
-                    </div>
-                  </div>
-                </div>
+              {/* Compact Products Subtotal Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-xs tabular-nums">
+                <span className="text-slate-500 font-medium">
+                  Configured Items Subtotal ({totalArea.toFixed(2)} Sq.Ft)
+                </span>
+                <span className="font-bold text-slate-900 text-sm">
+                  {formatINR(baseItemsSubtotal)}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Additional / Custom Charges Panel (Transportation, Crane, Scaffolding, Custom line items) */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600 border border-amber-200">
+          {/* Row 2: Additional / Custom Charges Panel */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="p-1.5 rounded-lg bg-amber-50 text-amber-600 shrink-0">
                   <Truck className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-xs font-bold text-slate-900">Additional Charges &amp; Transportation</h3>
-                  <p className="text-[11px] text-slate-500">
-                    Add freight, crane lifting, scaffolding, loading/unloading, or custom line items to this quotation.
-                  </p>
-                </div>
+                <h3 className="text-xs font-bold text-slate-900">
+                  Additional Charges &amp; Transportation
+                </h3>
               </div>
 
-              <div className="flex items-center gap-2">
-                {extraCharges.length > 0 && (
-                  <span className="font-mono text-xs font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                    Total Extra: {formatINR(extraChargesTotal)}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleAddExtraCharge('', 0)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  <span>Add Charge</span>
-                </button>
-              </div>
+              {extraCharges.length > 0 && (
+                <span className="tabular-nums text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-1 rounded-lg shrink-0">
+                  Extra: {formatINR(extraChargesTotal)}
+                </span>
+              )}
             </div>
 
-            {/* Quick Presets (Single-toggle presets to prevent accidental duplicates) */}
-            <div className="flex flex-wrap items-center gap-2 py-1">
-              <span className="text-[11px] text-slate-400 font-medium mr-1">Quick presets:</span>
+            {/* Quick Presets */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <span className="text-[11px] text-slate-400 font-medium shrink-0">Quick presets:</span>
               {(() => {
                 const hasTransport = extraCharges.some(
                   (c) => c.label.trim().toLowerCase() === 'transportation & freight'
@@ -2605,57 +2686,57 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   (c) => c.label.trim().toLowerCase() === 'crane / high-rise hoisting charges'
                 );
                 return (
-                  <>
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full">
                     <button
                       type="button"
                       disabled={hasTransport}
                       onClick={() => handleAddExtraCharge('Transportation & Freight', 1500)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                      className={`px-2.5 py-2 sm:py-1.5 rounded-lg border text-[11px] font-semibold transition-all flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
                         hasTransport
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
                           : 'bg-slate-50 hover:bg-amber-50 hover:border-amber-300 border-slate-200 text-slate-700 hover:text-amber-900 cursor-pointer'
                       }`}
                     >
-                      <Truck className="w-3 h-3 text-amber-600" />
-                      <span>{hasTransport ? '✓ Transportation Added' : '+ Transportation (₹1,500)'}</span>
+                      <Truck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>{hasTransport ? '✓ Transport Added' : '+ Transport (₹1,500)'}</span>
                     </button>
                     <button
                       type="button"
                       disabled={hasLoading}
                       onClick={() => handleAddExtraCharge('Loading & Unloading Charges', 800)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                      className={`px-2.5 py-2 sm:py-1.5 rounded-lg border text-[11px] font-semibold transition-all flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
                         hasLoading
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
                           : 'bg-slate-50 hover:bg-blue-50 hover:border-blue-300 border-slate-200 text-slate-700 hover:text-blue-900 cursor-pointer'
                       }`}
                     >
-                      <Package className="w-3 h-3 text-blue-600" />
-                      <span>{hasLoading ? '✓ Loading Added' : '+ Loading & Unloading (₹800)'}</span>
+                      <Package className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <span>{hasLoading ? '✓ Loading Added' : '+ Loading (₹800)'}</span>
                     </button>
                     <button
                       type="button"
                       disabled={hasCrane}
                       onClick={() => handleAddExtraCharge('Crane / High-Rise Hoisting Charges', 2500)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                      className={`px-2.5 py-2 sm:py-1.5 rounded-lg border text-[11px] font-semibold transition-all flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
                         hasCrane
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
                           : 'bg-slate-50 hover:bg-purple-50 hover:border-purple-300 border-slate-200 text-slate-700 hover:text-purple-900 cursor-pointer'
                       }`}
                     >
-                      <ArrowUpCircle className="w-3 h-3 text-purple-600" />
-                      <span>{hasCrane ? '✓ Crane / Hoisting Added' : '+ Crane / Hoisting (₹2,500)'}</span>
+                      <ArrowUpCircle className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                      <span>{hasCrane ? '✓ Crane Added' : '+ Crane (₹2,500)'}</span>
                     </button>
-                  </>
+                    <button
+                      type="button"
+                      onClick={() => handleAddExtraCharge('', 0)}
+                      className="px-2.5 py-2 sm:py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold transition-all flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Tag className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span>+ Other Charge</span>
+                    </button>
+                  </div>
                 );
               })()}
-              <button
-                type="button"
-                onClick={() => handleAddExtraCharge('', 0)}
-                className="px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold transition-all flex items-center gap-1 cursor-pointer"
-              >
-                <Tag className="w-3 h-3 text-slate-500" />
-                <span>+ Custom Fee</span>
-              </button>
             </div>
 
             {/* Added Extra Charges List */}
@@ -2681,9 +2762,14 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                     labelLower.includes('lifting');
 
                   return (
-                    <div key={charge.id} className="flex items-center gap-2 bg-slate-50/80 p-2 rounded-xl border border-slate-200">
-                      <span className="font-mono text-[11px] font-bold text-slate-400 w-5 text-center">#{idx + 1}</span>
-                      <div className="p-1 rounded-md bg-white border border-slate-200 text-slate-500 shrink-0">
+                    <div
+                      key={charge.id}
+                      className="flex flex-wrap sm:flex-nowrap items-center gap-2 bg-slate-50/80 p-2 rounded-xl"
+                    >
+                      <span className="tabular-nums text-[11px] font-semibold text-slate-400 w-5 text-center shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <div className="p-1 rounded-md bg-white text-slate-500 shrink-0 shadow-2xs">
                         {isTransport ? (
                           <Truck className="w-3.5 h-3.5 text-amber-600" />
                         ) : isLoading ? (
@@ -2699,29 +2785,31 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                         value={charge.label}
                         onChange={(e) => handleUpdateExtraCharge(charge.id, 'label', e.target.value)}
                         placeholder="e.g. Scaffolding, Wall Chipping, Freight..."
-                        className="flex-1 h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className="flex-1 min-w-[160px] h-8 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       />
-                      <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 h-8">
-                        <span className="font-mono text-xs text-slate-400">₹</span>
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="1"
-                          value={charge.amount || ''}
-                          onChange={(e) => handleUpdateExtraCharge(charge.id, 'amount', e.target.value)}
-                          placeholder="0"
-                          className="w-24 font-mono text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
-                        />
+                      <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 h-8">
+                          <span className="text-xs text-slate-400">₹</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="1"
+                            value={charge.amount || ''}
+                            onChange={(e) => handleUpdateExtraCharge(charge.id, 'amount', e.target.value)}
+                            placeholder="0"
+                            className="w-20 tabular-nums text-xs font-bold text-slate-900 bg-transparent focus:outline-none text-right"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExtraCharge(charge.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                          title="Remove charge"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveExtraCharge(charge.id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                        title="Remove charge"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
                     </div>
                   );
                 })}
@@ -2730,9 +2818,9 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                   <button
                     type="button"
                     onClick={() => handleAddExtraCharge('', 0)}
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Add Another Custom Charge</span>
+                    <span>+ Add Another Charge</span>
                   </button>
                   <span className="text-[11px] text-slate-400">
                     Standard 18% GST applies to additional charges.
@@ -2740,6 +2828,73 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
                 </div>
               </div>
             ) : null}
+          </div>
+
+          {/* Row 3: Commercial Terms & Scope (compact 3-column horizontal strip below Client & Products) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3">
+            <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <h3 className="font-bold text-slate-900 text-sm">
+                Commercial Terms &amp; Scope
+              </h3>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10.5px] font-semibold text-slate-500 uppercase">
+                  Payment Milestones
+                </span>
+                <div className="bg-slate-50/90 rounded-xl p-3 space-y-1.5 font-medium text-slate-700 text-[11px] flex-1">
+                  <div className="flex justify-between">
+                    <span>• Advance on Order Confirmation</span>
+                    <strong className="text-slate-900 tabular-nums">50%</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>• Pre-Dispatch from Workshop</span>
+                    <strong className="text-slate-900 tabular-nums">40%</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>• Site Handover &amp; Sealing</span>
+                    <strong className="text-slate-900 tabular-nums">10%</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10.5px] font-semibold text-slate-500 uppercase">
+                  Warranty &amp; Quality Assurances
+                </span>
+                <div className="bg-slate-50/90 rounded-xl p-3 space-y-1.5 text-slate-700 text-[11px] flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span><strong>10-Year Warranty</strong> on UPVC UV yellowing</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span><strong>1-Year Warranty</strong> on rollers &amp; hardware</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Hot-Dip Galvanized Steel (GI 1.2mm)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[10.5px] font-semibold text-slate-500 uppercase">
+                  Fabrication &amp; Delivery Timeline
+                </span>
+                <div className="bg-slate-50/90 rounded-xl p-3 text-slate-700 text-[11px] flex flex-col justify-between gap-2 flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium">Estimated Dispatch:</span>
+                    <strong className="text-slate-900 font-semibold">10 to 14 Working Days</strong>
+                  </div>
+                  <span className="text-[10.5px] text-slate-500">
+                    Measured from order confirmation &amp; advance receipt.
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
 
           {builderError && builderErrorLocation === 'step3-summary' && (
@@ -2984,7 +3139,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         <div className="md:hidden fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 px-3 py-2 flex items-center justify-between gap-3 shadow-lg">
           <div className="min-w-0">
             <div className="text-[10.5px] font-mono text-slate-500 truncate">
-              {totalAreaSqFt.toFixed(1)} sq.ft • {quantity} {quantity === 1 ? 'unit' : 'units'}
+              {totalAreaSqFt.toFixed(2)} sq.ft • {quantity} {quantity === 1 ? 'unit' : 'units'}
             </div>
             <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-slate-100">
               {formatINR(costBreakdown.subtotal)}

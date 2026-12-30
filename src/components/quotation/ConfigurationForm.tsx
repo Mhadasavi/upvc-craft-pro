@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ItemAccessories,
   MeasurementUnit,
@@ -37,6 +37,7 @@ import {
   Sparkles,
   Settings2,
   HelpCircle,
+  Ruler,
 } from 'lucide-react';
 
 interface ConfigurationFormProps {
@@ -85,17 +86,26 @@ interface ConfigurationFormProps {
   onSubmitItem: () => void;
 }
 
+const UNIT_INPUT_PLACEHOLDER: Record<MeasurementUnit, string> = {
+  in: 'inch',
+  'in-soot': 'inch',
+  soot: 'soot',
+  mm: 'mm',
+  cm: 'cm',
+  ft: 'ft',
+};
+
 const MEASUREMENT_UNIT_OPTIONS: {
   id: MeasurementUnit;
   label: string;
   accessibleName: string;
 }[] = [
-  { id: 'in', label: 'Inches', accessibleName: 'Inches (in)' },
-  { id: 'in-soot', label: 'In + Soot', accessibleName: 'Inches + Soot' },
-  { id: 'soot', label: 'Soot', accessibleName: 'Soot (1/8 in)' },
-  { id: 'mm', label: 'mm', accessibleName: 'Millimeters (mm)' },
-  { id: 'cm', label: 'cm', accessibleName: 'Centimeters (cm)' },
-  { id: 'ft', label: 'Feet', accessibleName: 'Feet (ft)' },
+  { id: 'in', label: 'Inches (in)', accessibleName: 'Inches (in)' },
+  { id: 'in-soot', label: 'In + Soot', accessibleName: 'In + Soot' },
+  { id: 'soot', label: 'Soot (1/8 in)', accessibleName: 'Soot (1/8 in)' },
+  { id: 'mm', label: 'Millimeters (mm)', accessibleName: 'Millimeters (mm)' },
+  { id: 'cm', label: 'Centimeters (cm)', accessibleName: 'Centimeters (cm)' },
+  { id: 'ft', label: 'Feet (ft)', accessibleName: 'Feet (ft)' },
 ];
 
 export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
@@ -149,7 +159,6 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const [quickBrandName, setQuickBrandName] = useState('');
   const [quickBrandFoil, setQuickBrandFoil] = useState<ProfileFoilColor>('white');
   const [internalSelectedPanelIndex, setInternalSelectedPanelIndex] = useState<number>(0);
-  const unitBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const activePanelIndex =
     selectedPanelIndex !== undefined && selectedPanelIndex !== null
@@ -158,20 +167,6 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const handleSelectPanelIndex = (idx: number) => {
     setInternalSelectedPanelIndex(idx);
     onSelectPanel?.(idx);
-  };
-
-  const handleUnitKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight') nextIdx = (index + 1) % MEASUREMENT_UNIT_OPTIONS.length;
-    else if (e.key === 'ArrowLeft')
-      nextIdx = (index - 1 + MEASUREMENT_UNIT_OPTIONS.length) % MEASUREMENT_UNIT_OPTIONS.length;
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') nextIdx = (index + 3) % MEASUREMENT_UNIT_OPTIONS.length;
-    if (nextIdx !== null) {
-      e.preventDefault();
-      const targetOpt = MEASUREMENT_UNIT_OPTIONS[nextIdx];
-      handleUnitChange(targetOpt.id);
-      unitBtnRefs.current[nextIdx]?.focus();
-    }
   };
 
   const showCostRates = canViewCostAndMargins(orgRole);
@@ -359,203 +354,170 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         }`}
       >
 
-      {/* CORE FIELDS (Always Visible in Simple & Advanced Modes) */}
-      <div className="bg-slate-50/90 p-3.5 rounded-xl border border-slate-200/70 flex flex-col gap-3">
-        {/* Unified Two-Row 3-Column Segmented Control */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2 max-w-[440px]">
-            <span
-              id="cfg-measurement-unit-label"
-              className="text-xs font-bold text-slate-800 tracking-wide flex items-center gap-1.5"
-            >
-              <svg
-                className="w-4 h-4 text-blue-600 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 18h18M7 6v12M17 6v12" />
-              </svg>
-              <span>Measurement Unit</span>
-            </span>
-            <span className="text-[11px] font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-md">
-              {MEASUREMENT_UNIT_OPTIONS.find((o) => o.id === unit)?.accessibleName || unit}
-            </span>
-          </div>
-
-          <div
-            role="group"
-            aria-labelledby="cfg-measurement-unit-label"
-            className="grid grid-cols-3 gap-[3px] w-full max-w-[440px] p-[5px] rounded-[14px] bg-slate-200/80 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700"
-          >
-            {MEASUREMENT_UNIT_OPTIONS.map((opt, idx) => {
-              const isSelected = unit === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  ref={(el) => {
-                    unitBtnRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  title={opt.accessibleName}
-                  aria-pressed={isSelected}
-                  onClick={() => handleUnitChange(opt.id)}
-                  onKeyDown={(e) => handleUnitKeyDown(e, idx)}
-                  className={`min-h-[44px] sm:min-h-[42px] px-1.5 py-2 rounded-[10px] text-[13.5px] sm:text-[13px] leading-none flex items-center justify-center gap-1 transition-colors whitespace-nowrap select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 ${
-                    isSelected
-                      ? 'bg-blue-600 text-white font-semibold shadow-xs'
-                      : 'bg-white/95 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 font-medium hover:bg-white dark:hover:bg-slate-700/80'
-                  }`}
-                >
-                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.75] shrink-0" aria-hidden="true" />}
-                  <span>{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+      {/* CORE FIELDS: Measurements & Dimensions */}
+      <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-tight flex items-center gap-2">
+            <Ruler className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+            <span>Measurements &amp; Dimensions</span>
+          </h4>
         </div>
 
-        {/* Width, Height & Quantity Grid — fixed 3 equal columns regardless of unit */}
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 items-end">
+        {/* Width, Height, Unit & Quantity — 2 cols on phones, 4 cols on tablet/desktop */}
+        <div
+          className={`grid gap-2.5 sm:gap-3 items-end ${
+            unit === 'in-soot'
+              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.2fr_1.2fr_1fr_1fr]'
+              : 'grid-cols-2 sm:grid-cols-4'
+          }`}
+        >
           {/* Width Input */}
           <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="cfg-width-input" className="font-bold text-slate-800">Width (W)</label>
-              <span className="font-mono text-[11px] text-slate-500 font-medium">{wMm} mm</span>
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <label htmlFor="cfg-width-input" className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                Width (W)
+              </label>
+              <span className="font-mono text-[11px] text-slate-500 font-medium truncate">{wMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5 min-w-0">
-                <div className="relative flex items-center min-w-0">
-                  <input
-                    id="cfg-width-input"
-                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                    type="number"
-                    inputMode="decimal"
-                    step="1"
-                    min="0"
-                    placeholder="0"
-                    aria-label="Width Inches"
-                    value={rawWidth || ''}
-                    onChange={(e) => onUpdateWidth(Math.max(0, parseFloat(e.target.value) || 0))}
-                  />
-                  <span className="absolute right-2 font-mono text-[10px] text-slate-500 font-bold select-none">
-                    in
-                  </span>
-                </div>
-                <div className="relative flex items-center min-w-0">
-                  <input
-                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-8 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                    type="number"
-                    inputMode="decimal"
-                    step="1"
-                    min="0"
-                    max={SOOT_PER_INCH - 1}
-                    placeholder="0"
-                    aria-label="Width Soot"
-                    value={rawWidthSoot || ''}
-                    onChange={(e) =>
-                      onUpdateWidthSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
-                    }
-                  />
-                  <span className="absolute right-1.5 font-mono text-[10px] text-slate-500 font-bold select-none">
-                    soot
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="relative flex items-center min-w-0">
                 <input
                   id="cfg-width-input"
-                  className="w-full min-w-0 h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  className="w-full min-w-0 h-11 sm:h-10 px-2.5 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   type="number"
                   inputMode="decimal"
-                  step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
-                  min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
-                  placeholder="0"
+                  step="1"
+                  min="0"
+                  placeholder="inch"
+                  aria-label="Width Inches"
                   value={rawWidth || ''}
-                  onChange={(e) => onUpdateWidth(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => onUpdateWidth(Math.max(0, parseFloat(e.target.value) || 0))}
                 />
-                <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
-                  {unit}
-                </span>
+                <input
+                  className="w-full min-w-0 h-11 sm:h-10 px-2.5 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  type="number"
+                  inputMode="decimal"
+                  step="1"
+                  min="0"
+                  max={SOOT_PER_INCH - 1}
+                  placeholder="soot"
+                  aria-label="Width Soot"
+                  value={rawWidthSoot || ''}
+                  onChange={(e) =>
+                    onUpdateWidthSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
+                  }
+                />
               </div>
+            ) : (
+              <input
+                id="cfg-width-input"
+                className="w-full min-w-0 h-11 sm:h-10 px-3 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                type="number"
+                inputMode="decimal"
+                step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
+                min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                placeholder={UNIT_INPUT_PLACEHOLDER[unit]}
+                value={rawWidth || ''}
+                onChange={(e) => onUpdateWidth(parseFloat(e.target.value) || 0)}
+              />
             )}
           </div>
 
           {/* Height Input */}
           <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between text-xs">
-              <label htmlFor="cfg-height-input" className="font-bold text-slate-800">Height (H)</label>
-              <span className="font-mono text-[11px] text-slate-500 font-medium">{hMm} mm</span>
+            <div className="flex items-center justify-between gap-1 text-xs">
+              <label htmlFor="cfg-height-input" className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                Height (H)
+              </label>
+              <span className="font-mono text-[11px] text-slate-500 font-medium truncate">{hMm} mm</span>
             </div>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5 min-w-0">
-                <div className="relative flex items-center min-w-0">
-                  <input
-                    id="cfg-height-input"
-                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-6 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                    type="number"
-                    inputMode="decimal"
-                    step="1"
-                    min="0"
-                    placeholder="0"
-                    aria-label="Height Inches"
-                    value={rawHeight || ''}
-                    onChange={(e) => onUpdateHeight(Math.max(0, parseFloat(e.target.value) || 0))}
-                  />
-                  <span className="absolute right-2 font-mono text-[10px] text-slate-500 font-bold select-none">
-                    in
-                  </span>
-                </div>
-                <div className="relative flex items-center min-w-0">
-                  <input
-                    className="w-full min-w-0 h-11 sm:h-10 pl-2.5 pr-8 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
-                    type="number"
-                    inputMode="decimal"
-                    step="1"
-                    min="0"
-                    max={SOOT_PER_INCH - 1}
-                    placeholder="0"
-                    aria-label="Height Soot"
-                    value={rawHeightSoot || ''}
-                    onChange={(e) =>
-                      onUpdateHeightSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
-                    }
-                  />
-                  <span className="absolute right-1.5 font-mono text-[10px] text-slate-500 font-bold select-none">
-                    soot
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="relative flex items-center min-w-0">
                 <input
                   id="cfg-height-input"
-                  className="w-full min-w-0 h-11 sm:h-10 pl-3 pr-12 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs"
+                  className="w-full min-w-0 h-11 sm:h-10 px-2.5 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   type="number"
                   inputMode="decimal"
-                  step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
-                  min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
-                  placeholder="0"
+                  step="1"
+                  min="0"
+                  placeholder="inch"
+                  aria-label="Height Inches"
                   value={rawHeight || ''}
-                  onChange={(e) => onUpdateHeight(parseFloat(e.target.value) || 0)}
+                  onChange={(e) => onUpdateHeight(Math.max(0, parseFloat(e.target.value) || 0))}
                 />
-                <span className="absolute right-0 top-0 bottom-0 px-2.5 bg-slate-100 border-l border-slate-200 rounded-r-lg flex items-center font-mono text-xs text-slate-600 font-semibold select-none">
-                  {unit}
-                </span>
+                <input
+                  className="w-full min-w-0 h-11 sm:h-10 px-2.5 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  type="number"
+                  inputMode="decimal"
+                  step="1"
+                  min="0"
+                  max={SOOT_PER_INCH - 1}
+                  placeholder="soot"
+                  aria-label="Height Soot"
+                  value={rawHeightSoot || ''}
+                  onChange={(e) =>
+                    onUpdateHeightSoot?.(Math.min(SOOT_PER_INCH - 1, Math.max(0, parseFloat(e.target.value) || 0)))
+                  }
+                />
               </div>
+            ) : (
+              <input
+                id="cfg-height-input"
+                className="w-full min-w-0 h-11 sm:h-10 px-3 rounded-lg bg-white border border-slate-300 font-mono text-sm font-bold text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                type="number"
+                inputMode="decimal"
+                step={unit === 'mm' || unit === 'soot' ? '1' : '0.5'}
+                min={unit === 'soot' || unit === 'ft' || unit === 'cm' ? '1' : '6'}
+                placeholder={UNIT_INPUT_PLACEHOLDER[unit]}
+                value={rawHeight || ''}
+                onChange={(e) => onUpdateHeight(parseFloat(e.target.value) || 0)}
+              />
             )}
+          </div>
+
+          {/* Measurement Unit Dropdown */}
+          <div className="flex flex-col gap-1 min-w-0">
+            <label htmlFor="cfg-unit-select" className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              Unit
+            </label>
+            <div className="relative flex items-center min-w-0">
+              <span
+                className="pointer-events-none absolute left-2.5 text-slate-500 flex items-center"
+                aria-hidden="true"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 18h18M7 6v12M17 6v12" />
+                </svg>
+              </span>
+              <select
+                id="cfg-unit-select"
+                aria-label="Measurement Unit"
+                value={unit}
+                onChange={(e) => handleUnitChange(e.target.value as MeasurementUnit)}
+                className="w-full min-w-0 h-11 sm:h-10 pl-8 pr-7 rounded-lg bg-white border border-slate-300 text-xs sm:text-[13px] font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-2xs appearance-none cursor-pointer truncate"
+              >
+                {MEASUREMENT_UNIT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none w-4 h-4 text-slate-500 absolute right-2 shrink-0"
+                aria-hidden="true"
+              />
+            </div>
           </div>
 
           {/* Quantity Stepper */}
           <div className="flex flex-col gap-1 min-w-0">
-            <label htmlFor="cfg-qty-input" className="text-xs font-bold text-slate-800">Quantity</label>
-            <div className="flex items-center h-11 sm:h-10 bg-white rounded-lg border border-slate-300 shadow-2xs overflow-hidden min-w-0">
+            <label htmlFor="cfg-qty-input" className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              Quantity
+            </label>
+            <div className="flex items-center h-11 sm:h-10 bg-white rounded-lg border border-slate-300 shadow-2xs overflow-hidden divide-x divide-slate-200 min-w-0">
               <button
                 onClick={() => onUpdateQuantity(Math.max(0, (quantity || 0) - 1))}
-                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
+                className="w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
                 type="button"
                 aria-label="Decrease quantity"
               >
@@ -563,7 +525,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               </button>
               <input
                 id="cfg-qty-input"
-                className="w-full min-w-0 text-center font-mono text-sm font-bold text-slate-900 bg-transparent focus:outline-none"
+                className="w-full min-w-0 text-center font-mono text-sm font-bold text-slate-900 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 type="number"
                 inputMode="decimal"
                 min="0"
@@ -573,7 +535,7 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
               />
               <button
                 onClick={() => onUpdateQuantity((quantity || 0) + 1)}
-                className="w-11 sm:w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
+                className="w-10 h-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition-colors cursor-pointer shrink-0"
                 type="button"
                 aria-label="Increase quantity"
               >
@@ -584,15 +546,15 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         </div>
 
         {/* Auto-Calculated Area Ledger */}
-        <div className="p-2 px-3 bg-blue-100/60 rounded-lg flex items-center justify-between text-xs text-blue-900 border border-blue-200/50">
+        <div className="p-2 px-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs text-slate-700 border border-slate-200/80">
           <span className="font-semibold flex items-center gap-1.5">
-            <svg className="w-4 h-4 text-blue-700" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+            <svg className="w-4 h-4 text-blue-600 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
             </svg>
-            Area: {areaPerUnit.toFixed(1)} sq.ft / unit
+            Area: {areaPerUnit.toFixed(2)} sq.ft / unit
           </span>
-          <span className="font-mono font-bold bg-white px-2 py-0.5 rounded text-slate-900 shadow-2xs border border-blue-200/40">
-            Batch Total: {totalArea.toFixed(1)} sq.ft
+          <span className="font-mono font-bold bg-blue-50 px-2.5 py-0.5 rounded-md text-slate-900 border border-blue-200/60">
+            Batch Total: {totalArea.toFixed(2)} sq.ft
           </span>
         </div>
 
@@ -1396,6 +1358,42 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   </button>
                 </div>
               )}
+
+              {/* Profile Color / Laminate Finish Selector */}
+              <div className="mt-1.5 flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-slate-700">Profile Finish / Foil Color</span>
+                <div
+                  role="group"
+                  aria-label="Profile Finish"
+                  className="grid grid-cols-3 gap-1.5"
+                >
+                  {(
+                    [
+                      { id: 'white', label: 'White', swatch: 'bg-white border-slate-300' },
+                      { id: 'wooden', label: 'Wooden / Oak', swatch: 'bg-amber-700 border-amber-900' },
+                      { id: 'grey', label: 'Grey', swatch: 'bg-slate-600 border-slate-800' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = colorFoil === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onUpdateColorFoil(opt.id)}
+                        className={`h-8 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-2xs'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className={`w-3 h-3 rounded-full border shrink-0 ${opt.swatch}`} aria-hidden="true" />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* 2. Glass Package */}

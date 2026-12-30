@@ -868,7 +868,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                   <span className="font-bold text-slate-500 uppercase text-[10px] block mb-1">Installation Site Address:</span>
                   <p className="font-medium text-slate-900">{customerSingleLineSite}</p>
                   <p className="text-sky-700 font-semibold mt-1">
-                    Total Units: {totalUnits} Units • Total Area: {totalArea.toFixed(1)} Sq.Ft
+                    Total Units: {totalUnits} Units • Total Area: {totalArea.toFixed(2)} Sq.Ft
                   </p>
                 </div>
               </div>
@@ -942,7 +942,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold text-base align-top">{item.quantity}</td>
-                        <td className="py-3 px-3 text-center font-mono align-top">{item.totalAreaSqFt.toFixed(1)} sq.ft</td>
+                        <td className="py-3 px-3 text-center font-mono align-top">{item.totalAreaSqFt.toFixed(2)} sq.ft</td>
                         <td className="py-3 px-3 align-top text-[10.5px] text-slate-600 space-y-0.5">
                           <div>☐ Cut &amp; Welded</div>
                           <div>☐ Hardware Fitted</div>
@@ -1001,7 +1001,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 <div className="text-right">
                   <span className="text-[10px] font-bold text-slate-500 uppercase">Site Location:</span>
                   <p className="font-medium text-slate-900">{customerSingleLineSite}</p>
-                  <p className="text-emerald-700 font-semibold">{totalUnits} Units • {totalArea.toFixed(1)} Sq.Ft</p>
+                  <p className="text-emerald-700 font-semibold">{totalUnits} Units • {totalArea.toFixed(2)} Sq.Ft</p>
                 </div>
               </div>
 
@@ -1068,7 +1068,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                         })()}
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono font-bold">{item.quantity}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono">{item.totalAreaSqFt.toFixed(2)}</td>
                       <td className="py-2.5 px-3 text-right font-mono">
                         {item.pricingMode === 'fixed_unit'
                           ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
@@ -1193,7 +1193,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               {/* Items Card List */}
               <div className="space-y-4">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Bespoke Window &amp; Door Engineering Schedule ({totalUnits} Units, {totalArea.toFixed(1)} Sq.Ft)
+                  Bespoke Window &amp; Door Engineering Schedule ({totalUnits} Units, {totalArea.toFixed(2)} Sq.Ft)
                 </h3>
                 {items.map((item, idx) => {
                   const dims = getItemDimensionDisplays(item, dimensionUnit);
@@ -1235,7 +1235,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                         </div>
                       )}
                       <div className="text-[11px] text-slate-500 font-mono">
-                        Area: {item.totalAreaSqFt.toFixed(1)} Sq.Ft • Qty: {item.quantity} Unit(s) • Size: {dims.parts.join(' / ')}
+                        Area: {item.totalAreaSqFt.toFixed(2)} Sq.Ft • Qty: {item.quantity} Unit(s) • Size: {dims.parts.join(' / ')}
                       </div>
                     </div>
                   </div>
@@ -1356,7 +1356,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               {/* Items Table */}
               <div className="my-6">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-2">
-                  Configured UPVC Window &amp; Door Schedule ({totalUnits} Units, {totalArea.toFixed(1)} Sq.Ft)
+                  Configured UPVC Window &amp; Door Schedule ({totalUnits} Units, {totalArea.toFixed(2)} Sq.Ft)
                 </h3>
                 <div className="overflow-x-auto">
                 <table className="w-full min-w-[700px] text-left text-xs border-collapse">
@@ -1430,7 +1430,7 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-2 text-center font-mono font-bold">{item.quantity}</td>
-                        <td className="py-3 px-2 text-right font-mono">{item.totalAreaSqFt.toFixed(1)}</td>
+                        <td className="py-3 px-2 text-right font-mono">{item.totalAreaSqFt.toFixed(2)}</td>
                         <td className="py-3 px-2 text-right font-mono">
                           {item.pricingMode === 'fixed_unit'
                             ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`

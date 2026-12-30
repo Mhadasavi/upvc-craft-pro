@@ -370,9 +370,12 @@ html.dark .printable-sheet .text-slate-500 {
   color: #64748b !important;
 }
 
-.font-mono,
-.tabular-nums {
+.font-mono {
   font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
