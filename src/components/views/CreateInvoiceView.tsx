@@ -1673,7 +1673,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
 
           <span className="text-slate-600 hidden lg:inline">•</span>
           <span className="text-slate-400 font-mono hidden lg:inline">
-            {invoiceItems.length} Items ({totalUnits} Units • {totalAreaSqFt.toFixed(1)} Sq.Ft)
+            {invoiceItems.length} Items ({totalUnits} Units • {totalAreaSqFt.toFixed(2)} Sq.Ft)
           </span>
           <span className="font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/70 hidden md:inline">
             {formatINR(grandTotal)}
@@ -2751,7 +2751,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                   {totalUnits} Units
                 </span>
                 <span className="px-2.5 py-1 rounded bg-white border border-slate-200 text-slate-700 font-bold">
-                  {totalAreaSqFt.toFixed(1)} Sq.Ft
+                  {totalAreaSqFt.toFixed(2)} Sq.Ft
                 </span>
                 <span className="px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-blue-800 font-bold">
                   Items Total: {formatINR(itemsSubtotal)}
@@ -3489,7 +3489,7 @@ export const CreateInvoiceView: React.FC<CreateInvoiceViewProps> = ({
                 <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200/70 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-700">
                     Fabrication Schedule: <strong>{invoiceItems.length} Line Items</strong> ({totalUnits} Units •{' '}
-                    {totalAreaSqFt.toFixed(1)} Sq.Ft)
+                    {totalAreaSqFt.toFixed(2)} Sq.Ft)
                     {extraCharges.length > 0 && ` + ${extraCharges.length} Extra Charge(s)`}
                   </span>
                   <button

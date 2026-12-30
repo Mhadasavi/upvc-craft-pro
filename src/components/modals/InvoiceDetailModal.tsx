@@ -1998,7 +1998,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                         </td>
                         <td className="py-3 px-3 text-right font-mono text-slate-700">
                           {!isEditing ? (
-                            item.totalAreaSqFt.toFixed(1)
+                            item.totalAreaSqFt.toFixed(2)
                           ) : (
                             <input
                               type="number"

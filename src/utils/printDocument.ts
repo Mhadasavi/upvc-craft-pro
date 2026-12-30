@@ -482,7 +482,7 @@ export function generateInvoicePrintHtml(
           ${dims.secondary ? `<div style="font-size: 10px; color: #64748b;">${dims.secondary}</div>` : ''}
         </td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
-        <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
+        <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(2)}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">₹${item.ratePerSqFt}</td>
         <td style="padding: 7px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold; font-family: monospace;">₹${item.itemTotal.toLocaleString('en-IN')}</td>
       </tr>
@@ -1383,7 +1383,7 @@ export function generateQuotationPrintHtml(
             ${item.quantity}
           </td>
           <td style="padding: 8px 8px; border-bottom: 1.5px solid #cbd5e1; text-align: center; font-family: monospace; font-size: 12px; font-weight: 600;">
-            ${item.totalAreaSqFt.toFixed(1)} sq.ft
+            ${item.totalAreaSqFt.toFixed(2)} sq.ft
           </td>
           <td style="padding: 8px 8px; border-bottom: 1.5px solid #cbd5e1; vertical-align: middle;">
             <div style="font-size: 10px; line-height: 1.8; color: #334155;">
@@ -1451,7 +1451,7 @@ export function generateQuotationPrintHtml(
           <span style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Installation Site Address:</span>
           <div style="font-size: 12px; font-weight: 600; color: #0f172a;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 10.5px; color: #0369a1; font-weight: bold; margin-top: 2px;">
-            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total Units: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total Units: ${totalUnits} Units (${totalArea.toFixed(2)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -1551,7 +1551,7 @@ export function generateQuotationPrintHtml(
             })()}
           </td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold;">${item.quantity}</td>
-          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(1)}</td>
+          <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${item.totalAreaSqFt.toFixed(2)}</td>
           <td style="padding: 6px 8px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace;">${
             item.pricingMode === 'fixed_unit'
               ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
@@ -1618,7 +1618,7 @@ export function generateQuotationPrintHtml(
           <div style="font-size: 9.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Site Address:</div>
           <div style="font-size: 11.5px;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 10.5px; color: #047857; font-weight: bold; margin-top: 2px;">
-            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total: ${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}Total: ${totalUnits} Units (${totalArea.toFixed(2)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -1775,7 +1775,7 @@ export function generateQuotationPrintHtml(
             }
 
             <div style="margin-top: 6px; font-size: 10.5px; color: #64748b;">
-              Total Area: <strong style="color: #0f172a;">${item.totalAreaSqFt.toFixed(1)} Sq.Ft</strong> • Dimensions: <span style="font-family: monospace;">${dims.parts.join(' / ')}</span>
+              Total Area: <strong style="color: #0f172a;">${item.totalAreaSqFt.toFixed(2)} Sq.Ft</strong> • Dimensions: <span style="font-family: monospace;">${dims.parts.join(' / ')}</span>
             </div>
           </div>
         </div>
@@ -1878,7 +1878,7 @@ export function generateQuotationPrintHtml(
           <div style="font-size: 10px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-bottom: 2px;">Site Residence:</div>
           <div style="font-size: 12px; color: #0f172a;">${formatCustomerSiteSingleLine(customer)}</div>
           <div style="font-size: 11px; color: #047857; font-weight: bold; margin-top: 2px;">
-            ${fittingScopeText ? `${fittingScopeText} • ` : ''}${totalUnits} Units (${totalArea.toFixed(1)} Sq.Ft)
+            ${fittingScopeText ? `${fittingScopeText} • ` : ''}${totalUnits} Units (${totalArea.toFixed(2)} Sq.Ft)
           </div>
         </div>
       </div>
@@ -2036,7 +2036,7 @@ export function generateQuotationPrintHtml(
           ${dims.secondary ? `<div style="font-size: 9.5px; color: #64748b;">${dims.secondary}</div>` : ''}
         </td>
         <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: bold; width: 32px;">${item.quantity}</td>
-        <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-size: 11px; width: 52px;">${item.totalAreaSqFt.toFixed(1)}</td>
+        <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-size: 11px; width: 52px;">${item.totalAreaSqFt.toFixed(2)}</td>
         <td style="padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: right; font-family: monospace; font-size: 11px; width: 54px;">${
           item.pricingMode === 'fixed_unit'
             ? `₹${(item.fixedUnitPrice ?? Math.round(item.itemTotal / (item.quantity || 1))).toLocaleString('en-IN')}/unit`
@@ -2120,7 +2120,7 @@ export function generateQuotationPrintHtml(
       </div>
 
       <div style="margin-bottom: 16px;">
-        <div style="font-weight: bold; font-size: 11px; text-transform: uppercase; margin-bottom: 6px; color: #334155;">Configured UPVC Products (${totalUnits} Units • ${totalArea.toFixed(1)} Sq.Ft)</div>
+        <div style="font-weight: bold; font-size: 11px; text-transform: uppercase; margin-bottom: 6px; color: #334155;">Configured UPVC Products (${totalUnits} Units • ${totalArea.toFixed(2)} Sq.Ft)</div>
         <table>
           <thead>
             <tr style="background: #f1f5f9; text-align: left; font-size: 10px; text-transform: uppercase; color: #475569;">

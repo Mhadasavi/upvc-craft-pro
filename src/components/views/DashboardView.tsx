@@ -1124,7 +1124,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div>
                       <span className="text-slate-400 block text-[10px] uppercase font-semibold">Items / Area</span>
                       <span className="font-mono text-slate-800 dark:text-slate-200 font-medium">
-                        {q.items.length} ({totalUnits}) • {totalArea.toFixed(1)} ft²
+                        {q.items.length} ({totalUnits}) • {totalArea.toFixed(2)} ft²
                       </span>
                     </div>
                     <div className="text-right">
@@ -1239,7 +1239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {q.items.length} ({totalUnits})
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                        {totalArea.toFixed(1)} sq.ft
+                        {totalArea.toFixed(2)} sq.ft
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 dark:text-white text-sm">
                         {formatINR(grand)}

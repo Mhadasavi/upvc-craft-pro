@@ -51,7 +51,6 @@ interface SummaryBarProps {
 
 export const SummaryBar: React.FC<SummaryBarProps> = ({
   items,
-  customerName,
   customer,
   profile,
   validUntilDate,
@@ -129,29 +128,11 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
   return (
     <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 sm:p-6 flex flex-col gap-5 mt-3">
       {/* Card Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-            <Receipt className="w-4 h-4" />
-          </div>
-          <div>
-            <h4 className="text-sm font-bold text-slate-900">Quotation Summary &amp; Tax Calculations</h4>
-            <p className="text-[11px] text-slate-500 font-medium">
-              Standard fabrication breakdown with itemized {gstRate}% GST (CGST + SGST)
-            </p>
-          </div>
+      <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+        <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+          <Receipt className="w-4 h-4" />
         </div>
-
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700">
-            {totalUnits} Units • {totalArea.toFixed(1)} Sq.Ft Total Area
-          </span>
-          {customerName && (
-            <span className="text-xs font-semibold text-slate-500 hidden sm:inline">
-              Client: <strong className="text-slate-800">{customerName}</strong>
-            </span>
-          )}
-        </div>
+        <h4 className="text-sm font-bold text-slate-900">Quotation Summary &amp; Tax Calculations</h4>
       </div>
 
       {/* 2-Column Ledger: Left has Scope Summary & Terms, Right has Exact Invoice-Style Breakdown */}
@@ -167,7 +148,7 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
           <div className="flex justify-between items-center text-slate-600">
             <span className="font-medium">Total Fabrication Area:</span>
             <span className="font-mono font-bold text-slate-900">
-              {totalArea.toFixed(1)} Sq.Ft ({totalUnits} Windows &amp; Doors)
+              {totalArea.toFixed(2)} Sq.Ft ({totalUnits} Windows &amp; Doors)
             </span>
           </div>
           <div className="flex justify-between items-center text-slate-600">
@@ -214,9 +195,6 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
               </select>
             </div>
           )}
-          <div className="text-[10.5px] text-slate-500 pt-1">
-            {treatment.supplyReason}
-          </div>
         </div>
 
         {/* Right Column: GST Calculation & Grand Total Ledger (IDENTICAL TO INVOICE) */}
@@ -402,14 +380,10 @@ export const SummaryBar: React.FC<SummaryBarProps> = ({
       </div>
 
       {/* Action Buttons Row at the End of Quotation */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
-        {!hasItems ? (
+      <div className={`flex flex-wrap items-center gap-3 pt-4 border-t border-slate-100 ${!hasItems ? 'justify-between' : 'justify-end'}`}>
+        {!hasItems && (
           <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200">
             ⚠️ Add at least 1 window/door item to save, print, or generate invoice.
-          </span>
-        ) : (
-          <span className="text-[11px] text-slate-400">
-            Multi-rate GST, item/bill discounts &amp; inclusive/exclusive pricing synced with GST Invoice engine.
           </span>
         )}
 

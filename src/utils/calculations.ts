@@ -579,7 +579,7 @@ export function generateWhatsAppMessage(
     )
     .join('\n\n');
 
-  const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0).toFixed(1);
+  const totalArea = items.reduce((acc, i) => acc + i.totalAreaSqFt, 0).toFixed(2);
   const totalUnits = items.reduce((acc, i) => acc + i.quantity, 0);
 
   const text =
@@ -1749,6 +1749,38 @@ export function resolveSashTypes(
     const chosen = explicitSashTypes[idx];
     return chosen === 'glass' || chosen === 'mesh' || chosen === 'fixed' ? chosen : defaults[idx];
   });
+}
+
+/**
+ * Apply a Mosquito Mesh accessory toggle while remembering which specific sash indices previously held mesh.
+ */
+export function applyMosquitoMeshToggleToSashes(
+  currentSashes: SashPanelType[],
+  nextEnabled: boolean,
+  savedMeshIndices: number[]
+): { nextSashes: SashPanelType[]; savedMeshIndices: number[] } {
+  const next = [...currentSashes];
+  if (nextEnabled) {
+    if (next.includes('mesh')) {
+      const activeIndices = next.map((t, i) => (t === 'mesh' ? i : -1)).filter((i) => i >= 0);
+      return { nextSashes: next, savedMeshIndices: activeIndices };
+    }
+    const validSaved = savedMeshIndices.filter((idx) => idx >= 0 && idx < next.length);
+    if (validSaved.length > 0) {
+      validSaved.forEach((idx) => {
+        next[idx] = 'mesh';
+      });
+    } else if (next.length > 0) {
+      next[next.length - 1] = 'mesh';
+    }
+    return { nextSashes: next, savedMeshIndices: validSaved };
+  }
+  const existingMesh = next.map((t, i) => (t === 'mesh' ? i : -1)).filter((i) => i >= 0);
+  const nextSaved = existingMesh.length > 0 ? existingMesh : savedMeshIndices;
+  return {
+    nextSashes: next.map((t) => (t === 'mesh' ? 'glass' : t)),
+    savedMeshIndices: nextSaved,
+  };
 }
 
 export function formatSashMixLabel(sashTypes?: SashPanelType[]): string | null {

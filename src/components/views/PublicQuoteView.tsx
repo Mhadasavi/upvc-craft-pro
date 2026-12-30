@@ -422,7 +422,7 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({ token, onExitP
             <div className="text-right">
               <div className="font-bold text-slate-500 uppercase text-[10px]">Grand Total (Incl. GST)</div>
               <div className="font-mono text-2xl font-extrabold text-blue-700">{formatINR(Number(quote.grandTotal || 0))}</div>
-              <div className="text-[11px] text-slate-500">Total Area: {Number(quote.totalAreaSqFt || 0).toFixed(1)} Sq.Ft</div>
+              <div className="text-[11px] text-slate-500">Total Area: {Number(quote.totalAreaSqFt || 0).toFixed(2)} Sq.Ft</div>
             </div>
           </div>
 
