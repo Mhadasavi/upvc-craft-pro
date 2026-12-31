@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { BusinessProfile, Quotation, QuotationStatus } from '../../types';
+import { BusinessProfile, Quotation, QuotationRevision, QuotationStatus } from '../../types';
 import { computeQuotationTotals, formatINR } from '../../utils/calculations';
 import { ConfirmDialog } from '../common/ConfirmDialog';
+import { QuotationRevisionsModal } from '../modals/QuotationRevisionsModal';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
 import { useLanguage } from '../../context/LanguageContext';
 import {
@@ -16,6 +17,7 @@ import {
   Copy,
   AlertCircle,
   GitBranch,
+  History,
   Share2,
   PenLine,
   MoreHorizontal,
@@ -35,6 +37,7 @@ interface QuotationsViewProps {
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
   onDuplicateQuote?: (quote: Quotation) => void;
   onCreateRevision?: (quote: Quotation) => void;
+  onRestoreRevision?: (quote: Quotation, revision: QuotationRevision) => void;
   onCopyShareLink?: (quote: Quotation) => void;
   onOpenSharePortal?: (quote: Quotation) => void;
 }
@@ -53,6 +56,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   onUpdateQuoteStatus,
   onDuplicateQuote,
   onCreateRevision,
+  onRestoreRevision,
   onCopyShareLink,
   onOpenSharePortal,
 }) => {
@@ -61,6 +65,10 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [quoteToDelete, setQuoteToDelete] = useState<Quotation | null>(null);
   const [openMenuQuoteId, setOpenMenuQuoteId] = useState<string | null>(null);
+  const [historyQuoteId, setHistoryQuoteId] = useState<string | null>(null);
+  const activeHistoryQuote = historyQuoteId
+    ? quotations.find((q) => q.id === historyQuoteId) || null
+    : null;
 
   useRegisterBackDismiss(Boolean(quoteToDelete), () => setQuoteToDelete(null));
   useRegisterBackDismiss(Boolean(openMenuQuoteId), () => setOpenMenuQuoteId(null));
@@ -197,7 +205,23 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                 <div key={quote.id} className="p-4 flex flex-col gap-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-mono font-bold text-blue-700 text-sm">{quote.quoteNumber}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold text-blue-700 text-sm">{quote.quoteNumber}</span>
+                        {((quote.revisions?.length || 0) > 0 || (quote.revisionNumber || 1) > 1) && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryQuoteId(quote.id)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold cursor-pointer"
+                            title={`${t('quotations.menuRevisionHistory')} (${quote.revisions?.length || 0})`}
+                          >
+                            <History className="w-2.5 h-2.5" />
+                            <span>
+                              R{quote.revisionNumber || 1}
+                              {(quote.revisions?.length || 0) > 0 ? ` (${quote.revisions!.length})` : ''}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                       <div className="font-bold text-slate-900 text-sm truncate mt-0.5">
                         {quote.customer.companyName || quote.customer.name}
                       </div>
@@ -352,6 +376,20 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                               <span>{t('quotations.menuSaveRevision')} (R{quote.revisionNumber || 1})</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuQuoteId(null);
+                              setHistoryQuoteId(quote.id);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <History className="w-4 h-4 shrink-0" />
+                            <span>
+                              {t('quotations.menuRevisionHistory')}
+                              {(quote.revisions?.length || 0) > 0 ? ` (${quote.revisions!.length})` : ''}
+                            </span>
+                          </button>
                           {onCopyShareLink && (
                             <button
                               type="button"
@@ -459,7 +497,21 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
 
                 return (
                   <tr key={quote.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3 px-2.5 font-mono font-bold text-blue-700 whitespace-nowrap">{quote.quoteNumber}</td>
+                    <td className="py-3 px-2.5 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-bold text-blue-700">{quote.quoteNumber}</span>
+                        {((quote.revisions?.length || 0) > 0 || (quote.revisionNumber || 1) > 1) && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryQuoteId(quote.id)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold cursor-pointer"
+                            title={`${t('quotations.menuRevisionHistory')} (${quote.revisions?.length || 0})`}
+                          >
+                            <span>R{quote.revisionNumber || 1}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
                     <td className="py-3 px-2.5 max-w-[175px] xl:max-w-[230px]">
                       <div className="flex flex-col min-w-0">
                         <span className="font-bold text-slate-900 truncate">{quote.customer.companyName || quote.customer.name}</span>
@@ -537,6 +589,16 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                             <GitBranch className="w-4 h-4" />
                           </button>
                         )}
+
+                        {/* Revision History Viewer / Restore */}
+                        <button
+                          onClick={() => setHistoryQuoteId(quote.id)}
+                          className="w-7 h-7 flex items-center justify-center text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 rounded transition-colors cursor-pointer"
+                          title={`${t('quotations.menuRevisionHistory')} (${quote.revisions?.length || 0})`}
+                          type="button"
+                        >
+                          <History className="w-4 h-4" />
+                        </button>
 
                         {/* Copy Client Approval Share Link */}
                         {onCopyShareLink && (
@@ -639,6 +701,17 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
         confirmLabel={t('quotations.deleteConfirmLabel')}
         cancelLabel={t('common.cancel')}
         tone="danger"
+      />
+
+      {/* Quotation Revision History & Restore Modal */}
+      <QuotationRevisionsModal
+        isOpen={Boolean(activeHistoryQuote)}
+        onClose={() => setHistoryQuoteId(null)}
+        quote={activeHistoryQuote}
+        businessProfile={businessProfile}
+        gstRate={gstRate}
+        onSaveSnapshot={onCreateRevision}
+        onRestoreRevision={onRestoreRevision}
       />
     </div>
   );

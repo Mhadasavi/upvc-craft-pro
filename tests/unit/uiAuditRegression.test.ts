@@ -53,6 +53,8 @@ import { LivePricingCard } from '../../src/components/quotation/LivePricingCard'
 import { generateElevationSvgString } from '../../src/utils/elevationSvg';
 import { generateQuotationPrintHtml } from '../../src/utils/printDocument';
 import { PrintQuoteModal } from '../../src/components/modals/PrintQuoteModal';
+import { QuotationRevisionsModal } from '../../src/components/modals/QuotationRevisionsModal';
+import { PublicQuoteView } from '../../src/components/views/PublicQuoteView';
 import {
   applyMosquitoMeshToggleToSashes,
   buildDefaultSashDirections,
@@ -2288,4 +2290,153 @@ test('ParametricElevation aligns 4-panel labels cleanly, normalizes spec card su
   assert.ok(pricingHtml.includes('Incl. GST: ₹5,829.20'));
   assert.equal(pricingHtml.includes('font-mono'), false);
   assert.equal(pricingHtml.includes('Weather seal &amp; fix'), false);
+});
+
+test('QuotationRevisionsModal and QuotationsView render revision badges, empty state, snapshots, price deltas, and restore triggers', () => {
+  const noop = () => {};
+  const sampleQuote = {
+    ...INITIAL_QUOTATIONS_LIST[0],
+    revisionNumber: 3,
+    revisions: [
+      {
+        revisionNumber: 1,
+        savedAt: '2026-12-28T10:30:00.000Z',
+        quoteNumber: INITIAL_QUOTATIONS_LIST[0].quoteNumber,
+        grandTotal: 15000,
+        items: INITIAL_QUOTATIONS_LIST[0].items,
+        notes: 'Initial site measurement',
+      },
+      {
+        revisionNumber: 2,
+        savedAt: '2026-12-29T15:45:00.000Z',
+        quoteNumber: INITIAL_QUOTATIONS_LIST[0].quoteNumber,
+        grandTotal: 18500,
+        items: INITIAL_QUOTATIONS_LIST[0].items,
+        notes: 'Revised mesh & hardware',
+      },
+    ],
+  };
+
+  // QuotationsView surfaces clickable revision badge + Revision History actions on mobile & desktop
+  const quotesHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(QuotationsView, {
+        quotations: [sampleQuote],
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onOpenNewQuote: noop,
+        onEditQuote: noop,
+        onPrintQuote: noop,
+        onSendWhatsApp: noop,
+        onDeleteQuote: noop,
+        onConvertToInvoice: noop,
+        onCreateRevision: noop,
+        onRestoreRevision: noop,
+      })
+    )
+  );
+  assert.ok(quotesHtml.includes('R3 (2)'));
+  assert.ok(quotesHtml.includes('Revision History (2)'));
+
+  // Empty state guides user cleanly when no snapshots exist
+  const emptyModalHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(QuotationRevisionsModal, {
+        isOpen: true,
+        onClose: noop,
+        quote: { ...INITIAL_QUOTATIONS_LIST[0], revisionNumber: 1, revisions: [] },
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onSaveSnapshot: noop,
+        onRestoreRevision: noop,
+      })
+    )
+  );
+  assert.ok(emptyModalHtml.includes('Quotation Revision History'));
+  assert.ok(emptyModalHtml.includes('No revision snapshots saved yet'));
+  assert.ok(emptyModalHtml.includes('Save Snapshot Now'));
+
+  // Populated history modal orders newest snapshot first, renders item details & Restore action
+  const modalHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'en' },
+      React.createElement(QuotationRevisionsModal, {
+        isOpen: true,
+        onClose: noop,
+        quote: sampleQuote,
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onSaveSnapshot: noop,
+        onRestoreRevision: noop,
+      })
+    )
+  );
+  assert.ok(modalHtml.includes('Current Active • Rev 3'));
+  assert.ok(modalHtml.includes('Saved Snapshots (2)'));
+  assert.ok(modalHtml.includes('Restore Rev 2'));
+  assert.ok(modalHtml.includes('Restore Rev 1'));
+  assert.ok(modalHtml.indexOf('Rev 2') < modalHtml.indexOf('Rev 1'));
+  assert.ok(modalHtml.includes('Notes: Revised mesh &amp; hardware'));
+
+  // Hindi localization renders translated Revision History headings
+  const hiModalHtml = renderToStaticMarkup(
+    React.createElement(
+      LanguageProvider,
+      { initialLanguage: 'hi' },
+      React.createElement(QuotationRevisionsModal, {
+        isOpen: true,
+        onClose: noop,
+        quote: sampleQuote,
+        businessProfile: INITIAL_BUSINESS_PROFILE,
+        onSaveSnapshot: noop,
+        onRestoreRevision: noop,
+      })
+    )
+  );
+  assert.ok(hiModalHtml.includes('कोटेशन रिवीज़न इतिहास'));
+  assert.ok(hiModalHtml.includes('Rev 2 वापस लाएँ'));
+});
+
+test('PublicQuoteView prevents SVG elevation overflow, deduplicates customer city/address, and reconciles subtotal with GST', () => {
+  const noop = () => {};
+  const portalQuote = {
+    ...INITIAL_QUOTATIONS_LIST[0],
+    revisionNumber: 9,
+    customer: {
+      ...INITIAL_CUSTOMERS[0],
+      name: 'upkar',
+      address: 'Lal kuan, Ghaziabad',
+      city: 'Lal Kuan',
+    },
+    businessProfile: INITIAL_BUSINESS_PROFILE,
+    grandTotal: 52628,
+    totalAreaSqFt: 62,
+  };
+  const portalHtml = renderToStaticMarkup(
+    React.createElement(PublicQuoteView, {
+      token: 'preview-token',
+      onExitPortal: noop,
+      initialQuote: portalQuote,
+    })
+  );
+
+  // Light architectural header instead of heavy dark header
+  assert.equal(portalHtml.includes('p-5 sm:p-6 bg-slate-900 text-white'), false);
+  assert.ok(portalHtml.includes('Customer Quotation Portal • Rev 9'));
+  // Self-contained SVG thumbnail container constrains dimensions to avoid vertical overlap
+  assert.ok(portalHtml.includes('sm:w-36 h-28 sm:h-28 shrink-0 overflow-hidden'));
+  assert.ok(portalHtml.includes('svg]:w-full'));
+  assert.ok(portalHtml.includes('svg]:h-full'));
+  // Deduplicates overlapping city in address
+  assert.ok(portalHtml.includes('Lal kuan, Ghaziabad'));
+  assert.equal(portalHtml.includes('Lal kuan, Ghaziabad, Lal Kuan'), false);
+  // Subtotal & GST reconciliation footer rendered with tabular-nums sans-serif
+  assert.ok(portalHtml.includes('Items Subtotal:'));
+  assert.ok(portalHtml.includes('Itemized Specifications'));
+  assert.equal(portalHtml.includes('Elevations'), false);
+  assert.equal(portalHtml.includes('CAD drawings &amp; technical configuration per opening'), false);
+  assert.ok(portalHtml.includes('Total Payable: ₹52,628.00'));
+  assert.equal(portalHtml.includes('font-mono'), false);
 });

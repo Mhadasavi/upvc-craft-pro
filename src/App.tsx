@@ -2090,18 +2090,20 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onUpdateQuoteStatus={handleUpdateQuoteStatus}
               onDuplicateQuote={handleDuplicateQuote}
               onCreateRevision={(q) => {
-                const nextRev = (q.revisionNumber || 1) + 1;
+                const currentRev = q.revisionNumber || 1;
+                const nextRev =
+                  Math.max(currentRev, ...(q.revisions || []).map((r) => r.revisionNumber)) + 1;
                 const { grandTotal: snapGrand } = computeQuotationTotals(
                   q,
                   businessProfile,
                   appSettings.invoice.defaultGstRate
                 );
                 const prevSnapshot = {
-                  revisionNumber: q.revisionNumber || 1,
+                  revisionNumber: currentRev,
                   savedAt: new Date().toISOString(),
                   quoteNumber: q.quoteNumber,
                   grandTotal: snapGrand,
-                  items: q.items,
+                  items: JSON.parse(JSON.stringify(q.items)),
                   notes: q.notes,
                 };
                 const updated: Quotation = {
@@ -2113,6 +2115,45 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 if (useCloud) void dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
                 appendAuditLog('quotation', q.id, q.quoteNumber, 'Saved Revision', `Created Revision R${nextRev}`);
                 showToast(`Saved ${q.quoteNumber} Revision R${nextRev}!`);
+              }}
+              onRestoreRevision={(q, rev) => {
+                const currentRev = q.revisionNumber || 1;
+                const nextRev =
+                  Math.max(currentRev, ...(q.revisions || []).map((r) => r.revisionNumber)) + 1;
+                const { grandTotal: prevGrand } = computeQuotationTotals(
+                  q,
+                  businessProfile,
+                  appSettings.invoice.defaultGstRate
+                );
+                const backupSnapshot = {
+                  revisionNumber: currentRev,
+                  savedAt: new Date().toISOString(),
+                  quoteNumber: q.quoteNumber,
+                  grandTotal: prevGrand,
+                  items: JSON.parse(JSON.stringify(q.items)),
+                  notes: q.notes,
+                };
+                const restoredItems = JSON.parse(JSON.stringify(rev.items));
+                const updated: Quotation = {
+                  ...q,
+                  revisionNumber: nextRev,
+                  items: restoredItems,
+                  notes: rev.notes,
+                  revisions: [...(q.revisions || []), backupSnapshot],
+                };
+                setQuotations((prev) => prev.map((x) => (x.id === q.id ? updated : x)));
+                if (activeQuoteNumber === q.quoteNumber) {
+                  setQuotationItems(restoredItems);
+                }
+                if (useCloud) void dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate);
+                appendAuditLog(
+                  'quotation',
+                  q.id,
+                  q.quoteNumber,
+                  'Restored Revision',
+                  `Backed up R${currentRev} & restored R${rev.revisionNumber} as R${nextRev}`
+                );
+                showToast(`Restored Rev ${rev.revisionNumber} items as Rev ${nextRev} (Rev ${currentRev} saved in history)!`);
               }}
               onCopyShareLink={(q) => {
                 const token = q.shareToken || `${q.id}-${crypto.randomUUID().replace(/-/g, '')}`;
