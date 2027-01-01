@@ -294,6 +294,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
               onClick={onClose}
               className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white transition-colors"
               type="button"
+              aria-label="Close customer details"
             >
               <X className="w-5 h-5" />
             </button>

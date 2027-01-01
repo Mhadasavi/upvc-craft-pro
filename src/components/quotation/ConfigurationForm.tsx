@@ -10,7 +10,7 @@ import {
   SashPanelType,
   SashSlideDirection,
 } from '../../types';
-import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
+import { DEFAULT_PROFILE_BRANDS, GLASS_MATRIX_CATALOG } from '../../data/initialData';
 import { canViewCostAndMargins } from '../../core/tenancy';
 import { ErrorAlert } from '../common/ErrorAlert';
 import {
@@ -1397,11 +1397,18 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
                   onChange={(e) => onUpdateGlassPackage(e.target.value)}
                   className="w-full h-10 pl-3 pr-8 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 appearance-none cursor-pointer"
                 >
-                  <option value="5mm Clear Float (Toughened)">5mm Clear Float (Toughened Safety)</option>
-                  <option value="Double Glazed (5+12A+5) DGU 22mm">Double Glazed (5+12A+5) DGU 22mm</option>
-                  <option value="5mm Frosted / Pinhead Glass">5mm Frosted / Pinhead Obscure Glass</option>
-                  <option value="6mm Tinted Glass (Reflective Grey)">6mm Tinted Glass (Reflective Grey)</option>
-                  <option value="8mm Toughened Clear Glass">8mm Heavy Toughened Clear Glass</option>
+                  {(['SGU', 'DGU', 'Acoustic Laminated', 'TGU'] as const).map((cat) => (
+                    <optgroup key={cat} label={cat}>
+                      {GLASS_MATRIX_CATALOG.filter((g) => g.category === cat).map((g) => (
+                        <option key={g.id} value={g.value}>
+                          {g.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  {!GLASS_MATRIX_CATALOG.some((g) => g.value === glassPackage) && glassPackage && (
+                    <option value={glassPackage}>{glassPackage}</option>
+                  )}
                 </select>
                 <ChevronDown className="w-4 h-4 absolute right-2.5 top-3 text-slate-500 pointer-events-none" />
               </div>

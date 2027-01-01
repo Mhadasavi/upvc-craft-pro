@@ -339,3 +339,34 @@ As an enterprise scaling roadmap for large multi-branch fabrication networks or 
   * `POST /api/v1/integrations/whatsapp` — Server-side WhatsApp Business Cloud API automated messaging
   * `POST /api/v1/integrations/payment-webhook` — Automated payment gateway reconciliation (Razorpay / PayU)
 * **Containerization:** Dockerfile & Docker Compose (`docker-compose.yml`) bundling the Vite React frontend, Express API server, and PostgreSQL database into a single deployable unit.
+
+---
+
+## 9. Phase 1–4 Domain Extensions (2027-01-01)
+
+### Multi-Vertical Modules (`src/modules/`)
+* **`src/modules/upvc/`**: Exports the Master Indian Fenestration Catalog (`DEFAULT_PROFILE_BRANDS` — 17 Indian/European brands, `PROFILE_SERIES_CATALOG` — 7 depth families from 50mm Casement to 170mm Lift & Slide, `GLASS_MATRIX_CATALOG` — SGU/DGU/Acoustic Laminated/TGU, `ANCILLARY_ITEMS_CATALOG` — couplers, packers, trims, T&G infill, pleated/roller/velcro mesh, fluted wall panels).
+* **`src/modules/aluminium/`**: Parallel industry vertical with Powder Coated, Anodised, and Wood-Grain finishes, integer-paise-safe `calculateAluminiumEstimate()` supporting both surface-area (`sq.ft`) and weight (`kg`) pricing, 8 series presets, and 6 hardware presets.
+
+### Workshop Nesting, Off-Cut Reuse & Variance Formulas (`src/utils/workshopUtils.ts`)
+* **1D Bar Optimizer (`optimizeBarCutting`)**: First-Fit Decreasing (FFD) packing with saw kerf allowance. Checks matching usable off-cuts from `offcut_inventory` (`lengthMm >= minReusableOffcutMm`, default `800mm`) before allocating fresh `6000mm`/`5800mm` bars. Preserves exact invariant: `usedMm + kerfLossMm + leftoverMm === barLengthMm`.
+* **2D Glass Sheet Optimizer (`optimizeGlassSheets`)**: Shelf-Next-Fit / Guillotine packing on configurable stock sheets (default `2440×1830mm` and `2140×1525mm`) with `edgeTrimMm`, `kerfMm`, and optional 90° pane rotation. Outputs scaled inline SVG layouts, net used area (`m²`), and wastage `%`.
+* **Site-vs-Quote Variance (`computeMeasurementVariance`)**: Locks quoted W×H on job conversion and computes `max(|siteW - quotedW|, |siteH - quotedH|)` — flagging `> 5mm` as `amber` and `> 15mm` as `red`.
+
+### Multi-Format Zero-Dependency Exports & Production Pack
+* **`src/utils/exportFormats.ts`**: Pure TypeScript STORE-mode ZIP + CRC-32 OpenXML generator producing binary `.xlsx` (`buildQuotationBoqXlsx`, `buildSupplierPoXlsx`) and `.docx` (`buildQuotationDocx`) offline with zero external npm dependencies.
+* **`src/utils/phase2WorkshopDocs.ts`**: Integer-paise-safe 3-tier Package Comparison (`buildPackageComparisonTiers`), consolidated Supplier Purchase Order net of off-cuts (`buildSupplierPurchaseOrder` with strict `staff` cost redaction), Low-Stock Reorder Alert evaluator (`getLowStockAlerts`), and the 7-Document Work-Order Production Pack (Glass List, Profile List, GI Steel List, Hardware List, Production Job Card, Factory QC Checklist, Site Handover Sheet).
+* **`src/utils/printDocument.ts`**: Added **Builder / Architect BOQ** (`builder_boq`) landscape template, Package Comparison summary blocks, and A4 Grid / `100×50mm` Thermal cutting sticker labels (`generateCuttingLabelsPrintHtml`).
+
+### AI Voice-to-Estimate, Governance & Portable Backups
+* **`supabase/functions/gemini-voice-estimate/`**: JWT-verified (`verify_jwt = true`) Edge Function parsing Hindi/English/Hinglish transcripts/audio into structured line items via `@google/genai`, reusing `normalizeExtractedOcrItems`.
+* **`src/services/geminiVoiceService.ts`**: Cloud AI client with deterministic offline regex fallback and monthly tier quotas (`free: 5`, `starter: 20`, `pro: 100`, `business: 500` in `src/utils/subscription.ts`).
+* **Maker-Checker Governance**: `QuotationStatus` includes `'pending_approval'`. When `requireApprovalForStaffQuotes` is enabled, `staff` quotes cannot be shared until approved by `owner`/`admin`.
+* **Backup v2 Envelope (`src/utils/storage.ts`)**: Versioned JSON export (`schemaVersion: 2`) with backward-compatible v1 restore and safe `merge` / `replace` modes.
+* **Email Dispatch (`src/utils/emailDispatch.ts`)**: Prefilled `mailto:` quote summary dispatch alongside WhatsApp.
+
+### Supabase Migrations (`0008`–`0011`)
+* `202701010008_offcut_inventory_and_site_variance.sql`: `offcut_inventory` (RLS + `trg_enforce_org_ownership`).
+* `202701010009_phase2_tiers_tags_reorder.sql`: `quotations.package_tiers`, `selected_package_tier_id`, `tags`; `crm_leads.tags`; `raw_material_stock.reorder_level`.
+* `202701010010_phase3_voice_quota_and_approval.sql`: `ai_usage_monthly` (RLS) + `pending_approval` status constraint.
+* `202701010011_phase4_consolidation_logs_and_presets.sql`: `quotations.quote_approval_status`, `site_measurement_variance` (RLS), `ai_usage_logs` (RLS), and read-only `aluminium_catalog_presets` seed.

@@ -85,6 +85,7 @@ function persistLocalPortalPatch(
     approvedByName?: string;
     customerSignatureUrl?: string;
     sitePhotos?: QuotationSitePhoto[];
+    selectedPackageTierId?: string;
   }
 ): void {
   const localMatch = findLocalQuoteByToken(token);
@@ -100,6 +101,7 @@ function persistLocalPortalPatch(
             ...(patch.approvedByName ? { approvedByName: patch.approvedByName } : {}),
             ...(patch.customerSignatureUrl !== undefined ? { customerSignatureUrl: patch.customerSignatureUrl } : {}),
             ...(patch.sitePhotos !== undefined ? { sitePhotos: patch.sitePhotos } : {}),
+            ...(patch.selectedPackageTierId !== undefined ? { selectedPackageTierId: patch.selectedPackageTierId } : {}),
           }
         : q
     );
@@ -131,6 +133,9 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({
     initialQuote?.status === 'confirmed' || initialQuote?.status === 'invoiced'
   );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedTierId, setSelectedTierId] = useState<string | undefined>(
+    initialQuote?.selectedPackageTierId || initialQuote?.selected_package_tier_id
+  );
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -243,6 +248,7 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({
         approvedByName: cleanApprover,
         customerSignatureUrl: finalSignatureUrl || undefined,
         sitePhotos,
+        selectedPackageTierId: selectedTierId,
       });
       setApproving(false);
       setApprovedSuccess(true);
@@ -644,6 +650,64 @@ export const PublicQuoteView: React.FC<PublicQuoteViewProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Package Comparison Options (if present) */}
+          {(() => {
+            const tiers: any[] = Array.isArray(quote.packageTiers)
+              ? quote.packageTiers
+              : Array.isArray(quote.package_tiers)
+              ? quote.package_tiers
+              : [];
+            if (tiers.length === 0) return null;
+            return (
+              <div className="space-y-2.5">
+                <h3 className="font-bold text-sm text-slate-900">
+                  Compare &amp; Choose Your Preferred Package
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {tiers.map((tier: any) => {
+                    const isPicked = selectedTierId === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTierId(tier.id);
+                          persistLocalPortalPatch(token, {
+                            ...(quote.status ? { status: quote.status } : {}),
+                            selectedPackageTierId: tier.id,
+                          });
+                        }}
+                        className={`p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                          isPicked
+                            ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-600/20'
+                            : 'border-slate-200 bg-white hover:border-blue-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-xs text-slate-900">{tier.label}</span>
+                          {isPicked && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-600 text-white">
+                              Selected
+                            </span>
+                          )}
+                        </div>
+                        {tier.description && (
+                          <p className="text-[11px] text-slate-500 mt-1 leading-snug">{tier.description}</p>
+                        )}
+                        <div className="mt-2.5 text-lg font-extrabold font-mono text-emerald-700">
+                          {formatINR(Number(tier.grandTotal) || 0)}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          Incl. GST ({formatINR(Number(tier.gstAmount) || 0)})
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Site Reference Photos (Up to 3) */}
           <div className="p-4 rounded-xl bg-slate-50/90 space-y-3">

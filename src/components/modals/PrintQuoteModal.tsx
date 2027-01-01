@@ -8,6 +8,7 @@ import {
   QuotationItem,
   QuotationPrintTemplate,
   PrintOptions,
+  QuotationPackageTier,
   QuotationSitePhoto,
   SubscriptionTier,
   SupplyNature,
@@ -28,6 +29,13 @@ import {
   printDocument,
   generateQuotationPrintHtml,
 } from '../../utils/printDocument';
+import {
+  buildQuotationBoqXlsx,
+  buildQuotationDocx,
+  downloadBinaryFile,
+} from '../../utils/exportFormats';
+import { buildPackageComparisonTiers } from '../../utils/phase2WorkshopDocs';
+import { buildQuotationMailtoUrl } from '../../utils/emailDispatch';
 import {
   dispatchWhatsAppCloudApi,
   downloadPdfFile,
@@ -52,6 +60,7 @@ import {
   Crown,
   Hammer,
   MessageSquare,
+  Mail,
   Loader2,
   SlidersHorizontal,
   ChevronDown,
@@ -82,6 +91,8 @@ interface PrintQuoteModalProps {
   approvedByName?: string;
   customerSignatureUrl?: string;
   sitePhotos?: QuotationSitePhoto[];
+  packageTiers?: QuotationPackageTier[];
+  selectedPackageTierId?: string;
   subscriptionTier?: SubscriptionTier;
   onConvertToInvoice?: () => void;
 }
@@ -102,7 +113,13 @@ const TEMPLATES: {
     id: 'compact',
     label: 'Executive B2B',
     icon: <FileSpreadsheet className="w-3.5 h-3.5" />,
-    desc: 'Dense contractor BOQ schedule',
+    desc: 'Dense contractor schedule',
+  },
+  {
+    id: 'builder_boq',
+    label: 'Builder / Architect BOQ',
+    icon: <FileSpreadsheet className="w-3.5 h-3.5 text-teal-600" />,
+    desc: 'Landscape HSN/UQC/GST BOQ table',
   },
   {
     id: 'premium',
@@ -141,9 +158,14 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   approvedByName,
   customerSignatureUrl,
   sitePhotos,
+  packageTiers: propPackageTiers,
+  selectedPackageTierId,
   subscriptionTier,
   onConvertToInvoice,
 }) => {
+  const [includePackageComparison, setIncludePackageComparison] = useState(
+    Boolean(propPackageTiers && propPackageTiers.length > 0)
+  );
   const [selectedTemplate, setSelectedTemplate] = useState<QuotationPrintTemplate>(defaultTemplate);
   const [showCadDiagrams, setShowCadDiagrams] = useState<boolean>(true);
   const [showDiagramDimensions, setShowDiagramDimensions] = useState<boolean>(true);
@@ -250,6 +272,12 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
   const customerCityStateLine = [siteCityText, resolvedCustomerState].filter(Boolean).join(', ');
   const customerSingleLineSite = [siteAddressText, customerCityStateLine].filter(Boolean).join(', ');
 
+  const activePackageTiers = includePackageComparison
+    ? propPackageTiers && propPackageTiers.length > 0
+      ? propPackageTiers
+      : buildPackageComparisonTiers(items, gstRate)
+    : undefined;
+
   const getPrintOpts = (): PrintOptions => ({
     template: selectedTemplate,
     showCadDiagrams,
@@ -273,8 +301,62 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
     approvedByName,
     customerSignatureUrl,
     sitePhotos,
+    packageTiers: activePackageTiers,
+    selectedPackageTierId,
     subscriptionTier,
   });
+
+  const handleExportExcel = () => {
+    const bytes = buildQuotationBoqXlsx(
+      {
+        quoteNumber,
+        date,
+        validUntil,
+        customer,
+        items,
+        extraCharges,
+        discountType,
+        discountValue,
+        gstRate,
+        autoRoundOff: applyRoundOff,
+        supplyNature,
+        packageTiers: activePackageTiers,
+      },
+      profile
+    );
+    const filename = buildDocumentFilename(customer.companyName || customer.name, quoteNumber, 'xlsx');
+    downloadBinaryFile(
+      bytes,
+      filename,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+  };
+
+  const handleExportWord = () => {
+    const bytes = buildQuotationDocx(
+      {
+        quoteNumber,
+        date,
+        validUntil,
+        customer,
+        items,
+        extraCharges,
+        discountType,
+        discountValue,
+        gstRate,
+        autoRoundOff: applyRoundOff,
+        supplyNature,
+        packageTiers: activePackageTiers,
+      },
+      profile
+    );
+    const filename = buildDocumentFilename(customer.companyName || customer.name, quoteNumber, 'docx');
+    downloadBinaryFile(
+      bytes,
+      filename,
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+  };
 
   const handlePrint = () => {
     const html = generateQuotationPrintHtml(
@@ -485,6 +567,61 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
               )}
 
               <button
+                onClick={() => setIncludePackageComparison((v) => !v)}
+                className={`hidden md:inline-flex h-8 px-2.5 rounded-lg border text-xs font-bold items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  includePackageComparison
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+                type="button"
+                title="Toggle 3-Tier Package Comparison (Economy / Standard / Premium)"
+              >
+                <Package className="w-3.5 h-3.5 shrink-0" />
+                <span>3 Tiers</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  const mailUrl = buildQuotationMailtoUrl({
+                    quoteNumber,
+                    date,
+                    validUntil,
+                    customer,
+                    items,
+                    profile,
+                    grandTotal,
+                  });
+                  window.location.href = mailUrl;
+                }}
+                className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 hover:bg-slate-200 text-xs font-bold items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                type="button"
+                title="Dispatch Quotation Summary via Email"
+              >
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span>Email</span>
+              </button>
+
+              <button
+                onClick={handleExportExcel}
+                className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-teal-50 border border-teal-300 text-teal-800 hover:bg-teal-100 text-xs font-bold items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                type="button"
+                title="Export Quotation BOQ as Excel (.xlsx)"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                <span>Excel</span>
+              </button>
+
+              <button
+                onClick={handleExportWord}
+                className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-sky-50 border border-sky-300 text-sky-800 hover:bg-sky-100 text-xs font-bold items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                type="button"
+                title="Export Quotation Proposal as Word (.docx)"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>Word</span>
+              </button>
+
+              <button
                 onClick={handleDownloadPdf}
                 disabled={isDownloadingPdf}
                 className="h-8 px-2.5 sm:px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
@@ -509,51 +646,102 @@ export const PrintQuoteModal: React.FC<PrintQuoteModalProps> = ({
                 <span>Print</span>
               </button>
 
-              {(onConvertToInvoice || isSupabaseConfigured) && (
-                <div className="relative sm:hidden">
-                  <button
-                    type="button"
-                    onClick={() => setShowMoreActions((prev) => !prev)}
-                    className="h-8 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                    aria-expanded={showMoreActions}
-                  >
-                    <MoreHorizontal className="w-3.5 h-3.5" />
-                    <span>More</span>
-                  </button>
-                  {showMoreActions && (
-                    <div className="absolute right-0 mt-1.5 w-48 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30">
-                      {onConvertToInvoice && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowMoreActions(false);
-                            onClose();
-                            onConvertToInvoice();
-                          }}
-                          className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
-                        >
-                          <Receipt className="w-3.5 h-3.5 shrink-0" />
-                          <span>Create GST Invoice</span>
-                        </button>
-                      )}
-                      {isSupabaseConfigured && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowMoreActions(false);
-                            handleCloudWhatsApp();
-                          }}
-                          disabled={isSharingPdf}
-                          className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                          <span>Send Cloud WhatsApp</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="relative sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreActions((prev) => !prev)}
+                  className="h-8 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-expanded={showMoreActions}
+                  aria-label="More export and sharing options"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                  <span>More</span>
+                </button>
+                {showMoreActions && (
+                  <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-30">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setIncludePackageComparison((v) => !v);
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-bold text-blue-700 hover:bg-blue-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Package className="w-3.5 h-3.5 shrink-0" />
+                      <span>{includePackageComparison ? 'Hide 3-Tier Compare' : 'Compare 3 Tiers'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handleExportExcel();
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-bold text-teal-800 hover:bg-teal-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                      <span>Export Excel (.xlsx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handleExportWord();
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-bold text-sky-800 hover:bg-sky-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Export Word (.docx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        window.location.href = buildQuotationMailtoUrl({
+                          quoteNumber,
+                          date,
+                          validUntil,
+                          customer,
+                          items,
+                          profile,
+                          grandTotal,
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-left text-xs font-bold text-slate-800 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span>Email Quote Summary</span>
+                    </button>
+                    {onConvertToInvoice && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          onClose();
+                          onConvertToInvoice();
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                      >
+                        <Receipt className="w-3.5 h-3.5 shrink-0" />
+                        <span>Create GST Invoice</span>
+                      </button>
+                    )}
+                    {isSupabaseConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMoreActions(false);
+                          handleCloudWhatsApp();
+                        }}
+                        disabled={isSharingPdf}
+                        className="w-full px-3 py-2 text-left text-xs font-bold text-emerald-800 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span>Send Cloud WhatsApp</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <button
                 onClick={onClose}

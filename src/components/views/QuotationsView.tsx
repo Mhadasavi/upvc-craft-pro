@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { BusinessProfile, Quotation, QuotationRevision, QuotationStatus } from '../../types';
+import { BusinessProfile, PROJECT_TAGS, ProjectTag, Quotation, QuotationRevision, QuotationStatus } from '../../types';
 import { computeQuotationTotals, formatINR } from '../../utils/calculations';
+import { PROJECT_TAG_STYLES } from '../../utils/phase2WorkshopDocs';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { QuotationRevisionsModal } from '../modals/QuotationRevisionsModal';
 import { useRegisterBackDismiss } from '../../utils/backNavigation';
@@ -21,11 +22,14 @@ import {
   Share2,
   PenLine,
   MoreHorizontal,
+  ShieldCheck,
 } from 'lucide-react';
+import { OrgRole } from '../../types';
 
 interface QuotationsViewProps {
   quotations: Quotation[];
   businessProfile?: BusinessProfile;
+  orgRole?: OrgRole;
   searchQuery?: string;
   gstRate?: number;
   onOpenNewQuote: () => void;
@@ -35,6 +39,7 @@ interface QuotationsViewProps {
   onDeleteQuote: (id: string) => void;
   onConvertToInvoice: (quote: Quotation) => void;
   onUpdateQuoteStatus?: (quoteId: string, status: QuotationStatus) => void;
+  onUpdateQuoteTags?: (quoteId: string, tags: ProjectTag[]) => void;
   onDuplicateQuote?: (quote: Quotation) => void;
   onCreateRevision?: (quote: Quotation) => void;
   onRestoreRevision?: (quote: Quotation, revision: QuotationRevision) => void;
@@ -45,6 +50,7 @@ interface QuotationsViewProps {
 export const QuotationsView: React.FC<QuotationsViewProps> = ({
   quotations,
   businessProfile,
+  orgRole,
   searchQuery,
   gstRate = 18,
   onOpenNewQuote,
@@ -54,6 +60,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   onDeleteQuote,
   onConvertToInvoice,
   onUpdateQuoteStatus,
+  onUpdateQuoteTags,
   onDuplicateQuote,
   onCreateRevision,
   onRestoreRevision,
@@ -62,6 +69,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
 }) => {
   const { t } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all');
+  const [tagFilter, setTagFilter] = useState<'all' | ProjectTag>('all');
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
   const [quoteToDelete, setQuoteToDelete] = useState<Quotation | null>(null);
   const [openMenuQuoteId, setOpenMenuQuoteId] = useState<string | null>(null);
@@ -81,6 +89,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
 
   const filtered = quotations.filter((q) => {
     const matchesStatus = statusFilter === 'all' || q.status === statusFilter;
+    const matchesTag = tagFilter === 'all' || Boolean(q.tags && q.tags.includes(tagFilter));
     const term = searchTerm.toLowerCase().trim();
     const matchesSearch =
       !term ||
@@ -89,15 +98,24 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
       (q.customer.companyName && q.customer.companyName.toLowerCase().includes(term)) ||
       (q.customer.city && q.customer.city.toLowerCase().includes(term)) ||
       (q.customer.mobile && q.customer.mobile.includes(term));
-    return matchesStatus && matchesSearch;
+    return matchesStatus && matchesTag && matchesSearch;
   });
+
+  const toggleTagForQuote = (quote: Quotation, tag: ProjectTag) => {
+    if (!onUpdateQuoteTags) return;
+    const current = quote.tags || [];
+    const next = current.includes(tag) ? current.filter((x) => x !== tag) : [...current, tag];
+    onUpdateQuoteTags(quote.id, next);
+  };
 
   const statusStyles: Record<string, string> = {
     draft: 'bg-slate-100 text-slate-700 border-slate-300',
+    pending_approval: 'bg-amber-100 text-amber-900 border-amber-300 font-bold',
     sent: 'bg-blue-100 text-blue-800 border-blue-300',
     confirmed: 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold',
     invoiced: 'bg-purple-100 text-purple-800 border-purple-300 font-bold',
   };
+  const canApproveQuotes = !orgRole || orgRole === 'owner' || orgRole === 'admin';
 
   return (
     <div className="max-w-[1520px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-5 sm:gap-6">
@@ -127,6 +145,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             [
               ['all', t('quotations.statusAll')],
               ['draft', t('quotations.statusDraft')],
+              ['pending_approval', 'Pending Approval'],
               ['sent', t('quotations.statusSent')],
               ['confirmed', t('quotations.statusConfirmed')],
               ['invoiced', t('quotations.statusInvoiced')],
@@ -157,6 +176,37 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
+        </div>
+
+        <div className="w-full flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+          <span className="text-[10.5px] font-bold uppercase text-slate-400 mr-1">Project Tags:</span>
+          <button
+            type="button"
+            onClick={() => setTagFilter('all')}
+            className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border cursor-pointer ${
+              tagFilter === 'all'
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            All
+          </button>
+          {PROJECT_TAGS.map((tag) => {
+            const count = quotations.filter((q) => q.tags?.includes(tag)).length;
+            const active = tagFilter === tag;
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setTagFilter(active ? 'all' : tag)}
+                className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border cursor-pointer ${
+                  active ? 'ring-2 ring-blue-500 ' + PROJECT_TAG_STYLES[tag] : PROJECT_TAG_STYLES[tag] + ' opacity-80 hover:opacity-100'
+                }`}
+              >
+                {tag}{count > 0 ? ` (${count})` : ''}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -228,6 +278,37 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                       <div className="text-[11px] text-slate-500 font-mono truncate">
                         {quote.customer.mobile} {quote.customer.city ? `• ${quote.customer.city}` : ''}
                       </div>
+                      {(onUpdateQuoteTags || (quote.tags && quote.tags.length > 0)) && (
+                        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                          {(quote.tags || []).map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleTagForQuote(quote, tag)}
+                              className={`px-1.5 py-0.2 rounded-full border text-[9.5px] font-bold cursor-pointer ${PROJECT_TAG_STYLES[tag]}`}
+                              title={onUpdateQuoteTags ? `Remove ${tag}` : tag}
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                          {onUpdateQuoteTags && (
+                            <select
+                              aria-label={`Add tag to ${quote.quoteNumber}`}
+                              value=""
+                              onChange={(e) => {
+                                const val = e.target.value as ProjectTag;
+                                if (val) toggleTagForQuote(quote, val);
+                              }}
+                              className="h-5 px-1 rounded border border-dashed border-slate-300 bg-white text-[9.5px] text-slate-500 cursor-pointer"
+                            >
+                              <option value="">+ Tag</option>
+                              {PROJECT_TAGS.filter((t) => !(quote.tags || []).includes(t)).map((t) => (
+                                <option key={t} value={t}>{t}</option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )}
                     </div>
                     {onUpdateQuoteStatus ? (
                       <select
@@ -239,6 +320,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         }`}
                       >
                         <option value="draft">{t('quotations.statusDraft')}</option>
+                        <option value="pending_approval">Pending Approval</option>
                         <option value="sent">{t('quotations.statusSent')}</option>
                         <option value="confirmed">{t('quotations.statusConfirmed')}</option>
                         <option value="invoiced">{t('quotations.statusInvoiced')}</option>
@@ -516,6 +598,37 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                       <div className="flex flex-col min-w-0">
                         <span className="font-bold text-slate-900 truncate">{quote.customer.companyName || quote.customer.name}</span>
                         <span className="text-[11px] text-slate-500 font-mono truncate">{quote.customer.mobile} • {quote.customer.city}</span>
+                        {(onUpdateQuoteTags || (quote.tags && quote.tags.length > 0)) && (
+                          <div className="flex flex-wrap items-center gap-1 mt-1">
+                            {(quote.tags || []).map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => toggleTagForQuote(quote, tag)}
+                                className={`px-1.5 py-0.2 rounded-full border text-[9px] font-bold cursor-pointer ${PROJECT_TAG_STYLES[tag]}`}
+                                title={onUpdateQuoteTags ? `Remove ${tag}` : tag}
+                              >
+                                {tag}
+                              </button>
+                            ))}
+                            {onUpdateQuoteTags && (
+                              <select
+                                aria-label={`Add tag for ${quote.quoteNumber}`}
+                                value=""
+                                onChange={(e) => {
+                                  const val = e.target.value as ProjectTag;
+                                  if (val) toggleTagForQuote(quote, val);
+                                }}
+                                className="h-4 px-1 rounded border border-dashed border-slate-300 bg-white text-[9px] text-slate-500 cursor-pointer"
+                              >
+                                <option value="">+ Tag</option>
+                                {PROJECT_TAGS.filter((t) => !(quote.tags || []).includes(t)).map((t) => (
+                                  <option key={t} value={t}>{t}</option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </td>
                     <td className="py-3 px-2.5 whitespace-nowrap">
@@ -638,11 +751,29 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                           <Printer className="w-4 h-4" />
                         </button>
 
+                        {/* Approve Quote (Maker-Checker for Owner/Admin) */}
+                        {quote.status === 'pending_approval' && canApproveQuotes && onUpdateQuoteStatus && (
+                          <button
+                            onClick={() => onUpdateQuoteStatus(quote.id, 'sent')}
+                            className="h-7 px-2 inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                            title="Approve Quote for Sharing"
+                            type="button"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                        )}
+
                         {/* Share WhatsApp */}
                         <button
                           onClick={() => onSendWhatsApp(quote)}
-                          className="w-7 h-7 flex items-center justify-center text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
-                          title="Share via WhatsApp"
+                          disabled={quote.status === 'pending_approval' && !canApproveQuotes}
+                          className="w-7 h-7 flex items-center justify-center text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={
+                            quote.status === 'pending_approval' && !canApproveQuotes
+                              ? 'Awaiting Owner/Admin Approval'
+                              : 'Share via WhatsApp'
+                          }
                           type="button"
                         >
                           <MessageSquare className="w-4 h-4" />

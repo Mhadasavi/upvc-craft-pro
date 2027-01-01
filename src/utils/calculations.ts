@@ -32,6 +32,7 @@ import {
 } from '../types';
 import { WOODEN_DOOR_PRESETS } from '../modules/wooden-doors';
 import { INTERIORS_SERVICE_PRESETS } from '../modules/interiors-services';
+import { ALUMINIUM_SERIES_PRESETS } from '../modules/aluminium';
 
 export const SOOT_PER_INCH = 8;
 export const MM_PER_INCH = 25.4;
@@ -1632,6 +1633,22 @@ export function isInvoiceEditLocked(
  * Generates industry-specific catalog presets without modifying uPVC extrusion defaults.
  */
 export function buildIndustryRatePresets(industryType?: IndustryType): RateSheetItem[] {
+  if (industryType === 'aluminium') {
+    return ALUMINIUM_SERIES_PRESETS.map((p) => ({
+      id: `ind-${p.id}`,
+      typologyId: p.id,
+      name: `${p.name} [${p.seriesDepthMm}]`,
+      baseRatePerSqFt: p.baseRatePerSqFt,
+      category: p.category,
+      itemType: 'finished_goods' as const,
+      uqc: p.defaultUqc,
+      defaultHsnSac: p.defaultHsn,
+      defaultGstRate: p.defaultGstRate,
+      defaultTaxCategory: 'taxable' as const,
+      defaultPricingMode: 'auto' as const,
+      isCustom: true,
+    }));
+  }
   if (industryType === 'wooden_doors') {
     return WOODEN_DOOR_PRESETS.map((p) => ({
       id: `ind-${p.id}`,

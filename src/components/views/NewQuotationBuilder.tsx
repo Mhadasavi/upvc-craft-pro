@@ -53,6 +53,7 @@ import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { CutListModal } from '../modals/CutListModal';
 import { PrintQuoteModal } from '../modals/PrintQuoteModal';
 import { OcrImportModal } from '../modals/OcrImportModal';
+import { VoiceEstimateModal } from '../modals/VoiceEstimateModal';
 import { OcrExtractedRow } from '../../services/geminiOcrService';
 import { canViewCostAndMargins } from '../../core/tenancy';
 import {
@@ -85,6 +86,7 @@ import {
   Eye,
   Edit2,
   Camera,
+  Mic,
 } from 'lucide-react';
 import { lookupGstDetails, parseGstinStructure } from '../../utils/gstLookup';
 import { formatINR, formatSashMixLabel } from '../../utils/calculations';
@@ -627,8 +629,10 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   const [isCutListOpen, setIsCutListOpen] = useState(false);
   const [isPrintQuoteOpen, setIsPrintQuoteOpen] = useState(false);
   const [isOcrOpen, setIsOcrOpen] = useState(false);
+  const [isVoiceOpen, setIsVoiceOpen] = useState(false);
 
   useRegisterBackDismiss(isOcrOpen, () => setIsOcrOpen(false));
+  useRegisterBackDismiss(isVoiceOpen, () => setIsVoiceOpen(false));
   useRegisterBackDismiss(isPrintQuoteOpen, () => setIsPrintQuoteOpen(false));
   useRegisterBackDismiss(isCutListOpen, () => setIsCutListOpen(false));
   useRegisterBackDismiss(isCustomerModalOpen, () => setIsCustomerModalOpen(false));
@@ -2200,14 +2204,24 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               Select a product typology or scan a handwritten site measurement sheet with AI OCR.
               <span className="hidden xl:inline text-slate-400 ml-1.5">(Tip: Ctrl+Enter adds current item)</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOcrOpen(true)}
-              className="h-9 px-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Camera className="w-3.5 h-3.5" />
-              <span>{language === 'hi' ? 'फोटो / शीट स्कैन करें' : 'Scan Paper / Photo'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsVoiceOpen(true)}
+                className="h-9 px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{language === 'hi' ? 'बोलकर जोड़ें (AI)' : 'Voice Estimate'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOcrOpen(true)}
+                className="h-9 px-3.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{language === 'hi' ? 'फोटो / शीट स्कैन करें' : 'Scan Paper / Photo'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Typology Visual Grid Selector */}
@@ -3107,6 +3121,92 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
               gstRate: itemGstRate,
               taxCategory: matchedRateRow?.defaultTaxCategory || 'taxable',
               uqc: matchedRateRow?.uqc || 'SQF',
+            };
+          });
+          onUpdateItems([...baseItems, ...newItems]);
+        }}
+      />
+
+      <VoiceEstimateModal
+        isOpen={isVoiceOpen}
+        onClose={() => setIsVoiceOpen(false)}
+        orgId={orgId}
+        onConfirmRows={(rows: OcrExtractedRow[]) => {
+          const baseItems = [...items];
+          const newItems: QuotationItem[] = rows.map((row, idx) => {
+            const qLower = row.typology.toLowerCase();
+            const matchedMeta =
+              PRODUCT_TYPOLOGIES.find(
+                (t) =>
+                  t.name.toLowerCase() === qLower ||
+                  t.name.toLowerCase().includes(qLower) ||
+                  qLower.includes(t.name.toLowerCase())
+              ) || PRODUCT_TYPOLOGIES[0];
+            const matchedRateRow = rateSheet.find((r) => r.id === matchedMeta.id);
+            const rawWidth = row.width > 0 ? row.width : 48;
+            const rawHeight = row.height > 0 ? row.height : 60;
+            const unit = row.unit;
+            const widthInInches = toInches(rawWidth, unit === 'in-soot' ? 'in' : unit);
+            const heightInInches = toInches(rawHeight, unit === 'in-soot' ? 'in' : unit);
+            const areaPerUnitSqFt = calculateAreaSqFt(widthInInches, heightInInches);
+            const qty = Math.max(1, row.qty || 1);
+            const totalAreaSqFt = Number((areaPerUnitSqFt * qty).toFixed(2));
+            const baseRate = matchedRateRow?.baseRatePerSqFt || matchedMeta.baseRatePerSqFt;
+            const importedAccessories: ItemAccessories = {
+              heavyDutyRollers: matchedMeta.isSliding,
+              crescentLock: matchedMeta.isSliding,
+              mosquitoMesh: false,
+              siteFitting: true,
+              steelReinforcement: true,
+              georgianBars: false,
+              exhaustFanCutout: matchedMeta.isVentilator,
+            };
+            const hardwarePerUnit = getHardwareCostPerUnit(importedAccessories);
+            const itemGstRate = matchedRateRow?.defaultGstRate ?? gstRate;
+            const calc = calculateItemCost(
+              areaPerUnitSqFt,
+              qty,
+              baseRate,
+              hardwarePerUnit,
+              importedAccessories,
+              fittingRatePerSqFt,
+              'auto',
+              undefined,
+              itemGstRate
+            );
+            return {
+              id: `voice-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+              itemNumber: baseItems.length + idx + 1,
+              name: row.typology || matchedMeta.name,
+              locationTag: row.locationTag || `Opening ${baseItems.length + idx + 1}`,
+              typologyId: matchedMeta.id,
+              category: matchedMeta.category,
+              unit,
+              rawWidth,
+              rawHeight,
+              widthInInches,
+              heightInInches,
+              quantity: qty,
+              areaPerUnitSqFt,
+              totalAreaSqFt,
+              glassPackage,
+              profileBrand,
+              colorFoil,
+              accessories: importedAccessories,
+              ratePerSqFt: baseRate,
+              hardwareCostPerUnit: hardwarePerUnit,
+              meshCostPerSqFt: 0,
+              fittingCostPerSqFt: fittingRatePerSqFt,
+              subtotal: calc.subtotal,
+              gstAmount: calc.gstAmount,
+              itemTotal: calc.subtotal,
+              trackCount: matchedMeta.defaultTracks,
+              panelCount: matchedMeta.defaultPanels,
+              openingDirection: matchedMeta.isOpenable ? 'swing-left' : 'slide-left',
+              profileSeries: '60mm',
+              reinforcementThickness: '1.2mm GI Galvanized',
+              hsnCode: '39252000',
+              gstRate: itemGstRate,
             };
           });
           onUpdateItems([...baseItems, ...newItems]);

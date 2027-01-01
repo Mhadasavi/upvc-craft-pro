@@ -19,6 +19,59 @@ export interface SubscriptionPlanMeta {
 }
 
 export const FREE_TIER_QUOTATION_MONTHLY_LIMIT = 10;
+export const AI_ESTIMATE_MONTHLY_LIMITS: Record<SubscriptionTier, number> = {
+  free: 5,
+  starter: 20,
+  pro: 100,
+  business: 500,
+};
+
+export function getMonthlyAiLimit(tier: SubscriptionTier | undefined): number {
+  return AI_ESTIMATE_MONTHLY_LIMITS[tier || 'business'];
+}
+
+export function canUseAiEstimate(
+  tier: SubscriptionTier | undefined,
+  usedThisMonth: number
+): { allowed: boolean; usedThisMonth: number; limit: number; remaining: number } {
+  const limit = getMonthlyAiLimit(tier);
+  const safeUsed = Math.max(0, Math.floor(usedThisMonth || 0));
+  return {
+    allowed: safeUsed < limit,
+    usedThisMonth: safeUsed,
+    limit,
+    remaining: Math.max(0, limit - safeUsed),
+  };
+}
+
+function getAiUsageStorageKey(orgScope?: string): string {
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return `upvc_ai_usage_${ym}${orgScope ? `__${orgScope}` : ''}`;
+}
+
+export function getLocalAiUsageThisMonth(orgScope?: string): number {
+  try {
+    if (typeof localStorage === 'undefined') return 0;
+    const raw = localStorage.getItem(getAiUsageStorageKey(orgScope));
+    return Math.max(0, parseInt(raw || '0', 10) || 0);
+  } catch {
+    return 0;
+  }
+}
+
+export function incrementLocalAiUsage(orgScope?: string): number {
+  const next = getLocalAiUsageThisMonth(orgScope) + 1;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(getAiUsageStorageKey(orgScope), String(next));
+    }
+  } catch {
+    // Ignore storage quota issues
+  }
+  return next;
+}
+
 export const FREE_TIER_PDF_FOOTER_NOTE =
   'Generated with uPVC Craft Pro (Free Plan) — Upgrade at Settings → Plan & Billing to remove this footer';
 

@@ -6,6 +6,7 @@ import {
   DeliveryChallan,
   FabricationJobCard,
   JobStage,
+  OffcutInventoryItem,
   OrgRole,
   Quotation,
   RawMaterialStockItem,
@@ -18,15 +19,35 @@ import { formatINR, isoToDisplayDate, dateStringToIso, roundCurrency } from '../
 import { canViewCostAndMargins } from '../../core/tenancy';
 import { canAccessFeature } from '../../utils/subscription';
 import {
+  buildJobCuttingLabels,
   computeJobProfitability,
+  computeMeasurementVariance,
   computeWarrantyStatus,
   generateDeliveryChallanPrintHtml,
   getNextChallanNumber,
   getNextJobNumber,
   getNextServiceTicketNumber,
   optimizeBarCutting,
+  optimizeGlassSheets,
 } from '../../utils/workshopUtils';
-import { buildDocumentFilename, printDocument } from '../../utils/printDocument';
+import {
+  buildDocumentFilename,
+  generateCuttingLabelsPrintHtml,
+  printDocument,
+} from '../../utils/printDocument';
+import {
+  buildSupplierPoXlsx,
+  downloadBinaryFile,
+} from '../../utils/exportFormats';
+import {
+  buildSupplierPurchaseOrder,
+  generateProductionPackDocHtml,
+  generateSupplierPoPrintHtml,
+  generateSupplierPoWhatsAppText,
+  getLowStockAlerts,
+  PRODUCTION_PACK_DOCS,
+  type ProductionPackDocId,
+} from '../../utils/phase2WorkshopDocs';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   Wrench,
@@ -41,6 +62,13 @@ import {
   ArrowRight,
   Trash2,
   Crown,
+  Lock,
+  Tag,
+  Recycle,
+  LayoutGrid,
+  FileSpreadsheet,
+  FileText,
+  MessageSquare,
 } from 'lucide-react';
 
 type WorkshopTab = 'jobs' | 'challans' | 'stock_nesting' | 'warranty';
@@ -67,6 +95,7 @@ interface WorkshopViewProps {
   jobs: FabricationJobCard[];
   stockItems: RawMaterialStockItem[];
   stockMovements: StockMovement[];
+  offcutItems?: OffcutInventoryItem[];
   serviceTickets: ServiceTicket[];
   onSaveChallan: (challan: DeliveryChallan) => void;
   onDeleteChallan: (id: string) => void;
@@ -75,6 +104,8 @@ interface WorkshopViewProps {
   onDeleteJob: (id: string) => void;
   onSaveStockItem: (item: RawMaterialStockItem) => void;
   onRecordStockMovement: (mv: StockMovement) => void;
+  onSaveOffcut?: (oc: OffcutInventoryItem) => void;
+  onDeleteOffcut?: (id: string) => void;
   onSaveServiceTicket: (ticket: ServiceTicket) => void;
 }
 
@@ -89,6 +120,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   jobs,
   stockItems,
   stockMovements,
+  offcutItems = [],
   serviceTickets,
   onSaveChallan,
   onDeleteChallan,
@@ -97,6 +129,8 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   onDeleteJob,
   onSaveStockItem,
   onRecordStockMovement,
+  onSaveOffcut,
+  onDeleteOffcut,
   onSaveServiceTicket,
 }) => {
   const { t } = useLanguage();
@@ -109,6 +143,22 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
   const [selectedJobIdForNesting, setSelectedJobIdForNesting] = useState('');
   const [barLenMm, setBarLenMm] = useState(6000);
   const [kerfMm, setKerfMm] = useState(6);
+  const [minOffcutMm, setMinOffcutMm] = useState(800);
+
+  // Off-cut inventory quick form
+  const [showOffcutForm, setShowOffcutForm] = useState(false);
+  const [ocBrand, setOcBrand] = useState('Kommerling White');
+  const [ocSeries, setOcSeries] = useState('60mm');
+  const [ocFinish, setOcFinish] = useState('white');
+  const [ocLengthMm, setOcLengthMm] = useState(1400);
+  const [ocQty, setOcQty] = useState(1);
+
+  // 2D Glass Sheet Optimizer settings
+  const [glassStockPreset, setGlassStockPreset] = useState<'2440x1830' | '2140x1525' | 'custom'>('2440x1830');
+  const [glassStockW, setGlassStockW] = useState(2440);
+  const [glassStockH, setGlassStockH] = useState(1830);
+  const [glassTrimMm, setGlassTrimMm] = useState(15);
+  const [glassKerfMm, setGlassKerfMm] = useState(4);
 
   // Site measurement quick form per job
   const [measureJobId, setMeasureJobId] = useState<string | null>(null);
@@ -163,14 +213,21 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
       stage: q.status === 'confirmed' || q.status === 'invoiced' ? 'confirmed' : 'measured',
       scheduledStartDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
       assignedTeam: jobTeam,
-      measurements: q.items.map((it, i) => ({
-        id: `m-${i}-${Date.now()}`,
-        roomTag: it.locationTag || `Opening ${i + 1}`,
-        openingLabel: it.name,
-        widthMm: Math.round(it.widthInInches * 25.4),
-        heightMm: Math.round(it.heightInInches * 25.4),
-        measuredDate: q.date,
-      })),
+      measurements: q.items.map((it, i) => {
+        const quotedW = Math.round(it.widthInInches * 25.4);
+        const quotedH = Math.round(it.heightInInches * 25.4);
+        return {
+          id: `m-${i}-${Date.now()}`,
+          roomTag: it.locationTag || `Opening ${i + 1}`,
+          openingLabel: it.name,
+          widthMm: quotedW,
+          heightMm: quotedH,
+          quotedWidthMm: quotedW,
+          quotedHeightMm: quotedH,
+          isLocked: true,
+          measuredDate: q.date,
+        };
+      }),
       items: q.items,
       barLengthMm: 6000,
       estimatedMaterialCost: roundCurrency(revenue * 0.58),
@@ -216,16 +273,101 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
     setChTransporter('');
   };
 
+  const nestingJob = useMemo(
+    () => jobs.find((j) => j.id === selectedJobIdForNesting) || jobs[0] || null,
+    [jobs, selectedJobIdForNesting]
+  );
+
   const nestingSourceItems = useMemo(() => {
-    const job = jobs.find((j) => j.id === selectedJobIdForNesting) || jobs[0];
-    if (job && job.items.length > 0) return job.items;
+    if (nestingJob && nestingJob.items.length > 0) return nestingJob.items;
     return quotations[0]?.items || [];
-  }, [jobs, quotations, selectedJobIdForNesting]);
+  }, [nestingJob, quotations]);
 
   const barOptimization = useMemo(
-    () => optimizeBarCutting(nestingSourceItems, barLenMm, kerfMm, 450),
-    [nestingSourceItems, barLenMm, kerfMm]
+    () => optimizeBarCutting(nestingSourceItems, barLenMm, kerfMm, minOffcutMm, offcutItems),
+    [nestingSourceItems, barLenMm, kerfMm, minOffcutMm, offcutItems]
   );
+
+  const effectiveGlassW =
+    glassStockPreset === '2440x1830' ? 2440 : glassStockPreset === '2140x1525' ? 2140 : glassStockW;
+  const effectiveGlassH =
+    glassStockPreset === '2440x1830' ? 1830 : glassStockPreset === '2140x1525' ? 1525 : glassStockH;
+
+  const glassOptimization = useMemo(
+    () =>
+      optimizeGlassSheets(nestingSourceItems, {
+        stockWidthMm: effectiveGlassW,
+        stockHeightMm: effectiveGlassH,
+        edgeTrimMm: glassTrimMm,
+        kerfMm: glassKerfMm,
+        allowRotation: true,
+      }),
+    [nestingSourceItems, effectiveGlassW, effectiveGlassH, glassTrimMm, glassKerfMm]
+  );
+
+  const handleSaveOffcutForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveOffcut || !ocBrand.trim() || ocLengthMm <= 0 || ocQty <= 0) return;
+    onSaveOffcut({
+      id: `oc-${Date.now()}`,
+      profileBrand: ocBrand.trim(),
+      profileSeries: ocSeries.trim() || '60mm',
+      finish: ocFinish.trim() || 'white',
+      lengthMm: Math.round(ocLengthMm),
+      quantity: Math.max(1, Math.round(ocQty)),
+      createdAt: new Date().toISOString(),
+    });
+    setShowOffcutForm(false);
+  };
+
+  const handleSaveLeftoversToOffcutStock = (grp: (typeof barOptimization)[number]) => {
+    if (!onSaveOffcut || grp.suggestedNewOffcuts.length === 0) return;
+    grp.suggestedNewOffcuts.forEach((sug, idx) => {
+      onSaveOffcut({
+        id: `oc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        profileBrand: sug.profileBrand,
+        profileSeries: sug.profileSeries,
+        finish: sug.finish,
+        lengthMm: sug.lengthMm,
+        quantity: sug.quantity,
+        sourceJobId: nestingJob?.id,
+        sourceJobNumber: nestingJob?.jobNumber,
+        notes: `Saved from ${grp.profileGroup}`,
+        createdAt: new Date().toISOString(),
+      });
+    });
+  };
+
+  const handlePrintCuttingLabels = (job: FabricationJobCard, layout: 'a4-grid' | 'thermal') => {
+    const labels = buildJobCuttingLabels(job);
+    const html = generateCuttingLabelsPrintHtml(labels, profile, { layout });
+    printDocument(
+      html,
+      buildDocumentFilename(job.customerName, `${job.jobNumber}-LABELS-${layout.toUpperCase()}`)
+    );
+  };
+
+  const handlePrintProductionDoc = (job: FabricationJobCard, docId: ProductionPackDocId) => {
+    const html = generateProductionPackDocHtml(docId, job, profile, offcutItems);
+    printDocument(
+      html,
+      buildDocumentFilename(job.customerName, `${job.jobNumber}-${docId.toUpperCase()}`)
+    );
+  };
+
+  const supplierPo = useMemo(
+    () =>
+      buildSupplierPurchaseOrder(nestingSourceItems, {
+        sourceLabel: nestingJob?.jobNumber || quotations[0]?.quoteNumber || 'Workshop Batch',
+        offcutItems,
+        barLengthMm: barLenMm,
+        stockSheetWidthMm: effectiveGlassW,
+        stockSheetHeightMm: effectiveGlassH,
+      }),
+    [nestingSourceItems, nestingJob, quotations, offcutItems, barLenMm, effectiveGlassW, effectiveGlassH]
+  );
+
+  const lowStockAlerts = useMemo(() => getLowStockAlerts(stockItems), [stockItems]);
 
   const handleAddStockItem = (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,6 +381,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
       standardLengthMm: stType === 'profile_bar' ? 6000 : undefined,
       currentQty: Math.max(0, Number(stQty) || 0),
       minAlertQty: Math.max(0, Number(stMinAlert) || 0),
+      reorderLevel: Math.max(0, Number(stMinAlert) || 0),
       avgUnitCost: Math.max(0, Number(stCost) || 0),
     });
     setStSku('');
@@ -264,7 +407,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
     setShowTicketForm(false);
   };
 
-  const lowStockCount = stockItems.filter((s) => s.currentQty <= s.minAlertQty).length;
+  const lowStockCount = lowStockAlerts.length;
 
   if (!canAccessFeature(subscriptionTier, 'workshop_optimizer')) {
     return (
@@ -378,6 +521,17 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
             ) : (
               jobs.map((job) => {
                 const margin = computeJobProfitability(job);
+                const varianceCount = job.measurements.filter(
+                  (m) => computeMeasurementVariance(m, 5).severity !== 'ok'
+                ).length;
+                const severeVarianceCount = job.measurements.filter(
+                  (m) => computeMeasurementVariance(m, 5).severity === 'red'
+                ).length;
+                const isFloorStage =
+                  job.stage === 'cutting' ||
+                  job.stage === 'welding' ||
+                  job.stage === 'glazing' ||
+                  job.stage === 'qc_passed';
                 return (
                   <div key={job.id} className="bg-white rounded-2xl border border-slate-200 p-5 text-xs space-y-3 shadow-xs">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -442,6 +596,28 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                           <Scissors className="w-3.5 h-3.5" />
                           <span>{t('workshop.barPlanBtn')}</span>
                         </button>
+                        {job.items.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handlePrintCuttingLabels(job, 'a4-grid')}
+                              className="h-8 px-2.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold flex items-center gap-1 cursor-pointer"
+                              title="Print A4 Cutting Label Stickers"
+                            >
+                              <Tag className="w-3.5 h-3.5" />
+                              <span>A4 Labels</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePrintCuttingLabels(job, 'thermal')}
+                              className="h-8 px-2.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold flex items-center gap-1 cursor-pointer"
+                              title="Print 100×50mm Thermal Sticker Roll"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Thermal</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => onDeleteJob(job.id)}
@@ -451,6 +627,142 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {/* Site-vs-Quote Measurement Lock & Variance Check */}
+                    {varianceCount > 0 && (
+                      <div
+                        className={`p-2.5 rounded-xl border flex flex-wrap items-center gap-2 text-[11px] font-semibold ${
+                          severeVarianceCount > 0
+                            ? 'bg-red-50 border-red-300 text-red-900'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                        }`}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>
+                          Site vs. Quote variance &gt; 5mm detected on <strong>{varianceCount}</strong> opening(s)
+                          {severeVarianceCount > 0 ? ` (${severeVarianceCount} critical > 15mm)` : ''}.
+                          {isFloorStage
+                            ? ' Verify cut lengths before continuing fabrication.'
+                            : ' Review and confirm revised dimensions before releasing to the factory floor.'}
+                        </span>
+                      </div>
+                    )}
+
+                    {job.measurements.length > 0 && (
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="bg-slate-50 text-slate-600 uppercase text-[10px] font-bold border-b border-slate-200">
+                              <th className="py-1.5 px-2.5">Opening</th>
+                              <th className="py-1.5 px-2.5">Quoted W×H (Locked)</th>
+                              <th className="py-1.5 px-2.5">Site W (mm)</th>
+                              <th className="py-1.5 px-2.5">Site H (mm)</th>
+                              <th className="py-1.5 px-2.5 text-right">Variance</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {job.measurements.map((m) => {
+                              const qW = m.quotedWidthMm ?? m.widthMm;
+                              const qH = m.quotedHeightMm ?? m.heightMm;
+                              const v = computeMeasurementVariance(m, 5);
+                              return (
+                                <tr
+                                  key={m.id}
+                                  className={
+                                    v.severity === 'red'
+                                      ? 'bg-red-50/70'
+                                      : v.severity === 'amber'
+                                      ? 'bg-amber-50/70'
+                                      : ''
+                                  }
+                                >
+                                  <td className="py-1.5 px-2.5 font-semibold text-slate-800">
+                                    {m.roomTag} <span className="text-slate-400 font-normal">• {m.openingLabel}</span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5 font-mono text-slate-700 whitespace-nowrap">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Lock className="w-3 h-3 text-slate-400" />
+                                      {qW} × {qH} mm
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5">
+                                    <input
+                                      type="number"
+                                      aria-label={`Site width mm for ${m.roomTag}`}
+                                      value={m.siteWidthMm ?? ''}
+                                      placeholder={String(qW)}
+                                      onChange={(e) => {
+                                        const val = e.target.value === '' ? undefined : Number(e.target.value) || 0;
+                                        onSaveJob({
+                                          ...job,
+                                          measurements: job.measurements.map((x) =>
+                                            x.id === m.id
+                                              ? {
+                                                  ...x,
+                                                  quotedWidthMm: qW,
+                                                  quotedHeightMm: qH,
+                                                  isLocked: true,
+                                                  siteWidthMm: val,
+                                                }
+                                              : x
+                                          ),
+                                        });
+                                      }}
+                                      className="w-20 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-slate-900"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 px-2.5">
+                                    <input
+                                      type="number"
+                                      aria-label={`Site height mm for ${m.roomTag}`}
+                                      value={m.siteHeightMm ?? ''}
+                                      placeholder={String(qH)}
+                                      onChange={(e) => {
+                                        const val = e.target.value === '' ? undefined : Number(e.target.value) || 0;
+                                        onSaveJob({
+                                          ...job,
+                                          measurements: job.measurements.map((x) =>
+                                            x.id === m.id
+                                              ? {
+                                                  ...x,
+                                                  quotedWidthMm: qW,
+                                                  quotedHeightMm: qH,
+                                                  isLocked: true,
+                                                  siteHeightMm: val,
+                                                }
+                                              : x
+                                          ),
+                                        });
+                                      }}
+                                      className="w-20 h-7 px-2 rounded border border-slate-300 bg-white font-mono text-slate-900"
+                                    />
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-right whitespace-nowrap">
+                                    {!v.hasSiteMeasurement ? (
+                                      <span className="text-slate-400 font-medium">Pending site</span>
+                                    ) : v.severity === 'ok' ? (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-mono font-bold">
+                                        OK ({v.maxAbsVarianceMm}mm)
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded font-mono font-bold ${
+                                          v.severity === 'red'
+                                            ? 'bg-red-100 text-red-800'
+                                            : 'bg-amber-100 text-amber-800'
+                                        }`}
+                                      >
+                                        W{v.deltaWidthMm >= 0 ? '+' : ''}{v.deltaWidthMm} / H{v.deltaHeightMm >= 0 ? '+' : ''}{v.deltaHeightMm} mm
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
 
                     {measureJobId === job.id && (
                       <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-end gap-2">
@@ -507,6 +819,27 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                         >
                           Save Log
                         </button>
+                      </div>
+                    )}
+
+                    {/* 7-Document Work-Order Production Pack */}
+                    {job.items.length > 0 && (
+                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10.5px] font-bold text-slate-500 inline-flex items-center gap-1 mr-1">
+                          <FileText className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Production Pack (7 Docs):</span>
+                        </span>
+                        {PRODUCTION_PACK_DOCS.map((doc) => (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={() => handlePrintProductionDoc(job, doc.id)}
+                            className="h-7 px-2 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-[10.5px] font-semibold text-slate-700 hover:text-blue-800 cursor-pointer"
+                            title={`Print ${doc.label}`}
+                          >
+                            {doc.shortLabel}
+                          </button>
+                        ))}
                       </div>
                     )}
 
@@ -760,8 +1093,9 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
         )
       )}
 
-      {/* TAB 3: RAW MATERIAL STOCK & 1D 6M BAR NESTING OPTIMIZER */}
+      {/* TAB 3: RAW MATERIAL STOCK, OFF-CUTS, 1D BAR & 2D GLASS NESTING OPTIMIZERS */}
       {activeTab === 'stock_nesting' && (
+        <div className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left: Raw Material Stock + Movements */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-xs">
@@ -905,8 +1239,18 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
             )}
 
             <div className="space-y-2 max-h-80 overflow-y-auto">
+              {lowStockAlerts.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>{lowStockAlerts.length} SKU(s) at or below reorder level.</strong>{' '}
+                    Restock soon: {lowStockAlerts.map((a) => `${a.item.name} (+${a.suggestedReorderQty} ${a.item.unit})`).join(', ')}
+                  </div>
+                </div>
+              )}
               {stockItems.map((item) => {
-                const isLow = item.currentQty <= item.minAlertQty;
+                const threshold = item.reorderLevel !== undefined ? item.reorderLevel : item.minAlertQty;
+                const isLow = item.currentQty <= threshold;
                 return (
                   <div
                     key={item.id}
@@ -919,7 +1263,7 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                         {item.name} <span className="font-mono text-[10px] text-slate-500">[{item.sku}]</span>
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        {showCostAndMargin ? `Avg Cost: ${formatINR(item.avgUnitCost)}/${item.unit} • ` : ''}Alert ≤ {item.minAlertQty}
+                        {showCostAndMargin ? `Avg Cost: ${formatINR(item.avgUnitCost)}/${item.unit} • ` : ''}Reorder ≤ {threshold}
                       </div>
                     </div>
                     <div className="text-right">
@@ -941,6 +1285,116 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                 Recent stock movements logged: <strong>{stockMovements.length}</strong>
               </div>
             )}
+
+            {/* Usable Off-Cut Inventory */}
+            <div className="pt-4 border-t border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                    <Recycle className="w-4 h-4 text-emerald-600" />
+                    <span>Usable Off-Cut Inventory ({offcutItems.reduce((s, o) => s + o.quantity, 0)} pcs)</span>
+                  </h4>
+                  <p className="text-[10.5px] text-slate-500">Checked first before allocating fresh 6m stock bars</p>
+                </div>
+                {onSaveOffcut && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOffcutForm((v) => !v)}
+                    className="h-7 px-2.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px] cursor-pointer"
+                  >
+                    + Add Off-Cut
+                  </button>
+                )}
+              </div>
+
+              {showOffcutForm && onSaveOffcut && (
+                <form onSubmit={handleSaveOffcutForm} className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    placeholder="Profile Brand"
+                    required
+                    value={ocBrand}
+                    onChange={(e) => setOcBrand(e.target.value)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white col-span-2 sm:col-span-1"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Series (60mm)"
+                    value={ocSeries}
+                    onChange={(e) => setOcSeries(e.target.value)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white"
+                  />
+                  <select
+                    value={ocFinish}
+                    onChange={(e) => setOcFinish(e.target.value)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white"
+                  >
+                    <option value="white">White</option>
+                    <option value="wooden">Wooden Foil</option>
+                    <option value="grey">Grey Foil</option>
+                    <option value="powder_coated">Powder Coated</option>
+                    <option value="anodised">Anodised</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="200"
+                    placeholder="Length mm"
+                    value={ocLengthMm}
+                    onChange={(e) => setOcLengthMm(Number(e.target.value) || 0)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white font-mono"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Qty"
+                    value={ocQty}
+                    onChange={(e) => setOcQty(Number(e.target.value) || 1)}
+                    className="h-8 px-2 rounded border border-slate-300 bg-white font-mono"
+                  />
+                  <button type="submit" className="h-8 rounded bg-emerald-600 text-white font-bold cursor-pointer">
+                    Save Piece
+                  </button>
+                </form>
+              )}
+
+              {offcutItems.length === 0 ? (
+                <div className="p-3 rounded-lg bg-slate-50 border border-dashed border-slate-200 text-[11px] text-slate-500">
+                  No off-cuts stocked yet. Save leftovers from the 1D optimizer or add usable pieces manually.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {offcutItems.map((oc) => (
+                    <div
+                      key={oc.id}
+                      className="p-2 rounded-lg bg-emerald-50/40 border border-emerald-200 flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-900">{oc.profileBrand}</span>{' '}
+                        <span className="text-slate-500">({oc.profileSeries} • {oc.finish})</span>
+                        {oc.sourceJobNumber && (
+                          <span className="ml-1 font-mono text-[10px] text-blue-700">[{oc.sourceJobNumber}]</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono font-bold text-emerald-800">
+                          {oc.lengthMm}mm × {oc.quantity}
+                        </span>
+                        {onDeleteOffcut && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteOffcut(oc.id)}
+                            className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                            aria-label="Delete off-cut"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Right: 1D 6m Bar Nesting Optimizer */}
@@ -951,9 +1405,9 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                   <Scissors className="w-4 h-4 text-amber-600" />
                   <span>1D 6m Profile Bar Nesting Optimizer</span>
                 </h3>
-                <p className="text-[11px] text-slate-500">First-Fit Decreasing cut packing with blade kerf &amp; reusable offcuts</p>
+                <p className="text-[11px] text-slate-500">Reuses stocked off-cuts (≥ {minOffcutMm}mm) before allocating fresh bars</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={barLenMm}
                   onChange={(e) => setBarLenMm(Number(e.target.value))}
@@ -968,8 +1422,18 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                   max="15"
                   value={kerfMm}
                   onChange={(e) => setKerfMm(Number(e.target.value) || 0)}
-                  className="w-16 h-8 px-2 rounded border border-slate-300 font-mono"
+                  className="w-14 h-8 px-1.5 rounded border border-slate-300 font-mono"
                   title="Blade Kerf (mm)"
+                />
+                <input
+                  type="number"
+                  min="300"
+                  max="2000"
+                  step="50"
+                  value={minOffcutMm}
+                  onChange={(e) => setMinOffcutMm(Number(e.target.value) || 800)}
+                  className="w-16 h-8 px-1.5 rounded border border-slate-300 font-mono"
+                  title="Min Reusable Off-Cut (mm)"
                 />
               </div>
             </div>
@@ -984,14 +1448,23 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                   <div key={grp.profileGroup} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold text-slate-900">{grp.profileGroup}</span>
-                      <span className="font-mono text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                        {grp.totalBarsRequired} Bars × {grp.barLengthMm}mm • Scrap {grp.scrapPercent}%
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {grp.offcutsUsedCount > 0 && (
+                          <span className="font-mono text-[10.5px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
+                            {grp.offcutsUsedCount} Off-Cut(s) Reused ({grp.freshStockSavedMm}mm saved)
+                          </span>
+                        )}
+                        <span className="font-mono text-[11px] font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                          {grp.freshBarsRequired} Fresh × {grp.barLengthMm}mm • Scrap {grp.scrapPercent}%
+                        </span>
+                      </div>
                     </div>
                     <div className="space-y-1">
                       {grp.sticks.slice(0, 6).map((st) => (
                         <div key={st.stickIndex} className="text-[11px] bg-white p-2 rounded border border-slate-200 flex flex-wrap justify-between gap-1">
-                          <span className="font-mono font-bold text-slate-700">Stick #{st.stickIndex}:</span>
+                          <span className="font-mono font-bold text-slate-700">
+                            {st.sourceType === 'offcut' ? 'Off-Cut' : `Stick #${st.stickIndex}`} ({st.barLengthMm}mm):
+                          </span>
                           <span className="font-mono text-slate-600 flex-1">
                             {st.cuts.map((c) => `${c.lengthMm}mm`).join(' + ')}
                           </span>
@@ -1004,11 +1477,314 @@ export const WorkshopView: React.FC<WorkshopViewProps> = ({
                         <div className="text-[10.5px] text-slate-500">+{grp.sticks.length - 6} more sticks</div>
                       )}
                     </div>
+                    {onSaveOffcut && grp.suggestedNewOffcuts.length > 0 && (
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70">
+                        <span className="text-[10.5px] text-emerald-800 font-medium">
+                          {grp.suggestedNewOffcuts.reduce((s, o) => s + o.quantity, 0)} reusable leftover(s) ≥ {minOffcutMm}mm
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSaveLeftoversToOffcutStock(grp)}
+                          className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10.5px] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Recycle className="w-3 h-3" />
+                          <span>Save Leftovers to Off-Cut Stock</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </div>
+        </div>
+
+        {/* 2D GLASS SHEET NESTING OPTIMIZER + SVG VISUAL LAYOUT */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                <LayoutGrid className="w-4 h-4 text-blue-600" />
+                <span>2D Glass Sheet Nesting Optimizer</span>
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Shelf-Next-Fit / Guillotine layout with automatic 90° rotation, edge-trim &amp; cutting kerf
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Glass Stock Sheet Size"
+                value={glassStockPreset}
+                onChange={(e) => setGlassStockPreset(e.target.value as '2440x1830' | '2140x1525' | 'custom')}
+                className="h-8 px-2 rounded border border-slate-300 font-mono bg-white"
+              >
+                <option value="2440x1830">2440 × 1830 mm (8×6 ft)</option>
+                <option value="2140x1525">2140 × 1525 mm (7×5 ft)</option>
+                <option value="custom">Custom Sheet Size</option>
+              </select>
+              {glassStockPreset === 'custom' && (
+                <>
+                  <input
+                    type="number"
+                    min="500"
+                    value={glassStockW}
+                    onChange={(e) => setGlassStockW(Number(e.target.value) || 2440)}
+                    className="w-20 h-8 px-2 rounded border border-slate-300 font-mono"
+                    title="Sheet Width (mm)"
+                  />
+                  <span>×</span>
+                  <input
+                    type="number"
+                    min="500"
+                    value={glassStockH}
+                    onChange={(e) => setGlassStockH(Number(e.target.value) || 1830)}
+                    className="w-20 h-8 px-2 rounded border border-slate-300 font-mono"
+                    title="Sheet Height (mm)"
+                  />
+                </>
+              )}
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                Trim
+                <input
+                  type="number"
+                  min="0"
+                  max="50"
+                  value={glassTrimMm}
+                  onChange={(e) => setGlassTrimMm(Number(e.target.value) || 0)}
+                  className="w-12 h-8 px-1.5 rounded border border-slate-300 font-mono"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                Kerf
+                <input
+                  type="number"
+                  min="0"
+                  max="15"
+                  value={glassKerfMm}
+                  onChange={(e) => setGlassKerfMm(Number(e.target.value) || 0)}
+                  className="w-12 h-8 px-1.5 rounded border border-slate-300 font-mono"
+                />
+              </label>
+            </div>
+          </div>
+
+          {glassOptimization.length === 0 ? (
+            <div className="p-8 text-center text-slate-400 border border-dashed border-slate-200 rounded-xl">
+              Add a Job Card or Quotation with glazed items to preview 2D glass sheet nesting.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {glassOptimization.map((grp) => (
+                <div key={grp.glassPackage} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="font-bold text-slate-900">{grp.glassPackage}</span>
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-bold">
+                        {grp.totalSheetsRequired} Sheet(s) ({grp.totalPanes} panes)
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
+                        Used {grp.usedAreaSqM} / {grp.totalSheetAreaSqM} m²
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                        Wastage {grp.wastagePercent}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {grp.oversizedPanes.length > 0 && (
+                    <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-800 text-[11px] font-semibold">
+                      {grp.oversizedPanes.length} pane(s) exceed stock sheet usable size ({grp.stockWidthMm - grp.edgeTrimMm * 2} × {grp.stockHeightMm - grp.edgeTrimMm * 2} mm).
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {grp.sheets.map((sh) => {
+                      const pad = 16;
+                      const vbW = sh.stockWidthMm + pad * 2;
+                      const vbH = sh.stockHeightMm + pad * 2;
+                      return (
+                        <div key={sh.sheetIndex} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-bold text-slate-800">Sheet #{sh.sheetIndex}</span>
+                            <span className="font-mono text-slate-600">
+                              {sh.stockWidthMm}×{sh.stockHeightMm} • Wastage <strong className="text-amber-700">{sh.wastagePercent}%</strong>
+                            </span>
+                          </div>
+                          <svg
+                            viewBox={`0 0 ${vbW} ${vbH}`}
+                            className="w-full h-auto bg-white rounded-lg border border-slate-200"
+                            role="img"
+                            aria-label={`Glass sheet ${sh.sheetIndex} nesting layout`}
+                          >
+                            {/* Outer stock sheet */}
+                            <rect
+                              x={pad}
+                              y={pad}
+                              width={sh.stockWidthMm}
+                              height={sh.stockHeightMm}
+                              fill="#f8fafc"
+                              stroke="#334155"
+                              strokeWidth={14}
+                            />
+                            {/* Usable area inside edge trim */}
+                            <rect
+                              x={pad + sh.edgeTrimMm}
+                              y={pad + sh.edgeTrimMm}
+                              width={Math.max(0, sh.stockWidthMm - sh.edgeTrimMm * 2)}
+                              height={Math.max(0, sh.stockHeightMm - sh.edgeTrimMm * 2)}
+                              fill="none"
+                              stroke="#94a3b8"
+                              strokeDasharray="30 20"
+                              strokeWidth={6}
+                            />
+                            {/* Nested glass panes */}
+                            {sh.panes.map((pane, pIdx) => {
+                              const fills = ['#dbeafe', '#e0f2fe', '#d1fae5', '#fef3c7', '#ede9fe'];
+                              const strokes = ['#1d4ed8', '#0284c7', '#059669', '#d97706', '#6d28d9'];
+                              const fill = fills[pIdx % fills.length];
+                              const stroke = strokes[pIdx % strokes.length];
+                              const cx = pad + pane.x + pane.widthMm / 2;
+                              const cy = pad + pane.y + pane.heightMm / 2;
+                              const fontSize = Math.max(46, Math.min(92, Math.min(pane.widthMm, pane.heightMm) * 0.14));
+                              return (
+                                <g key={pane.id}>
+                                  <rect
+                                    x={pad + pane.x}
+                                    y={pad + pane.y}
+                                    width={pane.widthMm}
+                                    height={pane.heightMm}
+                                    fill={fill}
+                                    stroke={stroke}
+                                    strokeWidth={10}
+                                  />
+                                  <text
+                                    x={cx}
+                                    y={cy}
+                                    textAnchor="middle"
+                                    dominantBaseline="central"
+                                    fill="#0f172a"
+                                    fontSize={fontSize}
+                                    fontWeight={700}
+                                    fontFamily="monospace"
+                                  >
+                                    {pane.widthMm}×{pane.heightMm}{pane.rotated ? ' ↻' : ''}
+                                  </text>
+                                </g>
+                              );
+                            })}
+                          </svg>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {/* RAW MATERIAL SUPPLIER PURCHASE ORDER (NET OF OFF-CUTS) */}
+        {nestingSourceItems.length > 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  <span>Raw Material Supplier Purchase Order ({supplierPo.poNumber})</span>
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Consolidated indent net of stocked off-cuts for <strong>{supplierPo.sourceLabel}</strong>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const html = generateSupplierPoPrintHtml(supplierPo, profile, showCostAndMargin);
+                    printDocument(html, buildDocumentFilename('Supplier', supplierPo.poNumber));
+                  }}
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>PO PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const bytes = buildSupplierPoXlsx(supplierPo, showCostAndMargin);
+                    downloadBinaryFile(
+                      bytes,
+                      buildDocumentFilename('Supplier', supplierPo.poNumber, 'xlsx'),
+                      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                    );
+                  }}
+                  className="h-8 px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>PO Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = generateSupplierPoWhatsAppText(supplierPo, showCostAndMargin);
+                    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+                    window.open(url, '_blank', 'noopener,noreferrer');
+                  }}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>WhatsApp PO</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 uppercase text-[10px] font-bold border-b border-slate-200">
+                    <th className="py-2 px-3">Category</th>
+                    <th className="py-2 px-3">Material &amp; Spec</th>
+                    <th className="py-2 px-3">Unit</th>
+                    <th className="py-2 px-3 text-right">Order Qty</th>
+                    <th className="py-2 px-3 text-right">Off-Cut Net</th>
+                    {showCostAndMargin && (
+                      <>
+                        <th className="py-2 px-3 text-right">Est. Rate</th>
+                        <th className="py-2 px-3 text-right">Est. Total</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {supplierPo.lines.map((ln, idx) => (
+                    <tr key={`${ln.category}-${idx}`}>
+                      <td className="py-2 px-3 font-bold text-slate-800">{ln.category}</td>
+                      <td className="py-2 px-3">
+                        <div className="font-semibold text-slate-900">{ln.itemName}</div>
+                        <div className="text-[10px] text-slate-500">{ln.spec}</div>
+                      </td>
+                      <td className="py-2 px-3 font-mono">{ln.unit}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">{ln.quantityRequired}</td>
+                      <td className="py-2 px-3 text-right font-mono text-emerald-700">
+                        {ln.offcutSavedQty > 0 ? `-${ln.offcutSavedQty}` : '—'}
+                      </td>
+                      {showCostAndMargin && (
+                        <>
+                          <td className="py-2 px-3 text-right font-mono">{formatINR(ln.estimatedUnitCost)}</td>
+                          <td className="py-2 px-3 text-right font-mono font-bold">{formatINR(ln.estimatedLineTotal)}</td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {showCostAndMargin && (
+              <div className="text-right font-mono font-extrabold text-sm text-slate-900">
+                Estimated PO Total: {formatINR(supplierPo.estimatedTotalCost)}
+              </div>
+            )}
+          </div>
+        )}
         </div>
       )}
 

@@ -10,6 +10,7 @@ on:
         type: choice
         options:
           - gemini-ocr-extract
+          - gemini-voice-estimate
           - all
           - razorpay-webhook
           - eway-bill-proxy
@@ -56,7 +57,7 @@ jobs:
           FN_CHOICE: ${{ github.event.inputs.function_name }}
         run: |
           if [ "$FN_CHOICE" = "all" ]; then
-            for fn in gemini-ocr-extract razorpay-webhook eway-bill-proxy e-invoice-proxy gst-integration-config whatsapp-dispatch; do
+            for fn in gemini-ocr-extract gemini-voice-estimate razorpay-webhook eway-bill-proxy e-invoice-proxy gst-integration-config whatsapp-dispatch; do
               echo "Deploying $fn..."
               supabase functions deploy "$fn" --remote="$TARGET_REF" --yes
             done

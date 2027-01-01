@@ -197,6 +197,7 @@ export const CutListModal: React.FC<CutListModalProps> = ({
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors ml-1"
               type="button"
+              aria-label="Close cut list modal"
             >
               <X className="w-5 h-5" />
             </button>
