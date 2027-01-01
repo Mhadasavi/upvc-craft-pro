@@ -114,6 +114,7 @@ interface NewQuotationBuilderProps {
   hsnCode?: string;
   orgId?: string;
   orgRole?: OrgRole;
+  subscriptionTier?: import('../../types').SubscriptionTier;
   onAddProfileBrand?: (brand: ProfileBrandOption) => void;
   initialStep?: 1 | 2 | 3;
   initialExtraCharges?: ExtraCharge[];
@@ -185,6 +186,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
   hsnCode = '39252000',
   orgId,
   orgRole,
+  subscriptionTier,
   onAddProfileBrand,
   initialStep = 1,
   initialExtraCharges = [],
@@ -3131,6 +3133,7 @@ export const NewQuotationBuilder: React.FC<NewQuotationBuilderProps> = ({
         isOpen={isVoiceOpen}
         onClose={() => setIsVoiceOpen(false)}
         orgId={orgId}
+        subscriptionTier={subscriptionTier}
         onConfirmRows={(rows: OcrExtractedRow[]) => {
           const baseItems = [...items];
           const newItems: QuotationItem[] = rows.map((row, idx) => {

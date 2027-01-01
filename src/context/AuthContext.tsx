@@ -25,6 +25,10 @@ interface LocalAccountRecord {
   shopName: string;
   role: 'super_admin' | 'user';
   status: 'active' | 'pending' | 'suspended';
+  subscriptionTier?: SubscriptionTier;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionExpiresAt?: string;
+  subscriptionNotes?: string;
   createdAt: string;
 }
 
@@ -34,6 +38,7 @@ export interface AuthOrgMembership {
   role: OrgRole;
   subscriptionTier?: SubscriptionTier;
   subscriptionStatus?: SubscriptionStatus;
+  subscriptionExpiresAt?: string;
 }
 
 interface AuthContextValue {
@@ -41,11 +46,13 @@ interface AuthContextValue {
   organizations: AuthOrgMembership[];
   loading: boolean;
   isCloudAuth: boolean;
+  isPasswordRecovery: boolean;
   profileSyncWarning: string | null;
   signIn: (email: string, password: string) => Promise<AuthActionResult>;
   signUp: (params: SignUpParams) => Promise<AuthActionResult>;
   signOut: () => Promise<void>;
   sendPasswordReset: (email: string) => Promise<AuthActionResult>;
+  updatePassword: (newPassword: string) => Promise<AuthActionResult>;
   resendVerificationEmail: (email: string) => Promise<AuthActionResult>;
   launchDemoSession: () => void;
   refreshUserProfile: () => Promise<void>;
@@ -164,12 +171,23 @@ export function listLocalUsersForAdmin(): AdminUserAccount[] {
     customerCount: countStored(STORAGE_KEYS.CUSTOMERS, a.id),
     quotationCount: countStored(STORAGE_KEYS.QUOTATIONS, a.id),
     invoiceCount: countStored(STORAGE_KEYS.INVOICES, a.id),
+    subscriptionTier: a.subscriptionTier || 'free',
+    subscriptionStatus: a.subscriptionStatus || 'active',
+    subscriptionExpiresAt: a.subscriptionExpiresAt,
+    subscriptionNotes: a.subscriptionNotes,
   }));
 }
 
 export function updateLocalUserForAdmin(
   targetId: string,
-  updates: { role?: 'super_admin' | 'user'; status?: 'active' | 'pending' | 'suspended' }
+  updates: {
+    role?: 'super_admin' | 'user';
+    status?: 'active' | 'pending' | 'suspended';
+    subscriptionTier?: SubscriptionTier;
+    subscriptionStatus?: SubscriptionStatus;
+    subscriptionExpiresAt?: string | null;
+    subscriptionNotes?: string;
+  }
 ): boolean {
   const accounts = loadLocalUsers();
   const idx = accounts.findIndex((a) => a.id === targetId);
@@ -178,6 +196,14 @@ export function updateLocalUserForAdmin(
     ...accounts[idx],
     ...(updates.role ? { role: updates.role } : {}),
     ...(updates.status ? { status: updates.status } : {}),
+    ...(updates.subscriptionTier ? { subscriptionTier: updates.subscriptionTier } : {}),
+    ...(updates.subscriptionStatus ? { subscriptionStatus: updates.subscriptionStatus } : {}),
+    ...(updates.subscriptionExpiresAt !== undefined
+      ? { subscriptionExpiresAt: updates.subscriptionExpiresAt || undefined }
+      : {}),
+    ...(updates.subscriptionNotes !== undefined
+      ? { subscriptionNotes: updates.subscriptionNotes || undefined }
+      : {}),
   };
   saveLocalUsers(accounts);
   return true;
@@ -191,6 +217,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [rawSupaUser, setRawSupaUser] = useState<{ id: string; email?: string; user_metadata?: any } | null>(null);
   const [authSessionChecked, setAuthSessionChecked] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const hash = window.location.hash || '';
+      const search = window.location.search || '';
+      return /(?:\?|&|#)(?:type=recovery)\b/i.test(hash) || /(?:\?|&)type=recovery\b/i.test(search);
+    } catch {
+      return false;
+    }
+  });
   const [profileSyncWarning, setProfileSyncWarning] = useState<string | null>(null);
 
   const applyAuthenticatedUser = useCallback((nextUser: AuthUser | null) => {
@@ -210,6 +246,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let orgRole: OrgRole | undefined;
     let subscriptionTier: SubscriptionTier | undefined;
     let subscriptionStatus: SubscriptionStatus | undefined;
+    let subscriptionExpiresAt: string | undefined;
 
     try {
       const { data: profileRow, error: profileErr } = await supabase
@@ -243,13 +280,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
 
-      // Resolve all active organization memberships (added in Migration 0001; subscription columns added in 0005)
+      // Resolve all active organization memberships (added in Migration 0001; subscription columns in 0005 & 0012)
       let orgMemQuery = await supabase
         .from('organization_members')
-        .select('org_id, role, org:organizations(id, name, subscription_tier, subscription_status)')
+        .select('org_id, role, org:organizations(id, name, subscription_tier, subscription_status, subscription_expires_at)')
         .eq('user_id', supaUser.id)
         .eq('status', 'active')
         .order('created_at', { ascending: true });
+      if (orgMemQuery.error && String(orgMemQuery.error.code || '') === '42703') {
+        orgMemQuery = (await supabase
+          .from('organization_members')
+          .select('org_id, role, org:organizations(id, name, subscription_tier, subscription_status)')
+          .eq('user_id', supaUser.id)
+          .eq('status', 'active')
+          .order('created_at', { ascending: true })) as typeof orgMemQuery;
+      }
       if (orgMemQuery.error && String(orgMemQuery.error.code || '') === '42703') {
         orgMemQuery = (await supabase
           .from('organization_members')
@@ -277,6 +322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           role: (row.role as OrgRole) || 'staff',
           subscriptionTier: (row.org?.subscription_tier as SubscriptionTier) || 'free',
           subscriptionStatus: (row.org?.subscription_status as SubscriptionStatus) || 'active',
+          subscriptionExpiresAt: row.org?.subscription_expires_at || undefined,
         }));
         setOrganizations(mappedOrgs);
         const preferredOrgId = (() => {
@@ -291,6 +337,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         orgRole = chosen.role;
         subscriptionTier = chosen.subscriptionTier;
         subscriptionStatus = chosen.subscriptionStatus;
+        subscriptionExpiresAt = chosen.subscriptionExpiresAt;
       } else {
         setOrganizations([]);
       }
@@ -316,6 +363,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       orgRole: orgRole || 'owner',
       subscriptionTier,
       subscriptionStatus,
+      subscriptionExpiresAt,
       isLocalMode: false,
     };
   }, []);
@@ -332,8 +380,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAuthSessionChecked(true);
       });
 
-      const { data: sub } = client.auth.onAuthStateChange((_event, session) => {
+      const { data: sub } = client.auth.onAuthStateChange((event, session) => {
         if (!mounted) return;
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsPasswordRecovery(true);
+        }
+        if (event === 'SIGNED_OUT') {
+          setIsPasswordRecovery(false);
+        }
         setRawSupaUser(session?.user ?? null);
         setAuthSessionChecked(true);
       });
@@ -359,6 +413,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               shopName: match.shopName,
               role: match.role,
               status: match.status,
+              subscriptionTier: match.subscriptionTier || 'free',
+              subscriptionStatus: match.subscriptionStatus || 'active',
+              subscriptionExpiresAt: match.subscriptionExpiresAt,
               isLocalMode: true,
             });
           } else {
@@ -453,6 +510,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       shopName: match.shopName,
       role: match.role,
       status: match.status,
+      subscriptionTier: match.subscriptionTier || 'free',
+      subscriptionStatus: match.subscriptionStatus || 'active',
+      subscriptionExpiresAt: match.subscriptionExpiresAt,
       isLocalMode: true,
     });
     return { success: true };
@@ -534,12 +594,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       shopName: newAccount.shopName,
       role: newAccount.role,
       status: newAccount.status,
+      subscriptionTier: newAccount.subscriptionTier || 'free',
+      subscriptionStatus: newAccount.subscriptionStatus || 'active',
+      subscriptionExpiresAt: newAccount.subscriptionExpiresAt,
       isLocalMode: true,
     });
     return { success: true };
   };
 
   const signOut = async (): Promise<void> => {
+    setIsPasswordRecovery(false);
     if (isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
       setRawSupaUser(null);
@@ -547,6 +611,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem(LOCAL_SESSION_KEY);
     }
     applyAuthenticatedUser(null);
+  };
+
+  const updatePassword = async (newPassword: string): Promise<AuthActionResult> => {
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters long.' };
+    }
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return {
+          success: false,
+          error: error.message || 'Could not update password. Please request a fresh reset link.',
+        };
+      }
+      setIsPasswordRecovery(false);
+      try {
+        if (typeof window !== 'undefined' && (window.location.hash || window.location.search.includes('type=recovery'))) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+      } catch {}
+      return {
+        success: true,
+        info: 'Password updated successfully! Opening your workspace...',
+      };
+    }
+    setIsPasswordRecovery(false);
+    return { success: true, info: 'Password updated.' };
   };
 
   const sendPasswordReset = async (email: string): Promise<AuthActionResult> => {
@@ -561,7 +652,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (error) return { success: false, error: error.message };
       return {
         success: true,
-        info: 'Password reset link sent! Check your email inbox.',
+        info: 'If an account exists for this email, a password reset link has been sent. Check your inbox or spam folder and wait 60 seconds before resending.',
       };
     }
     return {
@@ -602,12 +693,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const refreshUserProfile = useCallback(async () => {
-    if (!isSupabaseConfigured || !supabase || !rawSupaUser) return;
+    if (!isSupabaseConfigured || !supabase || !rawSupaUser) {
+      // In local mode, reload current user's account record (e.g. after Admin plan edit)
+      if (user && user.id !== DEMO_USER.id) {
+        const match = loadLocalUsers().find((a) => a.id === user.id);
+        if (match) {
+          applyAuthenticatedUser({
+            ...user,
+            role: match.role,
+            status: match.status,
+            subscriptionTier: match.subscriptionTier || 'free',
+            subscriptionStatus: match.subscriptionStatus || 'active',
+            subscriptionExpiresAt: match.subscriptionExpiresAt,
+          });
+        }
+      }
+      return;
+    }
     const authUser = await buildCloudAuthUser(rawSupaUser);
     if (authUser) {
       applyAuthenticatedUser(authUser);
     }
-  }, [rawSupaUser, buildCloudAuthUser, applyAuthenticatedUser]);
+  }, [rawSupaUser, user, buildCloudAuthUser, applyAuthenticatedUser]);
+
+  // Auto-refresh org subscription plan & role when the user returns to the tab (throttled 30s)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !rawSupaUser) return;
+    let lastRefreshAt = Date.now();
+    const maybeRefresh = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastRefreshAt < 30_000) return;
+      lastRefreshAt = now;
+      void refreshUserProfile();
+    };
+    window.addEventListener('focus', maybeRefresh);
+    document.addEventListener('visibilitychange', maybeRefresh);
+    return () => {
+      window.removeEventListener('focus', maybeRefresh);
+      document.removeEventListener('visibilitychange', maybeRefresh);
+    };
+  }, [rawSupaUser, refreshUserProfile]);
 
   const switchOrganization = useCallback(
     (targetOrgId: string) => {
@@ -620,6 +746,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ...user,
         orgId: target.orgId,
         orgRole: target.role,
+        subscriptionTier: target.subscriptionTier,
+        subscriptionStatus: target.subscriptionStatus,
+        subscriptionExpiresAt: target.subscriptionExpiresAt,
       });
     },
     [organizations, user, applyAuthenticatedUser]
@@ -632,11 +761,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         organizations,
         loading,
         isCloudAuth: isSupabaseConfigured,
+        isPasswordRecovery,
         profileSyncWarning,
         signIn,
         signUp,
         signOut,
         sendPasswordReset,
+        updatePassword,
         resendVerificationEmail,
         launchDemoSession,
         refreshUserProfile,

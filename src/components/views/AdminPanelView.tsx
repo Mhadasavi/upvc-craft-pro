@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { AdminUserAccount, AuthUser } from '../../types';
+import { AdminUserAccount, AuthUser, SubscriptionStatus, SubscriptionTier } from '../../types';
 import {
+  dbAdminSetUserPlan,
   dbFetchAdminUsers,
   dbUpdateAdminUserAccess,
 } from '../../services/supabaseService';
@@ -10,6 +11,7 @@ import {
 } from '../../context/AuthContext';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { useLanguage } from '../../context/LanguageContext';
+import { getSubscriptionHealth } from '../../utils/subscription';
 import {
   ShieldCheck,
   Users,
@@ -24,21 +26,33 @@ import {
   Copy,
   Check,
   KeyRound,
+  Crown,
 } from 'lucide-react';
 
 interface AdminPanelViewProps {
   currentUser: AuthUser;
   onNotify?: (msg: string) => void;
+  onSelfPlanUpdated?: () => Promise<void> | void;
 }
 
-export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onNotify }) => {
+export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
+  currentUser,
+  onNotify,
+  onSelfPlanUpdated,
+}) => {
   const { t } = useLanguage();
   const [accounts, setAccounts] = useState<AdminUserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'pending' | 'suspended'>('all');
+  const [tierFilter, setTierFilter] = useState<'all' | SubscriptionTier | 'expiring'>('all');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [draftTier, setDraftTier] = useState<SubscriptionTier>('pro');
+  const [draftSubStatus, setDraftSubStatus] = useState<SubscriptionStatus>('active');
+  const [draftExpiry, setDraftExpiry] = useState<string>('');
+  const [draftNotes, setDraftNotes] = useState<string>('');
   const [copiedSql, setCopiedSql] = useState<'pending' | 'active' | null>(null);
   const [roleConfirmTarget, setRoleConfirmTarget] = useState<{
     user: AdminUserAccount;
@@ -139,8 +153,122 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
     setTimeout(() => setCopiedSql(null), 2000);
   };
 
+  const openPlanEditor = (acc: AdminUserAccount) => {
+    if (editingPlanId === acc.id) {
+      setEditingPlanId(null);
+      return;
+    }
+    const tier = acc.subscriptionTier || 'free';
+    const rawStatus = acc.subscriptionStatus || 'active';
+    setEditingPlanId(acc.id);
+    setDraftTier(tier);
+    setDraftSubStatus(
+      tier === 'free' && (rawStatus === 'trialing' || rawStatus === 'past_due')
+        ? 'active'
+        : rawStatus
+    );
+    setDraftExpiry(
+      tier !== 'free' && acc.subscriptionExpiresAt ? acc.subscriptionExpiresAt.slice(0, 10) : ''
+    );
+    setDraftNotes(acc.subscriptionNotes || '');
+  };
+
+  const handleSavePlan = async (target: AdminUserAccount) => {
+    setErrorMsg(null);
+    setUpdatingId(target.id);
+    const normalizedStatus: SubscriptionStatus =
+      draftTier === 'free' && (draftSubStatus === 'trialing' || draftSubStatus === 'past_due')
+        ? 'active'
+        : draftSubStatus;
+    const expiresIso =
+      draftTier !== 'free' && draftExpiry
+        ? new Date(`${draftExpiry}T23:59:59.000Z`).toISOString()
+        : null;
+
+    if (!currentUser.isLocalMode) {
+      const res = await dbAdminSetUserPlan(target.id, {
+        tier: draftTier,
+        status: normalizedStatus,
+        expiresAt: expiresIso,
+        notes: draftNotes,
+      });
+      if (!res.success) {
+        setErrorMsg(`Failed updating plan: ${res.error}`);
+        setUpdatingId(null);
+        return;
+      }
+    } else {
+      updateLocalUserForAdmin(target.id, {
+        subscriptionTier: draftTier,
+        subscriptionStatus: normalizedStatus,
+        subscriptionExpiresAt: expiresIso,
+        subscriptionNotes: draftNotes,
+      });
+    }
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === target.id
+          ? {
+              ...a,
+              subscriptionTier: draftTier,
+              subscriptionStatus: normalizedStatus,
+              subscriptionExpiresAt: expiresIso || undefined,
+              subscriptionNotes: draftNotes.trim() || undefined,
+            }
+          : a
+      )
+    );
+    setUpdatingId(null);
+    setEditingPlanId(null);
+    if (target.id === currentUser.id && onSelfPlanUpdated) {
+      await onSelfPlanUpdated();
+    }
+    if (onNotify) {
+      onNotify(`Allotted ${draftTier.toUpperCase()} (${normalizedStatus}) plan to ${target.shopName}!`);
+    }
+  };
+
+  const applyQuickPreset = (preset: 'pro_30d' | 'comp_business' | 'free') => {
+    if (preset === 'pro_30d') {
+      const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+      setDraftTier('pro');
+      setDraftSubStatus('trialing');
+      setDraftExpiry(d.toISOString().slice(0, 10));
+      setDraftNotes('30-day Workshop Pro manual trial');
+    } else if (preset === 'comp_business') {
+      setDraftTier('business');
+      setDraftSubStatus('active');
+      setDraftExpiry('');
+      setDraftNotes('Manual complimentary Business access');
+    } else {
+      setDraftTier('free');
+      setDraftSubStatus('active');
+      setDraftExpiry('');
+      setDraftNotes('Downgraded to Free plan');
+    }
+  };
+
+  const getAccountPlanHealth = (acc: AdminUserAccount) =>
+    getSubscriptionHealth({
+      userRole: acc.role,
+      isLocalMode: false,
+      orgTier: acc.subscriptionTier || 'free',
+      orgStatus: acc.subscriptionStatus || 'active',
+      orgExpiresAt: acc.subscriptionExpiresAt,
+    });
+
+  const isExpiringSoon = (acc: AdminUserAccount) => {
+    const h = getAccountPlanHealth(acc);
+    return h.isExpired || h.isExpiringSoon;
+  };
+
   const filteredAccounts = accounts.filter((acc) => {
     if (statusFilter !== 'all' && acc.status !== statusFilter) return false;
+    if (tierFilter === 'expiring' && !isExpiringSoon(acc)) return false;
+    if (tierFilter !== 'all' && tierFilter !== 'expiring' && (acc.subscriptionTier || 'free') !== tierFilter) {
+      return false;
+    }
     const term = searchTerm.trim().toLowerCase();
     if (!term) return true;
     return (
@@ -149,6 +277,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
       acc.shopName.toLowerCase().includes(term)
     );
   });
+
+  const tierBadgeClass: Record<SubscriptionTier, string> = {
+    free: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+    starter: 'bg-blue-100 dark:bg-blue-500/20 text-blue-800 dark:text-blue-300 border-blue-200 dark:border-blue-500/30',
+    pro: 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
+    business: 'bg-purple-100 dark:bg-purple-500/20 text-purple-800 dark:text-purple-300 border-purple-200 dark:border-purple-500/30',
+  };
 
   const activeCount = accounts.filter((a) => a.status === 'active').length;
   const pendingCount = accounts.filter((a) => a.status === 'pending').length;
@@ -280,6 +415,24 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
             className="w-72 h-9 pl-9 pr-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-600"
           />
         </div>
+
+        <div className="w-full flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <span className="text-[10.5px] font-bold uppercase text-slate-400 mr-1">Plan Filter:</span>
+          {(['all', 'free', 'starter', 'pro', 'business', 'expiring'] as const).map((tf) => (
+            <button
+              key={tf}
+              type="button"
+              onClick={() => setTierFilter(tf)}
+              className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase border cursor-pointer ${
+                tierFilter === tf
+                  ? 'bg-purple-600 text-white border-purple-600'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {tf === 'all' ? 'All Plans' : tf === 'expiring' ? 'Expiring ≤ 7d' : tf}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Accounts Table */}
@@ -291,16 +444,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
                 <th className="py-3 px-4">Shop &amp; Owner</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4 text-center">Role</th>
+                <th className="py-3 px-4 text-center">Plan</th>
                 <th className="py-3 px-4 text-center">Status</th>
                 <th className="py-3 px-4 text-center">Tenant Usage</th>
                 <th className="py-3 px-4">Joined</th>
-                <th className="py-3 px-4 text-center w-[210px]">Actions</th>
+                <th className="py-3 px-4 text-center w-[260px]">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredAccounts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-500 dark:text-slate-400">
                     {loading ? 'Loading registered accounts...' : 'No registered accounts match your filters.'}
                   </td>
                 </tr>
@@ -308,6 +462,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
                 filteredAccounts.map((acc) => {
                   const isSelf = acc.id === currentUser.id;
                   const isBusy = updatingId === acc.id;
+                  const isEditingPlan = editingPlanId === acc.id;
+                  const accTier: SubscriptionTier = acc.subscriptionTier || 'free';
+                  const planHealth = getAccountPlanHealth(acc);
+                  const accExpired = planHealth.isExpired;
                   const statusBadge =
                     acc.status === 'active'
                       ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
@@ -316,7 +474,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
                       : 'bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300 border-red-200 dark:border-red-500/30';
 
                   return (
-                    <tr key={acc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                    <React.Fragment key={acc.id}>
+                    <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2.5">
                           <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
@@ -351,6 +510,47 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
                       </td>
 
                       <td className="py-3.5 px-4 text-center">
+                        <div className="inline-flex flex-col items-center gap-0.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${tierBadgeClass[accTier]}`}
+                          >
+                            {accTier}
+                            {accExpired && accTier !== 'free' && acc.role !== 'super_admin' ? ' → FREE' : ''}
+                          </span>
+                          {planHealth.isSuperAdminBypass && (
+                            <span className="text-[9px] font-mono uppercase text-purple-700 dark:text-purple-300 font-semibold">
+                              Admin → Business
+                            </span>
+                          )}
+                          {acc.subscriptionStatus &&
+                            acc.subscriptionStatus !== 'active' &&
+                            (accTier !== 'free' || acc.subscriptionStatus === 'cancelled') && (
+                            <span className="text-[9px] font-mono uppercase text-amber-700 dark:text-amber-400 font-semibold">
+                              {acc.subscriptionStatus}
+                            </span>
+                          )}
+                          {accTier !== 'free' && acc.subscriptionExpiresAt && (
+                            <span
+                              className={`text-[9px] font-mono ${
+                                accExpired
+                                  ? 'text-red-600 font-bold'
+                                  : planHealth.isExpiringSoon
+                                  ? 'text-amber-600 font-bold'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {accExpired ? 'Exp: ' : 'Till '}
+                              {new Date(acc.subscriptionExpiresAt).toLocaleDateString('en-GB', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: '2-digit',
+                              })}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-center">
                         <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${statusBadge}`}>
                           {acc.status}
                         </span>
@@ -358,9 +558,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
 
                       <td className="py-3.5 px-4 text-center font-mono text-[11px] text-slate-600 dark:text-slate-300">
                         {acc.customerCount !== undefined ? (
-                          <span>
-                            {acc.customerCount}C • {acc.quotationCount}Q • {acc.invoiceCount}I
-                          </span>
+                          <div>
+                            <span>{acc.customerCount}C • {acc.quotationCount}Q • {acc.invoiceCount}I</span>
+                            {acc.aiUsageThisMonth !== undefined && (
+                              <div className="text-[9.5px] text-slate-400">AI: {acc.aiUsageThisMonth}/mo</div>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -376,6 +579,21 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
 
                       <td className="py-3.5 px-4 text-center">
                         <div className="inline-flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => openPlanEditor(acc)}
+                            className={`h-7 px-2.5 rounded-lg border font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
+                              isEditingPlan
+                                ? 'bg-purple-600 text-white border-purple-600'
+                                : 'bg-purple-50 dark:bg-purple-500/15 border-purple-200 dark:border-purple-500/30 text-purple-800 dark:text-purple-300 hover:bg-purple-100'
+                            }`}
+                            title="Allot or update subscription plan manually"
+                          >
+                            <Crown className="w-3.5 h-3.5" />
+                            <span>Plan</span>
+                          </button>
+
                           {acc.status !== 'active' ? (
                             <button
                               type="button"
@@ -418,6 +636,138 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({ currentUser, onN
                         </div>
                       </td>
                     </tr>
+                    {isEditingPlan && (
+                      <tr className="bg-purple-50/50 dark:bg-purple-950/20">
+                        <td colSpan={8} className="px-4 py-3.5">
+                          <div className="flex flex-col gap-3 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="font-bold text-purple-950 dark:text-purple-200 flex items-center gap-1.5">
+                                <Crown className="w-4 h-4 text-purple-600" />
+                                <span>Allot Plan for {acc.shopName} ({acc.email})</span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => applyQuickPreset('pro_30d')}
+                                  className="h-6 px-2 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 font-bold text-[10.5px] cursor-pointer hover:opacity-90"
+                                >
+                                  +30d Pro Trial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyQuickPreset('comp_business')}
+                                  className="h-6 px-2 rounded bg-purple-100 dark:bg-purple-500/20 text-purple-800 dark:text-purple-200 font-bold text-[10.5px] cursor-pointer hover:opacity-90"
+                                >
+                                  Comp Business
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyQuickPreset('free')}
+                                  className="h-6 px-2 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[10.5px] cursor-pointer hover:opacity-90"
+                                >
+                                  Downgrade Free
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                              <div className="sm:col-span-2">
+                                <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                                  Plan Tier
+                                </label>
+                                <select
+                                  aria-label="Subscription Tier"
+                                  value={draftTier}
+                                  onChange={(e) => {
+                                    const nextTier = e.target.value as SubscriptionTier;
+                                    setDraftTier(nextTier);
+                                    if (nextTier === 'free') {
+                                      setDraftSubStatus((prev) =>
+                                        prev === 'trialing' || prev === 'past_due' ? 'active' : prev
+                                      );
+                                      setDraftExpiry('');
+                                    }
+                                  }}
+                                  className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-bold text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="free">Free (₹0)</option>
+                                  <option value="starter">Starter (₹799/mo)</option>
+                                  <option value="pro">Workshop Pro (₹1,499/mo)</option>
+                                  <option value="business">Business GST (₹2,499/mo)</option>
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                                  Billing Status
+                                </label>
+                                <select
+                                  aria-label="Subscription Status"
+                                  value={draftSubStatus}
+                                  onChange={(e) => setDraftSubStatus(e.target.value as SubscriptionStatus)}
+                                  className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-semibold text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="active">Active</option>
+                                  <option value="trialing" disabled={draftTier === 'free'}>
+                                    Trialing{draftTier === 'free' ? ' (Paid plans only)' : ''}
+                                  </option>
+                                  <option value="past_due" disabled={draftTier === 'free'}>
+                                    Past Due{draftTier === 'free' ? ' (Paid plans only)' : ''}
+                                  </option>
+                                  <option value="cancelled">Cancelled</option>
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                                  {draftTier === 'free' ? 'Expires On (Paid only)' : 'Expires On (Optional)'}
+                                </label>
+                                <input
+                                  type="date"
+                                  aria-label="Plan Expiry Date"
+                                  disabled={draftTier === 'free'}
+                                  value={draftTier === 'free' ? '' : draftExpiry}
+                                  onChange={(e) => setDraftExpiry(e.target.value)}
+                                  className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-4">
+                                <label className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+                                  Manual Payment / Allotment Note
+                                </label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. UPI ₹1,499 received — Ref #1234"
+                                  value={draftNotes}
+                                  onChange={(e) => setDraftNotes(e.target.value)}
+                                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-2 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSavePlan(acc)}
+                                  className="flex-1 h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold cursor-pointer"
+                                >
+                                  Save Plan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPlanId(null)}
+                                  className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 font-semibold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })
               )}

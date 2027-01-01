@@ -29,6 +29,8 @@ import {
   RawMaterialStockItem,
   ServiceTicket,
   StockMovement,
+  SubscriptionStatus,
+  SubscriptionTier,
   Vendor,
 } from '../types';
 
@@ -1456,8 +1458,39 @@ export async function dbFetchAdminUsers(): Promise<{ users: AdminUserAccount[]; 
       }
     } catch {}
 
+    // Fetch org subscription plans & AI usage via Migration 0012 RPC (safe fallback if not run yet)
+    const planMap = new Map<
+      string,
+      {
+        orgId?: string;
+        orgName?: string;
+        subscriptionTier: SubscriptionTier;
+        subscriptionStatus: SubscriptionStatus;
+        subscriptionExpiresAt?: string;
+        subscriptionNotes?: string;
+        aiUsageThisMonth?: number;
+      }
+    >();
+    try {
+      const { data: planData, error: planErr } = await supabase.rpc('admin_list_user_plans');
+      if (!planErr && Array.isArray(planData)) {
+        planData.forEach((p: any) => {
+          planMap.set(p.user_id, {
+            orgId: p.org_id || undefined,
+            orgName: p.org_name || undefined,
+            subscriptionTier: (p.subscription_tier as SubscriptionTier) || 'free',
+            subscriptionStatus: (p.subscription_status as SubscriptionStatus) || 'active',
+            subscriptionExpiresAt: p.subscription_expires_at || undefined,
+            subscriptionNotes: p.subscription_notes || undefined,
+            aiUsageThisMonth: Number(p.ai_usage_this_month) || 0,
+          });
+        });
+      }
+    } catch {}
+
     const users: AdminUserAccount[] = (profilesData || []).map((row: any) => {
       const stats = statsMap.get(row.id);
+      const plan = planMap.get(row.id);
       return {
         id: row.id,
         email: row.email,
@@ -1469,6 +1502,13 @@ export async function dbFetchAdminUsers(): Promise<{ users: AdminUserAccount[]; 
         customerCount: stats?.customers,
         quotationCount: stats?.quotes,
         invoiceCount: stats?.invoices,
+        orgId: plan?.orgId,
+        orgName: plan?.orgName,
+        subscriptionTier: plan?.subscriptionTier || 'free',
+        subscriptionStatus: plan?.subscriptionStatus || 'active',
+        subscriptionExpiresAt: plan?.subscriptionExpiresAt,
+        subscriptionNotes: plan?.subscriptionNotes,
+        aiUsageThisMonth: plan?.aiUsageThisMonth,
       };
     });
 
@@ -1499,6 +1539,38 @@ export async function dbUpdateAdminUserAccess(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed updating user access' };
+  }
+}
+
+export async function dbAdminSetUserPlan(
+  targetUserId: string,
+  params: {
+    tier: SubscriptionTier;
+    status: SubscriptionStatus;
+    expiresAt?: string | null;
+    notes?: string;
+  }
+): Promise<{ success: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { success: false, error: 'Supabase not configured' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('admin_set_org_subscription', {
+      p_target_user_id: targetUserId,
+      p_tier: params.tier,
+      p_status: params.status,
+      p_expires_at: params.expiresAt || null,
+      p_notes: params.notes?.trim() || null,
+    });
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    if (data && data.ok === false) {
+      return { success: false, error: data.error || 'Could not update plan' };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed updating organization plan' };
   }
 }
 

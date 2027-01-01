@@ -25,7 +25,12 @@ import {
   WorkspaceMode,
 } from '../../types';
 import { DEFAULT_PROFILE_BRANDS } from '../../data/initialData';
-import { canAccessFeature, FREE_TIER_QUOTATION_MONTHLY_LIMIT } from '../../utils/subscription';
+import {
+  canAccessFeature,
+  FREE_TIER_QUOTATION_MONTHLY_LIMIT,
+  getMonthlyAiLimit,
+  SubscriptionHealth,
+} from '../../utils/subscription';
 import {
   Settings,
   Save,
@@ -122,7 +127,10 @@ interface SettingsViewProps {
   workspaceMode?: WorkspaceMode;
   onChangeWorkspaceMode?: (mode: WorkspaceMode) => void;
   subscriptionTier?: SubscriptionTier;
+  subscriptionHealth?: SubscriptionHealth;
   quotesUsedThisMonth?: number;
+  aiUsedThisMonth?: number;
+  onRefreshPlan?: () => Promise<void>;
   onOpenBillingModal?: () => void;
 }
 
@@ -145,7 +153,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   workspaceMode = 'pro',
   onChangeWorkspaceMode,
   subscriptionTier = 'business',
+  subscriptionHealth,
   quotesUsedThisMonth = 0,
+  aiUsedThisMonth = 0,
+  onRefreshPlan,
   onOpenBillingModal,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
@@ -2679,35 +2690,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {/* Subscription Plan & Razorpay Billing */}
-            <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4 lg:col-span-2">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                  <Crown className="w-5 h-5" />
+            <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-xs flex flex-col gap-3 lg:col-span-2">
+              {subscriptionHealth?.noticeLevel !== 'none' && subscriptionHealth?.noticeTitle && (
+                <div
+                  role="alert"
+                  className={`p-3 rounded-xl border text-xs ${
+                    subscriptionHealth.noticeLevel === 'danger'
+                      ? 'bg-red-50 border-red-300 text-red-900'
+                      : subscriptionHealth.noticeLevel === 'warning'
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}
+                >
+                  <strong className="font-bold">{subscriptionHealth.noticeTitle}:</strong>{' '}
+                  <span>{subscriptionHealth.noticeMessage}</span>
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-slate-900">Subscription Plan &amp; Billing</h3>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono text-[10.5px] font-extrabold uppercase">
-                      {subscriptionTier}
-                    </span>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                    <Crown className="w-5 h-5" />
                   </div>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {subscriptionTier === 'free'
-                      ? `Free Plan (${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} quotations used this month). Upgrade for unlimited quotes, Workshop Pro, and CA/GST Compliance.`
-                      : 'Manage monthly/annual Razorpay plan, Workshop Pro, Rule 55 Challans, and CA/E-Invoicing modules.'}
-                  </p>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900">Subscription Plan &amp; Billing</h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-mono text-[10.5px] font-extrabold uppercase ${
+                          subscriptionHealth?.noticeLevel === 'danger'
+                            ? 'bg-red-100 text-red-800'
+                            : subscriptionHealth?.noticeLevel === 'warning'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        {subscriptionHealth ? subscriptionHealth.badgeLabel : subscriptionTier}
+                      </span>
+                      {subscriptionHealth?.status &&
+                        subscriptionHealth.status !== 'active' &&
+                        (subscriptionHealth.assignedTier !== 'free' || subscriptionHealth.status === 'cancelled') && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-[10px] font-bold uppercase">
+                          {subscriptionHealth.status}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {subscriptionTier === 'free'
+                        ? `Effective Free Plan (${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} quotations/mo • ${aiUsedThisMonth}/${getMonthlyAiLimit(subscriptionTier)} AI/mo).`
+                        : `Active ${subscriptionTier.toUpperCase()} Plan • Unlimited quotes • ${aiUsedThisMonth}/${getMonthlyAiLimit(subscriptionTier)} AI estimates used this month.`}
+                      {subscriptionHealth?.assignedTier !== 'free' && subscriptionHealth?.formattedExpiry && (
+                        <span className={subscriptionHealth.isExpired ? ' text-red-600 font-semibold' : ' text-slate-600 font-medium'}>
+                          {subscriptionHealth.isExpired
+                            ? ` Expired on ${subscriptionHealth.formattedExpiry}.`
+                            : ` Valid until ${subscriptionHealth.formattedExpiry}${
+                                subscriptionHealth.daysRemaining !== null
+                                  ? ` (${subscriptionHealth.daysRemaining}d left)`
+                                  : ''
+                              }.`}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onRefreshPlan && (
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshPlan()}
+                      className="h-10 px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Refresh Plan</span>
+                    </button>
+                  )}
+                  {onOpenBillingModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenBillingModal}
+                      className="h-10 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <Crown className="w-4 h-4 text-amber-300" />
+                      <span>View Plans / Upgrade (₹799 – ₹2,499)</span>
+                    </button>
+                  )}
                 </div>
               </div>
-              {onOpenBillingModal && (
-                <button
-                  type="button"
-                  onClick={onOpenBillingModal}
-                  className="h-10 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <Crown className="w-4 h-4 text-amber-300" />
-                  <span>View Plans / Upgrade (₹799 – ₹2,499)</span>
-                </button>
-              )}
             </div>
 
             {/* Workspace UI Mode (Quick Shop vs Workshop Pro ERP) */}
