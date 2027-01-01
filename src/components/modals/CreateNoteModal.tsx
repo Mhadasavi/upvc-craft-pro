@@ -152,6 +152,7 @@ export const CreateNoteModal: React.FC<CreateNoteModalProps> = ({
             onClick={onClose}
             type="button"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            aria-label="Close credit or debit note modal"
           >
             <X className="w-4 h-4" />
           </button>

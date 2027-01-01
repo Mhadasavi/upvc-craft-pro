@@ -195,7 +195,7 @@ export interface Customer {
   sezLutNumber?: string;
 }
 
-export type QuotationStatus = 'draft' | 'sent' | 'confirmed' | 'invoiced';
+export type QuotationStatus = 'draft' | 'pending_approval' | 'sent' | 'confirmed' | 'invoiced';
 
 export interface ExtraCharge {
   id: string;
@@ -221,6 +221,27 @@ export interface QuotationSitePhoto {
   url: string;
   caption?: string;
   uploadedAt: string;
+}
+
+export type ProjectTag = 'Urgent' | 'Villa' | 'Builder' | 'Commercial' | 'Repeat';
+
+export const PROJECT_TAGS: ProjectTag[] = [
+  'Urgent',
+  'Villa',
+  'Builder',
+  'Commercial',
+  'Repeat',
+];
+
+export interface QuotationPackageTier {
+  id: string;
+  label: string;
+  description?: string;
+  rateMultiplier?: number;
+  items: QuotationItem[];
+  subtotal?: number;
+  gstAmount?: number;
+  grandTotal?: number;
 }
 
 export interface Quotation {
@@ -250,6 +271,9 @@ export interface Quotation {
   approvedByName?: string;
   customerSignatureUrl?: string;
   sitePhotos?: QuotationSitePhoto[];
+  packageTiers?: QuotationPackageTier[];
+  selectedPackageTierId?: string;
+  tags?: ProjectTag[];
 }
 
 export interface PaymentRecord {
@@ -443,6 +467,7 @@ export interface AuditEvent {
     | 'challan'
     | 'job'
     | 'stock'
+    | 'offcut'
     | 'ticket'
     | 'expense'
     | 'team';
@@ -587,7 +612,7 @@ export type QuotationNumberFormat =
   | 'full-fy'       // QUO-2025-26-1049
   | 'custom';       // User-defined template
 
-export type QuotationPrintTemplate = 'architectural' | 'compact' | 'premium' | 'workshop';
+export type QuotationPrintTemplate = 'architectural' | 'compact' | 'builder_boq' | 'premium' | 'workshop';
 export type InvoicePrintTemplate = 'standard' | 'compact' | 'premium';
 export type DimensionDisplayMode = 'all' | 'in-mm' | 'in' | 'mm' | 'ft';
 
@@ -620,6 +645,8 @@ export interface PrintOptions {
   approvedByName?: string;
   customerSignatureUrl?: string;
   sitePhotos?: QuotationSitePhoto[];
+  packageTiers?: QuotationPackageTier[];
+  selectedPackageTierId?: string;
   subscriptionTier?: SubscriptionTier;
 }
 
@@ -633,6 +660,7 @@ export interface QuotationSettings {
   defaultPaymentTerms: string;
   defaultNotes: string;
   defaultTemplate?: QuotationPrintTemplate;
+  requireApprovalForStaffQuotes?: boolean;
 }
 
 export interface InvoiceSettings {
@@ -663,6 +691,54 @@ export interface ProfileBrandOption {
   name: string;
   series?: string;
   foilColor: ProfileFoilColor;
+  origin?: 'European' | 'Indian' | 'Global';
+}
+
+export type ProfileSeriesCategory =
+  | 'casement'
+  | 'sliding_2track'
+  | 'sliding_2_5track'
+  | 'sliding_3track'
+  | 'villa'
+  | 'lift_slide'
+  | 'bifold';
+
+export interface ProfileSeriesSpec {
+  id: string;
+  category: ProfileSeriesCategory;
+  name: string;
+  depthsMm: number[];
+  depthRangeLabel: string;
+  notes: string;
+}
+
+export type GlassMatrixCategory = 'SGU' | 'DGU' | 'Acoustic Laminated' | 'TGU';
+
+export interface GlassMatrixOption {
+  id: string;
+  label: string;
+  value: string;
+  category: GlassMatrixCategory;
+  thicknessMm: string;
+  rateDeltaPerSqFt: number;
+}
+
+export interface AncillaryCatalogItem {
+  id: string;
+  sku: string;
+  name: string;
+  category:
+    | 'couplers'
+    | 'packers'
+    | 'trims'
+    | 'infill'
+    | 'mesh'
+    | 'wall_panels';
+  unit: string;
+  defaultHsnSac: string;
+  defaultGstRate: number;
+  baseRate: number;
+  description: string;
 }
 
 export interface ProductSettings {
@@ -714,7 +790,7 @@ export interface AdminUserAccount {
   invoiceCount?: number;
 }
 
-export type IndustryType = 'upvc_fenestration' | 'wooden_doors' | 'architectural_gates' | 'interiors_services';
+export type IndustryType = 'upvc_fenestration' | 'aluminium' | 'wooden_doors' | 'architectural_gates' | 'interiors_services';
 
 export interface OrgMemberRecord {
   id: string;
@@ -776,9 +852,29 @@ export interface SiteMeasurementRecord {
   openingLabel: string;
   widthMm: number;
   heightMm: number;
+  quotedWidthMm?: number;
+  quotedHeightMm?: number;
+  siteWidthMm?: number;
+  siteHeightMm?: number;
+  isLocked?: boolean;
+  varianceOverrideNote?: string;
   sillCheck?: string;
   plumbNotes?: string;
   measuredDate: string;
+}
+
+export interface OffcutInventoryItem {
+  id: string;
+  profileBrand: string;
+  profileSeries: string;
+  finish: string;
+  lengthMm: number;
+  quantity: number;
+  sourceJobId?: string;
+  sourceJobNumber?: string;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface FabricationJobCard {
@@ -819,6 +915,7 @@ export interface RawMaterialStockItem {
   standardLengthMm?: number;
   currentQty: number;
   minAlertQty: number;
+  reorderLevel?: number;
   avgUnitCost: number;
   brand?: string;
   colorFoil?: string;
@@ -910,6 +1007,7 @@ export interface CrmLead {
   notes?: string;
   linkedCustomerId?: string;
   linkedQuoteId?: string;
+  tags?: ProjectTag[];
   lastContactedAt?: string;
   createdAt?: string;
 }

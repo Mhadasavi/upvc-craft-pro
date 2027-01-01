@@ -318,6 +318,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
             type="button"
+            aria-label="Close record payment modal"
           >
             <X className="w-5 h-5" />
           </button>

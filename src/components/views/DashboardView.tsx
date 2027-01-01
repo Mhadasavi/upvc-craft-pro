@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus, WorkspaceMode } from '../../types';
+import { BusinessProfile, Customer, Invoice, PaymentRecord, Quotation, QuotationStatus, RawMaterialStockItem, WorkspaceMode } from '../../types';
 import type { NavTab } from '../layout/Sidebar';
 import { computeQuotationTotals, formatINR } from '../../utils/calculations';
+import { getLowStockAlerts } from '../../utils/phase2WorkshopDocs';
 import { getScopedKey } from '../../utils/storage';
 import { CutListModal } from '../modals/CutListModal';
 import { CustomerModal } from '../modals/CustomerModal';
@@ -41,6 +42,7 @@ interface DashboardViewProps {
   quotations: Quotation[];
   customers: Customer[];
   invoices?: Invoice[];
+  stockItems?: RawMaterialStockItem[];
   businessProfile?: BusinessProfile;
   isProfileHydrating?: boolean;
   searchQuery?: string;
@@ -63,6 +65,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   quotations,
   customers,
   invoices = [],
+  stockItems = [],
   businessProfile,
   isProfileHydrating = false,
   searchQuery: externalSearchQuery,
@@ -381,6 +384,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Low-Stock Reorder Alert Banner */}
+      {(() => {
+        const lowAlerts = getLowStockAlerts(stockItems);
+        if (lowAlerts.length === 0) return null;
+        return (
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="font-bold text-amber-950">
+                  Low-Stock Reorder Alert ({lowAlerts.length} {lowAlerts.length === 1 ? 'SKU' : 'SKUs'})
+                </div>
+                <div className="text-[11px] text-amber-900 mt-0.5 truncate">
+                  {lowAlerts
+                    .slice(0, 3)
+                    .map((a) => `${a.item.name} (${a.item.currentQty}/${a.threshold} ${a.item.unit})`)
+                    .join(' • ')}
+                  {lowAlerts.length > 3 ? ` +${lowAlerts.length - 3} more` : ''}
+                </div>
+              </div>
+            </div>
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('workshop')}
+                className="h-8 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>Open Stock &amp; PO</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Quick Shop Mode: 4 Large Touch-Friendly Action Cards */}
       {workspaceMode === 'quick' && (

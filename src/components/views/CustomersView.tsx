@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CrmLead, Customer, CustomerType, Invoice, LEAD_STAGES, LeadStage, Quotation } from '../../types';
+import { CrmLead, Customer, CustomerType, Invoice, LEAD_STAGES, LeadStage, PROJECT_TAGS, ProjectTag, Quotation } from '../../types';
+import { PROJECT_TAG_STYLES } from '../../utils/phase2WorkshopDocs';
 import { CustomerDetailModal } from '../modals/CustomerDetailModal';
 import { formatINR } from '../../utils/calculations';
 import { sanitizePhoneInput, validateIndianMobile } from '../../utils/phoneValidation';
@@ -82,6 +83,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
   // Lead Pipeline state
   const [leadStageFilter, setLeadStageFilter] = useState<'all' | LeadStage>('all');
+  const [leadTagFilter, setLeadTagFilter] = useState<'all' | ProjectTag>('all');
   const [isAddingLead, setIsAddingLead] = useState(false);
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
   const [leadName, setLeadName] = useState('');
@@ -292,6 +294,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const stageCounts = getLeadStageCounts(leads);
   const filteredLeads = leads.filter((lead) => {
     if (leadStageFilter !== 'all' && lead.stage !== leadStageFilter) return false;
+    if (leadTagFilter !== 'all' && !(lead.tags && lead.tags.includes(leadTagFilter))) return false;
     const term = searchTerm.toLowerCase().trim();
     if (!term) return true;
     return (
@@ -579,6 +582,37 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </button>
               ))}
             </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+              <span className="text-[10.5px] font-bold uppercase text-slate-400 mr-1">Tags:</span>
+              <button
+                type="button"
+                onClick={() => setLeadTagFilter('all')}
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border cursor-pointer ${
+                  leadTagFilter === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                All
+              </button>
+              {PROJECT_TAGS.map((tag) => {
+                const active = leadTagFilter === tag;
+                const count = leads.filter((l) => l.tags?.includes(tag)).length;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setLeadTagFilter(active ? 'all' : tag)}
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border cursor-pointer ${
+                      active ? 'ring-2 ring-blue-500 ' + PROJECT_TAG_STYLES[tag] : PROJECT_TAG_STYLES[tag] + ' opacity-80 hover:opacity-100'
+                    }`}
+                  >
+                    {tag}{count > 0 ? ` (${count})` : ''}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {filteredLeads.length === 0 ? (
@@ -607,6 +641,46 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                             <Phone className="w-3 h-3" />
                             <span>{lead.phone}</span>
                           </a>
+                          {(onUpdateLead || (lead.tags && lead.tags.length > 0)) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                              {(lead.tags || []).map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateLead?.({
+                                      ...lead,
+                                      tags: (lead.tags || []).filter((x) => x !== tag),
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.2 rounded-full border text-[9.5px] font-bold cursor-pointer ${PROJECT_TAG_STYLES[tag]}`}
+                                >
+                                  {tag}
+                                </button>
+                              ))}
+                              {onUpdateLead && (
+                                <select
+                                  aria-label={`Add tag to lead ${lead.customerName}`}
+                                  value=""
+                                  onChange={(e) => {
+                                    const val = e.target.value as ProjectTag;
+                                    if (!val) return;
+                                    const cur = lead.tags || [];
+                                    onUpdateLead({
+                                      ...lead,
+                                      tags: cur.includes(val) ? cur : [...cur, val],
+                                    });
+                                  }}
+                                  className="h-4 px-1 rounded border border-dashed border-slate-300 bg-white text-[9.5px] text-slate-500 cursor-pointer"
+                                >
+                                  <option value="">+ Tag</option>
+                                  {PROJECT_TAGS.filter((t) => !(lead.tags || []).includes(t)).map((t) => (
+                                    <option key={t} value={t}>{t}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <select
                           aria-label={`Stage for ${lead.customerName}`}

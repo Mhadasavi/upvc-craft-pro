@@ -6,6 +6,7 @@ import {
   CustomerReceipt,
   DimensionDisplayMode,
   ExtraCharge,
+  FabricationJobCard,
   Invoice,
   InvoicePrintTemplate,
   PrintOptions,
@@ -34,6 +35,31 @@ import { FREE_TIER_PDF_FOOTER_NOTE } from './subscription';
 function renderFreeTierPdfFooterHtml(options?: PrintOptions): string {
   if (options?.subscriptionTier !== 'free') return '';
   return `<div style="margin-top: 12px; padding-top: 6px; border-top: 1px dashed #cbd5e1; text-align: center; font-size: 9px; color: #64748b;">${FREE_TIER_PDF_FOOTER_NOTE}</div>`;
+}
+
+function renderPackageComparisonHtml(options?: PrintOptions): string {
+  const tiers = options?.packageTiers || [];
+  if (tiers.length === 0) return '';
+  const esc = (s: unknown) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  const cols = tiers
+    .map((t) => {
+      const isSelected = options?.selectedPackageTierId === t.id;
+      return `<td style="padding:10px;border:1.5px solid ${isSelected ? '#1d4ed8' : '#cbd5e1'};background:${isSelected ? '#eff6ff' : '#f8fafc'};vertical-align:top;width:${Math.floor(100 / tiers.length)}%;">
+        <div style="font-size:11px;font-weight:800;color:${isSelected ? '#1d4ed8' : '#0f172a'};">${esc(t.label)}${isSelected ? ' ★' : ''}</div>
+        <div style="font-size:9.5px;color:#475569;margin-top:3px;min-height:24px;">${esc(t.description || '')}</div>
+        <div style="margin-top:6px;font-size:9.5px;color:#334155;">Subtotal: <strong style="font-family:monospace;">${formatINR(t.subtotal ?? 0)}</strong><br/>GST: <strong style="font-family:monospace;">${formatINR(t.gstAmount ?? 0)}</strong></div>
+        <div style="margin-top:4px;font-size:13px;font-weight:800;font-family:monospace;color:#047857;">${formatINR(t.grandTotal ?? 0)}</div>
+      </td>`;
+    })
+    .join('');
+  return `<div style="margin-top:14px;page-break-inside:avoid;">
+    <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;color:#1e293b;margin-bottom:5px;">Package Comparison Summary (${tiers.length} Options)</div>
+    <table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px;"><tr>${cols}</tr></table>
+  </div>`;
 }
 
 function formatShopFullAddress(profile: BusinessProfile): string {
@@ -1504,6 +1530,78 @@ export function generateQuotationPrintHtml(
   }
 
   // =========================================================================
+  // 1B. BUILDER / ARCHITECT BOQ SCHEDULE TEMPLATE
+  // =========================================================================
+  if (template === 'builder_boq') {
+    const esc = (s: unknown) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const boqRows = items
+      .map(
+        (it, idx) => `
+        <tr>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:center;font-family:monospace;">${idx + 1}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;">
+            <strong>${esc(it.name)}</strong>${showLocationTags && it.locationTag ? `<br/><span style="font-size:9.5px;color:#475569;">Tag: ${esc(it.locationTag)}</span>` : ''}
+            ${showMaterialSpecs ? `<br/><span style="font-size:9px;color:#64748b;">${esc(it.profileBrand)} (${esc(it.colorFoil)}) • ${esc(it.glassPackage)}</span>` : ''}
+          </td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;font-family:monospace;font-size:10px;">${esc(it.hsnCode || options?.hsnCode || '39252000')}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;font-family:monospace;font-size:10px;">${getItemDimensionDisplays(it, dimMode).primary}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:right;font-family:monospace;">${it.totalAreaSqFt.toFixed(2)}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:center;font-family:monospace;">${it.quantity} ${esc(it.uqc || 'NOS')}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:right;font-family:monospace;">${formatINR(it.ratePerSqFt)}</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:center;font-family:monospace;">${it.gstRate ?? gstRate}%</td>
+          <td style="padding:6px 8px;border-bottom:1px solid #cbd5e1;text-align:right;font-family:monospace;font-weight:700;">${formatINR(it.subtotal + it.gstAmount)}</td>
+        </tr>`
+      )
+      .join('');
+
+    return `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>BOQ Quotation - ${esc(quoteNumber)}</title>
+    <style>@page{size:A4 landscape;margin:10mm;}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a;font-size:10.5px;margin:0;padding:12px;}table{width:100%;border-collapse:collapse;}th{background:#0f172a;color:#fff;text-align:left;padding:7px 8px;font-size:9.5px;text-transform:uppercase;}</style></head>
+    <body>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:10px;">
+        <div>
+          <div style="font-size:17px;font-weight:900;">BUILDER / ARCHITECT BILL OF QUANTITIES (BOQ)</div>
+          <div style="font-size:11.5px;font-weight:700;">${esc(profile.shopName)}</div>
+          <div style="font-size:10px;color:#475569;">${esc(formatShopFullAddress(profile))} • GSTIN: <span style="font-family:monospace;">${esc(profile.gstin)}</span></div>
+        </div>
+        <div style="text-align:right;font-family:monospace;font-size:10.5px;">
+          <div><strong>Quote #:</strong> ${esc(quoteNumber)}</div>
+          <div><strong>Date:</strong> ${esc(date)} • <strong>Valid:</strong> ${esc(validUntil)}</div>
+          <div><strong>Client:</strong> ${esc(customer.companyName || customer.name)}</div>
+          <div><strong>Site:</strong> ${esc(formatCustomerSiteSingleLine(customer))}</div>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:center;">#</th><th>Item &amp; Technical Specification</th><th>HSN</th><th>Opening Size</th>
+            <th style="text-align:right;">Area (Sq.Ft)</th><th style="text-align:center;">Qty</th>
+            <th style="text-align:right;">Rate</th><th style="text-align:center;">GST</th><th style="text-align:right;">Total (Incl. Tax)</th>
+          </tr>
+        </thead>
+        <tbody>${boqRows}</tbody>
+      </table>
+      <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+        <div style="font-size:10px;color:#475569;flex:1;">
+          <strong>Total Area:</strong> ${totalArea.toFixed(2)} Sq.Ft • <strong>Total Units:</strong> ${totalUnits}
+          ${quoteNotes ? `<div style="margin-top:4px;"><strong>Notes:</strong> ${esc(quoteNotes)}</div>` : ''}
+        </div>
+        <div style="min-width:260px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:8px 12px;font-family:monospace;">
+          <div style="display:flex;justify-content:space-between;"><span>Taxable Subtotal:</span><strong>${formatINR(taxableSubtotal)}</strong></div>
+          <div style="display:flex;justify-content:space-between;"><span>Total GST:</span><strong>${formatINR(gst)}</strong></div>
+          <div style="display:flex;justify-content:space-between;"><span>Round Off:</span><strong>${formatRoundOff(roundOff)}</strong></div>
+          <div style="display:flex;justify-content:space-between;border-top:1.5px solid #0f172a;margin-top:4px;padding-top:4px;font-size:13px;color:#047857;"><span>GRAND TOTAL:</span><strong>${formatINR(grandTotal)}</strong></div>
+        </div>
+      </div>
+      ${renderPackageComparisonHtml(options)}
+      ${renderFreeTierPdfFooterHtml(options)}
+    </body></html>`;
+  }
+
+  // =========================================================================
   // 2. COMPACT EXECUTIVE B2B / CONTRACTOR SCHEDULE
   // =========================================================================
   if (template === 'compact') {
@@ -1718,6 +1816,7 @@ export function generateQuotationPrintHtml(
       </div>`
           : ''
       }
+      ${renderPackageComparisonHtml(options)}
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
@@ -1975,6 +2074,7 @@ export function generateQuotationPrintHtml(
       </div>`
           : ''
       }
+      ${renderPackageComparisonHtml(options)}
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
@@ -2248,6 +2348,7 @@ export function generateQuotationPrintHtml(
       </div>`
           : ''
       }
+      ${renderPackageComparisonHtml(options)}
       ${renderFreeTierPdfFooterHtml(options)}
     </body>
     </html>
@@ -2453,3 +2554,133 @@ export function generateReceiptVoucherHtml(
 </body>
 </html>`;
 }
+
+export interface CuttingLabelPrintOptions {
+  layout?: 'a4-grid' | 'thermal';
+  shopName?: string;
+}
+
+/**
+ * Generates printable A4 Sticker Grid (3 columns) or 100×50mm Thermal Label Roll HTML
+ * for profile cut pieces: Job #, Customer Name, Window Tag, Profile Section,
+ * Cut Length (mm), Miter Angles (45°/45° or 90°/90°), and Finish.
+ */
+export function generateCuttingLabelsPrintHtml(
+  labels: Array<{
+    jobNumber: string;
+    customerName: string;
+    windowTag: string;
+    profileSection: string;
+    cutPiece: string;
+    cutLengthMm: number;
+    miterAngles: string;
+    finish: string;
+    reinforcementLengthMm?: number;
+  }>,
+  profile?: Partial<BusinessProfile>,
+  options: CuttingLabelPrintOptions = {}
+): string {
+  const layout = options.layout === 'thermal' ? 'thermal' : 'a4-grid';
+  const shopName = (options.shopName || profile?.shopName || '').trim();
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const safeLabels = Array.isArray(labels) ? labels : [];
+  const cardsHtml = safeLabels
+    .map(
+      (lb, idx) => `
+      <div class="sticker">
+        <div class="sticker-top">
+          <span class="job-no">${esc(lb.jobNumber)}</span>
+          <span class="tag-pill">${esc(lb.windowTag)}</span>
+        </div>
+        <div class="customer">${esc(lb.customerName)}${shopName ? ` • ${esc(shopName)}` : ''}</div>
+        <div class="profile">${esc(lb.profileSection)}</div>
+        <div class="piece">${esc(lb.cutPiece)}</div>
+        <div class="sticker-bottom">
+          <div class="cut-len">${Math.round(lb.cutLengthMm)} <span class="unit">mm</span></div>
+          <div class="meta">
+            <div><strong>Cut:</strong> ${esc(lb.miterAngles)}</div>
+            <div><strong>Finish:</strong> ${esc(lb.finish)}</div>
+            ${lb.reinforcementLengthMm ? `<div><strong>GI:</strong> ${Math.round(lb.reinforcementLengthMm)} mm</div>` : ''}
+          </div>
+        </div>
+        <div class="seq">#${idx + 1} / ${safeLabels.length}</div>
+      </div>`
+    )
+    .join('\n');
+
+  const isThermal = layout === 'thermal';
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Cutting Labels (${isThermal ? 'Thermal 100x50mm' : 'A4 Grid'})</title>
+  <style>
+    @page {
+      size: ${isThermal ? '100mm 50mm' : 'A4 portrait'};
+      margin: ${isThermal ? '1.5mm' : '7mm'};
+    }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #0f172a;
+      margin: 0;
+      padding: ${isThermal ? '0' : '4mm'};
+      background: #fff;
+    }
+    .grid {
+      ${
+        isThermal
+          ? 'display: block;'
+          : 'display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.5mm;'
+      }
+    }
+    .sticker {
+      border: 1.5px solid #0f172a;
+      border-radius: 4px;
+      padding: ${isThermal ? '2.5mm 3mm' : '2.5mm'};
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      ${isThermal ? 'width: 96mm; height: 46mm; page-break-after: always; margin: 0 auto;' : 'min-height: 36mm;'}
+    }
+    .sticker:last-child { page-break-after: auto; }
+    .sticker-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; }
+    .job-no { font-family: monospace; font-size: ${isThermal ? '10pt' : '8.5pt'}; font-weight: 800; color: #1d4ed8; }
+    .tag-pill { background: #0f172a; color: #fff; font-size: ${isThermal ? '8.5pt' : '7pt'}; font-weight: 800; padding: 1px 5px; border-radius: 3px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .customer { font-size: ${isThermal ? '8pt' : '6.8pt'}; color: #334155; font-weight: 600; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .profile { font-size: ${isThermal ? '9pt' : '7.5pt'}; font-weight: 800; color: #0f172a; margin-top: 2px; line-height: 1.15; }
+    .piece { font-size: ${isThermal ? '7.5pt' : '6.5pt'}; color: #475569; margin-top: 1px; }
+    .sticker-bottom { display: flex; justify-content: space-between; align-items: flex-end; gap: 6px; margin-top: 4px; border-top: 1px dashed #94a3b8; padding-top: 3px; }
+    .cut-len { font-family: monospace; font-size: ${isThermal ? '18pt' : '13pt'}; font-weight: 900; line-height: 1; color: #0f172a; }
+    .cut-len .unit { font-size: ${isThermal ? '9pt' : '7.5pt'}; font-weight: 700; color: #475569; }
+    .meta { font-size: ${isThermal ? '7.5pt' : '6.5pt'}; text-align: right; line-height: 1.25; }
+    .seq { position: absolute; bottom: 1.5mm; right: 2mm; font-size: 6pt; color: #94a3b8; font-family: monospace; display: ${isThermal ? 'block' : 'none'}; }
+    @media print {
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  ${
+    !isThermal
+      ? `<div class="no-print" style="margin-bottom:8px;font-size:11px;color:#475569;"><strong>Cutting Labels A4 Grid</strong> — ${safeLabels.length} sticker(s) ready to print.</div>`
+      : ''
+  }
+  <div class="grid">
+    ${cardsHtml || '<div style="padding:12px;font-size:12px;color:#64748b;">No cut-piece labels generated.</div>'}
+  </div>
+</body>
+</html>`;
+}
+
+export type { FabricationJobCard };

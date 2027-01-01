@@ -1,11 +1,14 @@
 import {
+  AncillaryCatalogItem,
   AppSettings,
   BusinessProfile,
   CrmLead,
   Customer,
+  GlassMatrixOption,
   Invoice,
   ProductTypologyMeta,
   ProfileBrandOption,
+  ProfileSeriesSpec,
   Quotation,
   QuotationItem,
   RateSheetItem,
@@ -636,11 +639,78 @@ export const INITIAL_RATE_SHEET: RateSheetItem[] = [
 ];
 
 export const DEFAULT_PROFILE_BRANDS: ProfileBrandOption[] = [
-  { id: 'brand-kommerling', name: 'Kommerling White (High Gloss)', series: '60mm High Gloss', foilColor: 'white' },
-  { id: 'brand-deceuninck', name: 'Deceuninck White (Class A)', series: 'Class A DIN EN', foilColor: 'white' },
-  { id: 'brand-golden-oak', name: 'Royal Golden Oak Wooden Foil', series: '60mm Laminated Foil', foilColor: 'wooden' },
-  { id: 'brand-anthracite', name: 'Anthracite Matt Grey (RAL 7016)', series: '60mm Laminated Foil', foilColor: 'grey' },
-  { id: 'brand-simta', name: 'Simta Eco Series White', series: '58mm Eco Series', foilColor: 'white' },
+  // Preserved legacy IDs for backward compatibility with existing workspaces
+  { id: 'brand-kommerling', name: 'Kommerling White (High Gloss)', series: '60mm / 70mm System', foilColor: 'white', origin: 'European' },
+  { id: 'brand-deceuninck', name: 'Deceuninck White (Class A)', series: 'Class A DIN EN 12608', foilColor: 'white', origin: 'European' },
+  { id: 'brand-golden-oak', name: 'Royal Golden Oak Wooden Foil', series: '60mm Laminated Foil', foilColor: 'wooden', origin: 'Global' },
+  { id: 'brand-anthracite', name: 'Anthracite Matt Grey (RAL 7016)', series: '60mm Laminated Foil', foilColor: 'grey', origin: 'European' },
+  { id: 'brand-simta', name: 'SIMTA Astrix', series: '58mm / 60mm / 88mm Series', foilColor: 'white', origin: 'Indian' },
+  // Indian & European Master Fenestration Profile Brands
+  { id: 'brand-rehau', name: 'REHAU', series: 'Euro-Design 60 / 70 / S920', foilColor: 'white', origin: 'European' },
+  { id: 'brand-veka', name: 'VEKA', series: 'Softline 70 / 82 / 112mm', foilColor: 'white', origin: 'European' },
+  { id: 'brand-aluplast', name: 'aluplast', series: 'IDEAL 4000 / 7000 / HST', foilColor: 'white', origin: 'European' },
+  { id: 'brand-fenesta', name: 'Fenesta', series: 'Super Luxury / Villa Series', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-prominance', name: 'Prominance', series: '60mm Casement / 88mm 2.5T', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-aparna-venster', name: 'Aparna Venster', series: '60mm / 92mm Lead-Free', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-encraft', name: 'Encraft', series: 'EC60 / ES62 / ES98', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-durakraft', name: 'Durakraft', series: '60mm Tropical Grade', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-weatherseal', name: 'Weatherseal', series: '60mm / 80mm Acoustic', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-ncl-wintech', name: 'NCL Wintech', series: 'W60 / W80 / W112 Villa', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-sudhakar', name: 'Sudhakar', series: '60mm / 80mm Eco & Pro', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-geplast', name: 'Geplast', series: '60mm / 92mm Multi-Chamber', foilColor: 'white', origin: 'Indian' },
+  { id: 'brand-lesso', name: 'Lesso', series: '60mm / 80mm / 108mm', foilColor: 'white', origin: 'Global' },
+  { id: 'brand-baydee', name: 'Baydee', series: '60mm / 70mm / 110mm', foilColor: 'white', origin: 'Global' },
+];
+
+export const PROFILE_SERIES_CATALOG: ProfileSeriesSpec[] = [
+  { id: 'ser-casement', category: 'casement', name: 'Casement Series', depthsMm: [50, 60, 62, 65, 70, 80], depthRangeLabel: '50 / 60 / 62 / 65 / 70 / 80+ mm', notes: 'Side-hung, top-hung, tilt-and-turn & French door systems' },
+  { id: 'ser-sliding-2t', category: 'sliding_2track', name: 'Sliding 2-Track', depthsMm: [60, 62, 66, 70, 80], depthRangeLabel: '60–80 mm', notes: 'Standard 2-sash glazed sliding window/door frame' },
+  { id: 'ser-sliding-2-5t', category: 'sliding_2_5track', name: 'Sliding 2.5-Track', depthsMm: [75, 80, 88, 92], depthRangeLabel: '75–92 mm', notes: 'Compact 2-glass + dedicated mesh rail frame' },
+  { id: 'ser-sliding-3t', category: 'sliding_3track', name: 'Sliding 3-Track', depthsMm: [90, 96, 104, 112, 116], depthRangeLabel: '90–116 mm', notes: 'Heavy triple-track frame with full SS304 mesh sash' },
+  { id: 'ser-villa', category: 'villa', name: 'Villa Window (Grill + Mesh)', depthsMm: [100, 105, 112], depthRangeLabel: '100–112 mm', notes: 'Integrated MS/SS safety grill track with twin glazed + mesh sashes' },
+  { id: 'ser-lift-slide', category: 'lift_slide', name: 'Lift & Slide', depthsMm: [140, 150, 160, 170], depthRangeLabel: '140–170 mm', notes: 'Wide-span panoramic doors up to 300kg/sash' },
+  { id: 'ser-bifold', category: 'bifold', name: 'Slide & Fold / Bi-Fold', depthsMm: [70, 74, 78, 80], depthRangeLabel: '70–80 mm', notes: 'Multi-leaf accordion stacking patio system' },
+];
+
+export const GLASS_MATRIX_CATALOG: GlassMatrixOption[] = [
+  // Preserved legacy strings first
+  { id: 'gl-sgu-5-clear-t', label: '5mm Clear Float (Toughened Safety)', value: '5mm Clear Float (Toughened)', category: 'SGU', thicknessMm: '5mm', rateDeltaPerSqFt: 0 },
+  { id: 'gl-sgu-4-clear', label: '4mm Clear Annealed Float (SGU)', value: '4mm Clear Float (SGU)', category: 'SGU', thicknessMm: '4mm', rateDeltaPerSqFt: -15 },
+  { id: 'gl-sgu-6-clear-t', label: '6mm Clear Toughened (SGU)', value: '6mm Clear Toughened (SGU)', category: 'SGU', thicknessMm: '6mm', rateDeltaPerSqFt: 25 },
+  { id: 'gl-sgu-8-clear-t', label: '8mm Heavy Toughened Clear Glass', value: '8mm Toughened Clear Glass', category: 'SGU', thicknessMm: '8mm', rateDeltaPerSqFt: 55 },
+  { id: 'gl-sgu-10-clear-t', label: '10mm Clear Toughened (SGU)', value: '10mm Clear Toughened (SGU)', category: 'SGU', thicknessMm: '10mm', rateDeltaPerSqFt: 85 },
+  { id: 'gl-sgu-12-clear-t', label: '12mm Clear Toughened (SGU)', value: '12mm Clear Toughened (SGU)', category: 'SGU', thicknessMm: '12mm', rateDeltaPerSqFt: 120 },
+  { id: 'gl-sgu-5-frosted', label: '5mm Frosted / Pinhead Obscure Glass', value: '5mm Frosted / Pinhead Glass', category: 'SGU', thicknessMm: '5mm', rateDeltaPerSqFt: 18 },
+  { id: 'gl-sgu-5-fluted', label: '5mm Fluted / Reeded Glass (SGU)', value: '5mm Fluted / Reeded Glass', category: 'SGU', thicknessMm: '5mm', rateDeltaPerSqFt: 45 },
+  { id: 'gl-sgu-6-tinted', label: '6mm Tinted Glass (Reflective Grey)', value: '6mm Tinted Glass (Reflective Grey)', category: 'SGU', thicknessMm: '6mm', rateDeltaPerSqFt: 40 },
+  { id: 'gl-sgu-6-reflective', label: '6mm Solar Control Reflective (SGU)', value: '6mm Solar Reflective Glass (SGU)', category: 'SGU', thicknessMm: '6mm', rateDeltaPerSqFt: 55 },
+  { id: 'gl-sgu-6-lowe', label: '6mm Low-E Coated Toughened (SGU)', value: '6mm Low-E Toughened (SGU)', category: 'SGU', thicknessMm: '6mm', rateDeltaPerSqFt: 95 },
+  // DGU
+  { id: 'gl-dgu-5-12-5', label: 'Double Glazed (5+12A+5) DGU 22mm', value: 'Double Glazed (5+12A+5) DGU 22mm', category: 'DGU', thicknessMm: '22mm', rateDeltaPerSqFt: 145 },
+  { id: 'gl-dgu-6-12-6', label: 'Double Glazed (6+12A+6) DGU 24mm', value: 'Double Glazed (6-12A-6) DGU 24mm', category: 'DGU', thicknessMm: '24mm', rateDeltaPerSqFt: 185 },
+  { id: 'gl-dgu-6-16-6-argon', label: 'Double Glazed Argon (6-16A-6) DGU 28mm', value: 'Double Glazed (6-16A-6 Argon) DGU 28mm', category: 'DGU', thicknessMm: '28mm', rateDeltaPerSqFt: 235 },
+  // Acoustic Laminated
+  { id: 'gl-lam-33-1', label: 'Acoustic Laminated 33.1 (6.38mm PVB)', value: 'Acoustic Laminated 33.1 PVB', category: 'Acoustic Laminated', thicknessMm: '6.38mm', rateDeltaPerSqFt: 135 },
+  { id: 'gl-lam-44-1', label: 'Acoustic Laminated 44.1 (8.38mm PVB)', value: 'Acoustic Laminated 44.1 PVB', category: 'Acoustic Laminated', thicknessMm: '8.38mm', rateDeltaPerSqFt: 175 },
+  { id: 'gl-lam-44-2', label: 'Acoustic Laminated 44.2 (8.76mm PVB)', value: 'Acoustic Laminated 44.2 PVB', category: 'Acoustic Laminated', thicknessMm: '8.76mm', rateDeltaPerSqFt: 195 },
+  { id: 'gl-lam-66-2-sgp', label: 'Structural Laminated 66.2 (13.52mm SGP)', value: 'Structural Laminated 66.2 SGP', category: 'Acoustic Laminated', thicknessMm: '13.52mm', rateDeltaPerSqFt: 320 },
+  // TGU
+  { id: 'gl-tgu-5-10-5-10-5', label: 'Triple Glazed (5-10A-5-10A-5) TGU 35mm', value: 'Triple Glazed (5-10A-5-10A-5) TGU', category: 'TGU', thicknessMm: '35mm', rateDeltaPerSqFt: 310 },
+];
+
+export const ANCILLARY_ITEMS_CATALOG: AncillaryCatalogItem[] = [
+  { id: 'anc-h-coupler', sku: 'ANC-CPL-H', name: 'uPVC H-Coupler (Straight Connector)', category: 'couplers', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 120, description: 'Heavy GI-reinforced straight mullion/frame coupler' },
+  { id: 'anc-bay-90', sku: 'ANC-CPL-90', name: '90° Corner / Bay Coupler Pole', category: 'couplers', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 240, description: 'Structural 90-degree corner bay pole with steel core' },
+  { id: 'anc-bay-135', sku: 'ANC-CPL-135', name: '135° Bay Window Coupler Pole', category: 'couplers', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 265, description: 'Faceted bay window structural connector' },
+  { id: 'anc-packer-20', sku: 'ANC-PKR-20', name: 'Frame Packer / Add-on Extension (20mm)', category: 'packers', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 65, description: '20mm jamb extension for plaster/tile clearance' },
+  { id: 'anc-packer-40', sku: 'ANC-PKR-40', name: 'Frame Packer / Add-on Extension (40mm)', category: 'packers', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 110, description: '40mm wide extension for heavy architrave / ceiling clearance' },
+  { id: 'anc-sill-drip', sku: 'ANC-TRM-SILL', name: 'External Sill Drip-Nose Flashing', category: 'trims', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 85, description: 'Monsoon rainwater deflection sill profile' },
+  { id: 'anc-architrave', sku: 'ANC-TRM-ARC', name: 'uPVC Architrave / Finishing Trim', category: 'trims', unit: 'RFT', defaultHsnSac: '39162090', defaultGstRate: 18, baseRate: 55, description: 'Perimeter gap-covering trim molding' },
+  { id: 'anc-tg-infill', sku: 'ANC-INF-TG', name: 'T&G uPVC Infill / Sandwich Board', category: 'infill', unit: 'SQF', defaultHsnSac: '39259090', defaultGstRate: 18, baseRate: 185, description: 'Tongue & groove opaque bottom door/partition infill' },
+  { id: 'anc-pleated-mesh', sku: 'ANC-MSH-PLT', name: 'Pleated Retractable Mosquito Mesh', category: 'mesh', unit: 'SQF', defaultHsnSac: '76169990', defaultGstRate: 18, baseRate: 195, description: 'Low-track pleated fiberglass insect screen system' },
+  { id: 'anc-roller-mesh', sku: 'ANC-MSH-RLR', name: 'Spring Roller Mosquito Mesh', category: 'mesh', unit: 'SQF', defaultHsnSac: '76169990', defaultGstRate: 18, baseRate: 165, description: 'Top cassette pull-down insect mesh screen' },
+  { id: 'anc-velcro-mesh', sku: 'ANC-MSH-VLC', name: 'Removable Velcro Insect Mesh', category: 'mesh', unit: 'SQF', defaultHsnSac: '39269099', defaultGstRate: 18, baseRate: 75, description: 'Economic magnetic/velcro screen for casement windows' },
+  { id: 'anc-fluted-panel', sku: 'ANC-PNL-FLT', name: 'uPVC Fluted Louver / Wall Panel', category: 'wall_panels', unit: 'SQF', defaultHsnSac: '39259090', defaultGstRate: 18, baseRate: 145, description: 'Waterproof termite-proof interior fluted wall cladding' },
 ];
 
 export const INITIAL_APP_SETTINGS: AppSettings = {

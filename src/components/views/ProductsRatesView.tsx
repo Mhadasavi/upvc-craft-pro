@@ -10,7 +10,12 @@ import {
   RateSheetItemType,
   TaxCategory,
 } from '../../types';
-import { DEFAULT_PROFILE_BRANDS, INITIAL_RATE_SHEET } from '../../data/initialData';
+import {
+  ANCILLARY_ITEMS_CATALOG,
+  DEFAULT_PROFILE_BRANDS,
+  INITIAL_RATE_SHEET,
+} from '../../data/initialData';
+import { ALUMINIUM_FINISHES } from '../../modules/aluminium';
 import { buildIndustryRatePresets, hydrateRateSheetCatalog } from '../../utils/calculations';
 import { canViewCostAndMargins } from '../../core/tenancy';
 import { COMMON_HSN_CODES } from '../../utils/gstLookup';
@@ -46,7 +51,7 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [isOcrOpen, setIsOcrOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'all' | ProductCategory>('all');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | 'ancillaries' | ProductCategory>('all');
   const [showAddCatalogItem, setShowAddCatalogItem] = useState(false);
 
   useRegisterBackDismiss(isOcrOpen, () => setIsOcrOpen(false));
@@ -180,16 +185,28 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
     setTimeout(() => setSavedSuccess(false), 2500);
   };
 
-  const categories: { id: 'all' | ProductCategory; label: string }[] = [
+  const isAncillaryRateItem = (item: RateSheetItem): boolean =>
+    Boolean(item.sku?.startsWith('ANC-')) ||
+    ANCILLARY_ITEMS_CATALOG.some((anc) => anc.id === item.typologyId);
+
+  const ancillaryCount = rates.filter(isAncillaryRateItem).length;
+
+  const categories: { id: 'all' | 'ancillaries' | ProductCategory; label: string }[] = [
     { id: 'all', label: t('rates.catAll') },
     { id: 'windows', label: t('rates.catWindows') },
     { id: 'doors', label: t('rates.catDoors') },
     { id: 'ventilators', label: t('rates.catVentilators') },
     { id: 'custom', label: t('rates.catCustom') },
+    { id: 'ancillaries', label: 'Ancillaries' },
   ];
 
   const filteredRates = rates.filter((item) => {
-    const matchesCategory = selectedCategory === 'all' || item.category === selectedCategory;
+    const matchesCategory =
+      selectedCategory === 'all'
+        ? true
+        : selectedCategory === 'ancillaries'
+        ? isAncillaryRateItem(item)
+        : item.category === selectedCategory;
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -219,9 +236,64 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
           <p className="text-xs text-slate-500 font-medium mt-0.5">
             {t('rates.subtitlePrefix')} {rates.length} {t('rates.subtitleSuffix')}
           </p>
+          {industryType === 'aluminium' && showCostRates && (
+            <div className="mt-2 flex flex-wrap gap-1.5 text-[10.5px]">
+              {ALUMINIUM_FINISHES.map((fin) => (
+                <span
+                  key={fin.id}
+                  className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-mono font-semibold"
+                >
+                  {fin.name}: ×{fin.areaRateMultiplier} • ₹{fin.weightRatePerKg}/kg
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {industryType === 'upvc_fenestration' && (
+            <button
+              onClick={() => {
+                const ancillaryRates: RateSheetItem[] = ANCILLARY_ITEMS_CATALOG.map((anc) => ({
+                  id: `anc-rate-${anc.id}`,
+                  typologyId: anc.id,
+                  sku: anc.sku,
+                  name: anc.name,
+                  baseRatePerSqFt: anc.baseRate,
+                  category: 'custom',
+                  itemType: 'raw_material',
+                  uqc: anc.unit,
+                  defaultHsnSac: anc.defaultHsnSac,
+                  defaultGstRate: anc.defaultGstRate,
+                  defaultTaxCategory: 'taxable',
+                  defaultPricingMode: 'fixed_unit',
+                  isCustom: true,
+                }));
+                const merged = hydrateRateSheetCatalog(rates, ancillaryRates);
+                setRates(merged);
+                onUpdateRateSheet(merged);
+                setSelectedCategory('ancillaries');
+                setSearchQuery('');
+                setSavedSuccess(true);
+                setTimeout(() => setSavedSuccess(false), 2500);
+                setTimeout(() => {
+                  document.getElementById('rates-catalog-filter')?.scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start',
+                  });
+                }, 50);
+              }}
+              className="h-10 px-3.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 font-bold text-xs flex items-center gap-1.5 hover:bg-teal-100 transition-colors cursor-pointer"
+              type="button"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>
+                {ancillaryCount >= ANCILLARY_ITEMS_CATALOG.length
+                  ? `View Ancillaries (${ancillaryCount})`
+                  : 'Load Ancillaries'}
+              </span>
+            </button>
+          )}
           {industryType !== 'upvc_fenestration' && (
             <button
               onClick={() => {
@@ -519,9 +591,32 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
               </p>
             </div>
           </div>
-          <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-            {activeBrands.length} Active Brands
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onUpdateProfileBrands &&
+              DEFAULT_PROFILE_BRANDS.some(
+                (seed) => !activeBrands.some((b) => b.name.toLowerCase() === seed.name.toLowerCase())
+              ) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const missing = DEFAULT_PROFILE_BRANDS.filter(
+                      (seed) => !activeBrands.some((b) => b.name.toLowerCase() === seed.name.toLowerCase())
+                    );
+                    if (missing.length > 0) {
+                      onUpdateProfileBrands([...activeBrands, ...missing]);
+                      setSavedSuccess(true);
+                      setTimeout(() => setSavedSuccess(false), 2500);
+                    }
+                  }}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors cursor-pointer"
+                >
+                  + Load Master Brands ({DEFAULT_PROFILE_BRANDS.length})
+                </button>
+              )}
+            <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+              {activeBrands.length} Active Brands
+            </span>
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -613,12 +708,16 @@ export const ProductsRatesView: React.FC<ProductsRatesViewProps> = ({
       </div>
 
       {/* Search and Category Filter Tabs */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div id="rates-catalog-filter" className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         {/* Category Pills */}
         <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
           {categories.map((cat) => {
             const count =
-              cat.id === 'all' ? rates.length : rates.filter((r) => r.category === cat.id).length;
+              cat.id === 'all'
+                ? rates.length
+                : cat.id === 'ancillaries'
+                ? ancillaryCount
+                : rates.filter((r) => r.category === cat.id).length;
             const isSelected = selectedCategory === cat.id;
             return (
               <button

@@ -115,7 +115,7 @@ interface SettingsViewProps {
   auditLogs?: AuditEvent[];
   onUpdateProfile: (p: BusinessProfile) => void;
   onUpdateAppSettings: (s: AppSettings) => void;
-  onRestoreBackup?: (jsonText: string) => { success: boolean; error?: string };
+  onRestoreBackup?: (jsonText: string, mode?: 'replace' | 'merge') => { success: boolean; error?: string };
   initialTab?: SettingsTab;
   theme?: ThemeMode;
   onSelectTheme?: (t: ThemeMode) => void;
@@ -258,6 +258,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
   const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
@@ -268,10 +269,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reader.onload = (ev) => {
       const content = String(ev.target?.result || '');
       if (onRestoreBackup) {
-        const res = onRestoreBackup(content);
+        const res = onRestoreBackup(content, restoreMode);
         setRestoreFeedback(
           res.success
-            ? 'Backup restored successfully!'
+            ? `Backup restored (${restoreMode} mode) successfully!`
             : res.error || 'Could not restore backup file.'
         );
       }
@@ -959,10 +960,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       <option value="architectural">📐 Architectural CAD Specification (Vector Elevations &amp; Dimensions)</option>
                       <option value="compact">📋 Executive B2B Schedule (Dense Table for Contractors &amp; BOQs)</option>
+                      <option value="builder_boq">📐 Builder / Architect BOQ Schedule (Landscape HSN/UQC/GST Table)</option>
                       <option value="premium">✨ Luxury Client Proposal (Navy &amp; Gold Presentation with Badges)</option>
                       <option value="workshop">🔨 Workshop Fabrication &amp; Site Slip (Cutting Specs &amp; Zero Pricing)</option>
                     </select>
                   </div>
+
+                  {/* Maker-Checker Approval Toggle */}
+                  <label className="sm:col-span-2 flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settingsData.quotation.requireApprovalForStaffQuotes)}
+                      onChange={(e) =>
+                        handleQuotationSettingChange('requireApprovalForStaffQuotes', e.target.checked)
+                      }
+                      className="mt-0.5 w-4 h-4 rounded accent-amber-600"
+                    />
+                    <div className="text-xs">
+                      <div className="font-bold text-amber-950">
+                        Maker-Checker: Require Owner/Admin approval before staff can share/send quotations
+                      </div>
+                      <div className="text-[11px] text-amber-800 mt-0.5">
+                        When enabled, quotations saved by staff enter Pending Approval status and cannot be shared via WhatsApp or Client Portal until an Owner or Admin clicks Approve Quote.
+                      </div>
+                    </div>
+                  </label>
                 </div>
               </div>
 
@@ -1070,14 +1092,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>Export Backup (JSON)</span>
                   </button>
                   {onRestoreBackup && (
-                    <button
-                      type="button"
-                      onClick={() => restoreInputRef.current?.click()}
-                      className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Restore Backup (JSON)</span>
-                    </button>
+                    <>
+                      <select
+                        aria-label="Backup restore mode"
+                        value={restoreMode}
+                        onChange={(e) => setRestoreMode(e.target.value as 'merge' | 'replace')}
+                        className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold"
+                      >
+                        <option value="merge">Merge (Safe)</option>
+                        <option value="replace">Replace All</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => restoreInputRef.current?.click()}
+                        className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Restore Backup (JSON)</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -2077,14 +2110,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <span>Export Backup (JSON)</span>
                   </button>
                   {onRestoreBackup && (
-                    <button
-                      type="button"
-                      onClick={() => restoreInputRef.current?.click()}
-                      className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Restore Backup (JSON)</span>
-                    </button>
+                    <>
+                      <select
+                        aria-label="Backup restore mode"
+                        value={restoreMode}
+                        onChange={(e) => setRestoreMode(e.target.value as 'merge' | 'replace')}
+                        className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold"
+                      >
+                        <option value="merge">Merge (Safe)</option>
+                        <option value="replace">Replace All</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => restoreInputRef.current?.click()}
+                        className="h-8 px-3 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Restore Backup (JSON)</span>
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -2813,7 +2857,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     }}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900"
                   >
-                    <option value="upvc_fenestration">uPVC &amp; Aluminium Fenestration (CAD + 6m Cut-Lists)</option>
+                    <option value="upvc_fenestration">uPVC Fenestration (CAD + 6m Cut-Lists)</option>
+                    <option value="aluminium">Aluminium Windows &amp; Doors (Powder Coated / Anodised / Wood-Grain)</option>
                     <option value="wooden_doors">Wooden Doors &amp; Frames</option>
                     <option value="architectural_gates">Architectural Gates, Railings &amp; Metal Fabrication</option>
                     <option value="interiors_services">Interior Design &amp; Site Contracting</option>

@@ -20,6 +20,7 @@ export const STORAGE_KEYS = {
   JOBS: 'upvc_craft_jobs',
   STOCK: 'upvc_craft_stock',
   STOCK_MOVEMENTS: 'upvc_craft_stock_movements',
+  OFFCUTS: 'upvc_craft_offcuts',
   TICKETS: 'upvc_craft_tickets',
   EXPENSES: 'upvc_craft_expenses',
   BANK_TXNS: 'upvc_craft_bank_txns',
@@ -110,48 +111,103 @@ export function removeFromStorage(key: string): void {
   }
 }
 
+export const BACKUP_SCHEMA_VERSION = 2;
+
+export interface PortableBackupEnvelope {
+  schemaVersion: number;
+  app: 'upvc-craft-pro';
+  exportedAt: string;
+  collections: Record<string, any>;
+}
+
 /**
- * Exports complete application database for active user as a JSON string for backups
+ * Exports complete application database for active user as a versioned JSON backup string.
  */
 export function exportDatabaseBackup(userId?: string | null): string {
-  const backup: Record<string, any> = {};
+  const collections: Record<string, any> = {};
   Object.values(STORAGE_KEYS).forEach((k) => {
     try {
       const scoped = getScopedKey(k, userId);
       const item = localStorage.getItem(scoped);
       if (item) {
         const parsed = JSON.parse(item);
-        backup[k] = k === STORAGE_KEYS.SETTINGS ? sanitizeAppSettingsForStorage(parsed) : parsed;
+        collections[k] = k === STORAGE_KEYS.SETTINGS ? sanitizeAppSettingsForStorage(parsed) : parsed;
       }
     } catch {}
   });
-  return JSON.stringify(backup, null, 2);
+  const envelope: PortableBackupEnvelope = {
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    app: 'upvc-craft-pro',
+    exportedAt: new Date().toISOString(),
+    collections,
+  };
+  return JSON.stringify(envelope, null, 2);
 }
 
 /**
- * Restores a JSON database backup into the active user's localStorage keys.
+ * Validates and restores a JSON database backup (supports both v2 versioned envelope
+ * and legacy v1 flat objects). In `merge` mode, array collections merge by `id` without
+ * wiping existing records.
  */
 export function restoreDatabaseBackup(
   jsonText: string,
-  userId?: string | null
-): { success: boolean; restoredKeys: string[]; error?: string } {
+  userId?: string | null,
+  options?: { mode?: 'replace' | 'merge' }
+): { success: boolean; restoredKeys: string[]; schemaVersion?: number; error?: string } {
   try {
     const parsed = JSON.parse(jsonText);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { success: false, restoredKeys: [], error: 'Invalid backup file format (expected JSON object).' };
     }
+
+    const isV2 =
+      parsed.app === 'upvc-craft-pro' &&
+      typeof parsed.schemaVersion === 'number' &&
+      parsed.collections &&
+      typeof parsed.collections === 'object' &&
+      !Array.isArray(parsed.collections);
+
+    const schemaVersion = isV2 ? parsed.schemaVersion : 1;
+    const sourceCollections: Record<string, any> = isV2 ? parsed.collections : parsed;
+    const mode = options?.mode || 'replace';
+
     const validKeys = new Set<string>(Object.values(STORAGE_KEYS));
     const restoredKeys: string[] = [];
-    Object.entries(parsed).forEach(([k, val]) => {
-      if (validKeys.has(k) && val !== undefined) {
-        localStorage.setItem(getScopedKey(k, userId), JSON.stringify(val));
-        restoredKeys.push(k);
+
+    Object.entries(sourceCollections).forEach(([k, val]) => {
+      if (!validKeys.has(k) || val === undefined) return;
+      const scoped = getScopedKey(k, userId);
+      const safeVal = k === STORAGE_KEYS.SETTINGS ? sanitizeAppSettingsForStorage(val) : val;
+
+      if (mode === 'merge' && Array.isArray(safeVal)) {
+        const existingRaw = localStorage.getItem(scoped);
+        let existingArr: any[] = [];
+        try {
+          const parsedExisting = existingRaw ? JSON.parse(existingRaw) : [];
+          if (Array.isArray(parsedExisting)) existingArr = parsedExisting;
+        } catch {}
+
+        const byId = new Map<string, any>();
+        const unkeyed: any[] = [];
+        existingArr.forEach((item) => {
+          if (item && typeof item === 'object' && item.id) byId.set(String(item.id), item);
+          else unkeyed.push(item);
+        });
+        safeVal.forEach((item) => {
+          if (item && typeof item === 'object' && item.id) byId.set(String(item.id), item);
+          else unkeyed.push(item);
+        });
+        localStorage.setItem(scoped, JSON.stringify([...byId.values(), ...unkeyed]));
+      } else {
+        localStorage.setItem(scoped, JSON.stringify(safeVal));
       }
+      restoredKeys.push(k);
     });
+
     if (restoredKeys.length === 0) {
       return { success: false, restoredKeys: [], error: 'Backup JSON did not contain recognizable app collections.' };
     }
-    return { success: true, restoredKeys };
+    return { success: true, restoredKeys, schemaVersion };
   } catch {
     return { success: false, restoredKeys: [], error: 'The selected file is not a valid backup file.' };
   }

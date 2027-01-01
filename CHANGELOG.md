@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [2027-01-01]
+
+### Added — Phases 1–4 Competitor Consolidation (Catalog, Aluminium, Workshop Nesting, Multi-Format Exports, Voice AI & Governance)
+- **Phase 1 — Master Indian Catalog, Aluminium Support & Workshop Savings**:
+  - Expanded [`initialData.ts`](src/data/initialData.ts) & [`src/modules/upvc/index.ts`](src/modules/upvc/index.ts) with 17 Indian/European profile brands (REHAU, VEKA, aluplast, Deceuninck, Kommerling, Fenesta, Prominance, Aparna Venster, Encraft, SIMTA Astrix, Durakraft, Weatherseal, NCL Wintech, Sudhakar, Geplast, Lesso, Baydee), 7 series depth families, grouped Glass Matrix (`SGU`, `DGU`, `Acoustic Laminated`, `TGU`), and 12 Ancillary & Allied uPVC items with dedicated **Ancillaries** filter tab and **+ Load Master Brands** button in [`ProductsRatesView.tsx`](src/components/views/ProductsRatesView.tsx).
+  - Created [`src/modules/aluminium/index.ts`](src/modules/aluminium/index.ts) (`aluminium` industry module) with Powder Coated / Anodised / Wood-Grain finishes, area & weight-based integer-paise pricing (`calculateAluminiumEstimate`), series presets, and hardware presets.
+  - Added usable `offcut_inventory` store ([`storage.ts`](src/utils/storage.ts), [`supabaseService.ts`](src/services/supabaseService.ts), [`syncQueue.ts`](src/utils/syncQueue.ts)) and upgraded `optimizeBarCutting()` in [`workshopUtils.ts`](src/utils/workshopUtils.ts) to consume matching off-cuts (`≥ 800mm`) before fresh 6000mm bars with 1-click **Save Leftovers to Off-Cut Stock**.
+  - Added 2D Shelf-Next-Fit / Guillotine glass nesting optimizer (`optimizeGlassSheets`) with rotation, edge-trim, kerf, and interactive SVG sheet layout in [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx).
+  - Added printable A4 Grid & `100×50mm` Thermal cutting sticker templates (`generateCuttingLabelsPrintHtml` in [`printDocument.ts`](src/utils/printDocument.ts)).
+  - Added Site-vs-Quote Measurement Lock (`quotedWidthMm`/`quotedHeightMm`) & variance detection (`> 5mm` amber, `> 15mm` red) in [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx).
+- **Phase 2 — Sales Velocity, Multi-Format Exports & Procurement**:
+  - Added integer-paise-safe 3-Tier **Package Comparison Quotes** (Economy / Standard / Premium) across [`phase2WorkshopDocs.ts`](src/utils/phase2WorkshopDocs.ts), [`printDocument.ts`](src/utils/printDocument.ts), [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx), and [`PublicQuoteView.tsx`](src/components/views/PublicQuoteView.tsx).
+  - Added zero-dependency pure-TS OpenXML `.xlsx` & `.docx` binary exporters ([`exportFormats.ts`](src/utils/exportFormats.ts)) and the **Builder / Architect BOQ** (`builder_boq`) landscape quotation template.
+  - Added consolidated **Raw Material Supplier PO** (net of off-cuts; PDF, Excel, WhatsApp; strict `staff` cost-masking) and **7-Document Work-Order Production Pack** inside [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx).
+  - Added color-coded Project Tags (`Urgent`, `Villa`, `Builder`, `Commercial`, `Repeat`) with filter chips on [`QuotationsView.tsx`](src/components/views/QuotationsView.tsx) & [`CustomersView.tsx`](src/components/views/CustomersView.tsx) and `reorderLevel` Low-Stock Alert banners on [`DashboardView.tsx`](src/components/views/DashboardView.tsx) & [`WorkshopView.tsx`](src/components/views/WorkshopView.tsx).
+- **Phase 3 — AI Voice-to-Estimate, Team Governance & Portability**:
+  - Added JWT-protected [`gemini-voice-estimate`](supabase/functions/gemini-voice-estimate/handler.ts) Edge Function (`verify_jwt = true`), per-org monthly AI quotas (`free: 5`, `starter: 20`, `pro: 100`, `business: 500` in [`subscription.ts`](src/utils/subscription.ts)), [`geminiVoiceService.ts`](src/services/geminiVoiceService.ts) (cloud AI + offline Hindi/English/Hinglish parser), and [`VoiceEstimateModal.tsx`](src/components/modals/VoiceEstimateModal.tsx).
+  - Added Maker-Checker approval workflow (`pending_approval` status, `requireApprovalForStaffQuotes` toggle in [`SettingsView.tsx`](src/components/views/SettingsView.tsx), owner/admin **Approve** button & staff share lock in [`QuotationsView.tsx`](src/components/views/QuotationsView.tsx)).
+  - Upgraded `exportDatabaseBackup` / `restoreDatabaseBackup` in [`storage.ts`](src/utils/storage.ts) to Backup v2 envelope with backward-compatible v1 loading and safe `merge` / `replace` modes.
+  - Added **Email** quote dispatch (`mailto:` builder in [`emailDispatch.ts`](src/utils/emailDispatch.ts)) in [`PrintQuoteModal.tsx`](src/components/modals/PrintQuoteModal.tsx).
+- **Phase 4 — Migrations, Security & QA**:
+  - Added idempotent RLS-enforced SQL migrations [`0008`](supabase/migrations/202701010008_offcut_inventory_and_site_variance.sql), [`0009`](supabase/migrations/202701010009_phase2_tiers_tags_reorder.sql), [`0010`](supabase/migrations/202701010010_phase3_voice_quota_and_approval.sql), and [`0011`](supabase/migrations/202701010011_phase4_consolidation_logs_and_presets.sql) covering `offcut_inventory`, `package_tiers`, `tags`, `reorder_level`, `ai_usage_monthly`, `ai_usage_logs`, `quote_approval_status`, `site_measurement_variance`, and `aluminium_catalog_presets`.
+  - Added unit & security suites: [`phase1CatalogAndWorkshop.test.ts`](tests/unit/phase1CatalogAndWorkshop.test.ts), [`phase2ExportsAndProcurement.test.ts`](tests/unit/phase2ExportsAndProcurement.test.ts), [`phase3VoiceGovernanceBackup.test.ts`](tests/unit/phase3VoiceGovernanceBackup.test.ts), and [`phase4RbacAndMigrations.test.ts`](tests/security/phase4RbacAndMigrations.test.ts).
+
+---
+
 ## [2026-12-26]
 
 ### Changed

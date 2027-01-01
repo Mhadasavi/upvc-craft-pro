@@ -15,6 +15,7 @@ import {
   ExtraCharge,
   FabricationJobCard,
   Invoice,
+  OffcutInventoryItem,
   PaymentRecord,
   ProfileBrandOption,
   PurchaseEntry,
@@ -100,6 +101,7 @@ import {
   dbDeleteJob,
   dbDeleteLead,
   dbDeleteNote,
+  dbDeleteOffcut,
   dbDeletePurchase,
   dbDeleteQuotation,
   dbDeleteReceipt,
@@ -115,6 +117,7 @@ import {
   dbFetchJobs,
   dbFetchLeads,
   dbFetchNotes,
+  dbFetchOffcuts,
   dbFetchPurchases,
   dbFetchQuotations,
   dbFetchRateSheet,
@@ -134,6 +137,7 @@ import {
   dbSaveJob,
   dbSaveLead,
   dbSaveNote,
+  dbSaveOffcut,
   dbSavePurchase,
   dbSaveQuotation,
   dbSaveRateSheet,
@@ -372,6 +376,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   const [stockItems, setStockItems] = useState<RawMaterialStockItem[]>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK, user.id), [])
   );
+  const [offcutItems, setOffcutItems] = useState<OffcutInventoryItem[]>(() =>
+    loadFromStorage(getScopedKey(STORAGE_KEYS.OFFCUTS, user.id), [])
+  );
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(() =>
     loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK_MOVEMENTS, user.id), [])
   );
@@ -448,6 +455,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         cloudJobs,
         cloudStockItems,
         cloudStockMovements,
+        cloudOffcuts,
         cloudServiceTickets,
         cloudExpenses,
         cloudBankTxns,
@@ -467,6 +475,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         dbFetchJobs(user.id, user.orgId),
         dbFetchStockItems(user.id, user.orgId),
         dbFetchStockMovements(user.id, user.orgId),
+        dbFetchOffcuts(user.id, user.orgId),
         dbFetchServiceTickets(user.id, user.orgId),
         dbFetchExpenses(user.id, user.orgId),
         dbFetchBankTxns(user.id, user.orgId),
@@ -536,6 +545,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
       if (cloudJobs !== null) setJobs(cloudJobs);
       if (cloudStockItems !== null) setStockItems(cloudStockItems);
       if (cloudStockMovements !== null) setStockMovements(cloudStockMovements);
+      if (cloudOffcuts !== null) setOffcutItems(cloudOffcuts);
       if (cloudServiceTickets !== null) setServiceTickets(cloudServiceTickets);
       if (cloudExpenses !== null) setExpenses(cloudExpenses);
       if (cloudBankTxns !== null) setBankTransactions(cloudBankTxns);
@@ -596,6 +606,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         } else if (m.entity === 'lead') {
           const ld = leads.find((x) => x.id === m.payloadId);
           ok = ld ? await dbSaveLead(user.id, ld) : true;
+        } else if (m.entity === 'offcut') {
+          const oc = offcutItems.find((x) => x.id === m.payloadId);
+          ok = oc ? await dbSaveOffcut(user.id, oc) : true;
         }
         if (ok) {
           clearSyncMutation(m.entity, m.payloadId, user.id);
@@ -720,6 +733,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.STOCK_MOVEMENTS, user.id), stockMovements);
   }, [stockMovements, user.id]);
+
+  useEffect(() => {
+    saveToStorage(getScopedKey(STORAGE_KEYS.OFFCUTS, user.id), offcutItems);
+  }, [offcutItems, user.id]);
 
   useEffect(() => {
     saveToStorage(getScopedKey(STORAGE_KEYS.TICKETS, user.id), serviceTickets);
@@ -1367,8 +1384,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   };
 
   // Restore database from JSON backup
-  const handleRestoreBackup = (jsonText: string): { success: boolean; error?: string } => {
-    const res = restoreDatabaseBackup(jsonText, user.id);
+  const handleRestoreBackup = (
+    jsonText: string,
+    mode: 'replace' | 'merge' = 'replace'
+  ): { success: boolean; error?: string } => {
+    const res = restoreDatabaseBackup(jsonText, user.id, { mode });
     if (!res.success) {
       showToast(res.error || 'Backup restore failed.');
       return res;
@@ -1380,11 +1400,20 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
     setCustomerReceipts(loadFromStorage(getScopedKey(STORAGE_KEYS.RECEIPTS, user.id), []));
     setCreditDebitNotes(loadFromStorage(getScopedKey(STORAGE_KEYS.NOTES, user.id), []));
     setCustomers(loadFromStorage(getScopedKey(STORAGE_KEYS.CUSTOMERS, user.id), []));
+    setLeads(loadFromStorage(getScopedKey(STORAGE_KEYS.LEADS, user.id), []));
+    setChallans(loadFromStorage(getScopedKey(STORAGE_KEYS.CHALLANS, user.id), []));
+    setJobs(loadFromStorage(getScopedKey(STORAGE_KEYS.JOBS, user.id), []));
+    setStockItems(loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK, user.id), []));
+    setStockMovements(loadFromStorage(getScopedKey(STORAGE_KEYS.STOCK_MOVEMENTS, user.id), []));
+    setOffcutItems(loadFromStorage(getScopedKey(STORAGE_KEYS.OFFCUTS, user.id), []));
+    setServiceTickets(loadFromStorage(getScopedKey(STORAGE_KEYS.TICKETS, user.id), []));
+    setExpenses(loadFromStorage(getScopedKey(STORAGE_KEYS.EXPENSES, user.id), []));
+    setBankTransactions(loadFromStorage(getScopedKey(STORAGE_KEYS.BANK_TXNS, user.id), []));
     setBusinessProfile(loadFromStorage(getScopedKey(STORAGE_KEYS.PROFILE, user.id), createInitialProfileForUser(user)));
     setAppSettings(loadFromStorage(getScopedKey(STORAGE_KEYS.SETTINGS, user.id), INITIAL_APP_SETTINGS));
     setRateSheet(loadFromStorage(getScopedKey(STORAGE_KEYS.RATE_SHEET, user.id), INITIAL_RATE_SHEET));
-    appendAuditLog('backup', 'restore', 'Database Restore', 'Restored Backup', `Keys: ${res.restoredKeys.join(', ')}`);
-    showToast('Database backup restored successfully!');
+    appendAuditLog('backup', 'restore', 'Database Restore', `Restored Backup (${mode})`, `Keys: ${res.restoredKeys.join(', ')}`);
+    showToast(`Database backup restored (${mode}) successfully!`);
     return { success: true };
   };
 
@@ -1634,6 +1663,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         return;
       }
     }
+    const effectiveStatus: QuotationStatus =
+      appSettings.quotation.requireApprovalForStaffQuotes && user.orgRole === 'staff'
+        ? 'pending_approval'
+        : status;
+
     let updatedQuotes: Quotation[];
     if (existingIndex >= 0) {
       // Update existing quotation
@@ -1646,10 +1680,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         extraCharges: chargesToSave,
         autoRoundOff: applyRoundOffToSave,
         roundOff: roundOffToSave,
+        status: effectiveStatus,
         discountType: taxMeta?.discountType ?? activeDiscountType,
         discountValue: (taxMeta?.discountValue ?? activeDiscountValue) || undefined,
         supplyNature: taxMeta?.supplyNature ?? activeSupplyNature,
-        status: status || quotations[existingIndex].status,
       };
       updatedQuotes = quotations.map((q, idx) => (idx === existingIndex ? updated : q));
       setQuotations(updatedQuotes);
@@ -1691,7 +1725,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         discountType: taxMeta?.discountType ?? activeDiscountType,
         discountValue: (taxMeta?.discountValue ?? activeDiscountValue) || undefined,
         supplyNature: taxMeta?.supplyNature ?? activeSupplyNature,
-        status: status,
+        status: effectiveStatus,
         notes: appSettings.quotation.defaultNotes || `Standard fabrication quote with ${appSettings.invoice.defaultGstRate ?? 18}% GST.`,
         deliveryTimeline: appSettings.quotation.defaultDeliveryTimeline || '10 to 14 Working Days',
         paymentTerms: appSettings.quotation.defaultPaymentTerms || '50% Advance, 40% Dispatch, 10% Handover',
@@ -2054,6 +2088,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               workspaceMode={workspaceMode}
               customers={customers}
               invoices={invoices}
+              stockItems={stockItems}
               searchQuery={searchQuery}
               businessProfile={businessProfile}
               isProfileHydrating={isCloudProfileHydrating}
@@ -2080,6 +2115,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
             <QuotationsView
               quotations={quotations}
               businessProfile={businessProfile}
+              orgRole={user.orgRole}
               gstRate={appSettings.invoice.defaultGstRate}
               searchQuery={searchQuery}
               onOpenNewQuote={handleStartFreshQuote}
@@ -2088,6 +2124,21 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               onSendWhatsApp={handleSendWhatsAppForQuote}
               onDeleteQuote={handleDeleteQuote}
               onUpdateQuoteStatus={handleUpdateQuoteStatus}
+              onUpdateQuoteTags={(quoteId, tags) => {
+                const target = quotations.find((q) => q.id === quoteId);
+                if (!target) return;
+                const updated: Quotation = { ...target, tags };
+                setQuotations((prev) => prev.map((q) => (q.id === quoteId ? updated : q)));
+                if (useCloud) {
+                  if (isOnline) {
+                    void dbSaveQuotation(user.id, updated, appSettings.invoice.defaultGstRate).then((ok) => {
+                      if (!ok) enqueueSyncMutation('quotation', updated.id, user.id);
+                    });
+                  } else {
+                    enqueueSyncMutation('quotation', updated.id, user.id);
+                  }
+                }
+              }}
               onDuplicateQuote={handleDuplicateQuote}
               onCreateRevision={(q) => {
                 const currentRev = q.revisionNumber || 1;
@@ -2285,6 +2336,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               jobs={jobs}
               stockItems={stockItems}
               stockMovements={stockMovements}
+              offcutItems={offcutItems}
               serviceTickets={serviceTickets}
               onSaveChallan={(dc) => {
                 setChallans((prev) => {
@@ -2413,6 +2465,29 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
                 );
                 if (useCloud) void dbSaveStockMovement(user.id, mv);
                 showToast('Stock ledger updated!');
+              }}
+              onSaveOffcut={(oc) => {
+                setOffcutItems((prev) => {
+                  const exists = prev.some((x) => x.id === oc.id);
+                  return exists ? prev.map((x) => (x.id === oc.id ? oc : x)) : [oc, ...prev];
+                });
+                if (useCloud) {
+                  if (isOnline) {
+                    void dbSaveOffcut(user.id, oc).then((ok) => {
+                      if (!ok) enqueueSyncMutation('offcut', oc.id, user.id);
+                    });
+                  } else {
+                    enqueueSyncMutation('offcut', oc.id, user.id);
+                  }
+                }
+                appendAuditLog('offcut', oc.id, `${oc.profileBrand} ${oc.lengthMm}mm`, 'Saved Off-Cut', `Qty: ${oc.quantity} (${oc.finish})`);
+                showToast(`Off-cut ${oc.lengthMm}mm saved (${oc.quantity} pcs)!`);
+              }}
+              onDeleteOffcut={(id) => {
+                setOffcutItems((prev) => prev.filter((x) => x.id !== id));
+                clearSyncMutation('offcut', id, user.id);
+                if (useCloud) void dbDeleteOffcut(id);
+                showToast('Off-cut removed.');
               }}
               onSaveServiceTicket={(tk) => {
                 setServiceTickets((prev) => {

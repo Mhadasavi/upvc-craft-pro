@@ -16,6 +16,7 @@ import {
   ExpenseEntry,
   FabricationJobCard,
   Invoice,
+  OffcutInventoryItem,
   OrgGstinRecord,
   OrgMemberRecord,
   OrgRole,
@@ -321,6 +322,17 @@ export async function dbFetchQuotations(userId: string, orgId?: string): Promise
       approvedByName: row.approved_by_name || undefined,
       customerSignatureUrl: row.customer_signature_url || undefined,
       sitePhotos: Array.isArray(row.site_photos) ? row.site_photos : undefined,
+      packageTiers: Array.isArray(row.package_tiers)
+        ? row.package_tiers
+        : Array.isArray(row.customer_snapshot?.__packageTiers)
+        ? row.customer_snapshot.__packageTiers
+        : undefined,
+      selectedPackageTierId: row.selected_package_tier_id || row.customer_snapshot?.__selectedPackageTierId || undefined,
+      tags: Array.isArray(row.tags)
+        ? row.tags
+        : Array.isArray(row.customer_snapshot?.__tags)
+        ? row.customer_snapshot.__tags
+        : undefined,
       supplyNature: row.customer_snapshot?.__supplyNature || undefined,
       taxPricingMode: row.customer_snapshot?.__taxPricingMode || undefined,
       gstRate: row.customer_snapshot?.__gstRate !== undefined ? Number(row.customer_snapshot.__gstRate) : undefined,
@@ -362,6 +374,9 @@ export async function dbSaveQuotation(userId: string, quote: Quotation, gstRate 
       ...(quote.gstRate !== undefined ? { __gstRate: quote.gstRate } : {}),
       ...(quote.discountType ? { __discountType: quote.discountType } : {}),
       ...(quote.discountValue !== undefined ? { __discountValue: quote.discountValue } : {}),
+      ...(quote.packageTiers ? { __packageTiers: quote.packageTiers } : {}),
+      ...(quote.selectedPackageTierId ? { __selectedPackageTierId: quote.selectedPackageTierId } : {}),
+      ...(quote.tags ? { __tags: quote.tags } : {}),
     };
 
     const baseQuoteRow = {
@@ -1916,6 +1931,64 @@ export async function dbDeleteExpense(id: string): Promise<boolean> {
     return !error;
   } catch {
     return false;
+  }
+}
+
+export async function dbSaveOffcut(userId: string, oc: OffcutInventoryItem): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !userId) return false;
+  try {
+    const { error } = await supabase.from('offcut_inventory').upsert({
+      id: oc.id,
+      user_id: userId,
+      profile_brand: oc.profileBrand,
+      profile_series: oc.profileSeries || '60mm',
+      finish: oc.finish || 'white',
+      length_mm: Math.max(1, Math.round(oc.lengthMm || 0)),
+      quantity: Math.max(0, Math.round(oc.quantity || 0)),
+      source_job_id: oc.sourceJobId || null,
+      source_job_number: oc.sourceJobNumber || null,
+      notes: oc.notes || null,
+      updated_at: new Date().toISOString(),
+    });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbDeleteOffcut(id: string): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || !id) return false;
+  try {
+    const { error } = await supabase.from('offcut_inventory').delete().eq('id', id);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function dbFetchOffcuts(userId: string, orgId?: string): Promise<OffcutInventoryItem[] | null> {
+  if (!isSupabaseConfigured || !supabase || !userId) return null;
+  try {
+    const { data, error } = await applyOrgScope(
+      supabase.from('offcut_inventory').select('*').order('length_mm', { ascending: false }),
+      orgId
+    );
+    if (error) return null;
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      profileBrand: row.profile_brand || '',
+      profileSeries: row.profile_series || '60mm',
+      finish: row.finish || 'white',
+      lengthMm: Number(row.length_mm) || 0,
+      quantity: Number(row.quantity) || 0,
+      sourceJobId: row.source_job_id || undefined,
+      sourceJobNumber: row.source_job_number || undefined,
+      notes: row.notes || undefined,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  } catch {
+    return null;
   }
 }
 
