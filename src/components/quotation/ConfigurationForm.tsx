@@ -20,7 +20,6 @@ import {
   fromInches,
   getSlidingPanelRange,
   inchesToInchesAndSoot,
-  inchesToMm,
   resolveSashDirections,
   resolveSashTypes,
   SOOT_PER_INCH,
@@ -179,10 +178,6 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
   const heightInInches = toInches(rawHeight, unit, rawHeightSoot);
   const areaPerUnit = calculateAreaSqFt(widthInInches, heightInInches);
   const totalArea = Math.round(areaPerUnit * quantity * 100) / 100;
-
-  // Metric representations for display (preserves 3.175mm per soot precision)
-  const wMm = inchesToMm(widthInInches);
-  const hMm = inchesToMm(heightInInches);
 
   // Typology properties to conditionally render standard options
   const hasSelectedProduct = Boolean(typologyId);
@@ -373,12 +368,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
         >
           {/* Width Input */}
           <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between gap-1 text-xs">
-              <label htmlFor="cfg-width-input" className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                Width (W)
-              </label>
-              <span className="font-mono text-[11px] text-slate-500 font-medium truncate">{wMm} mm</span>
-            </div>
+            <label htmlFor="cfg-width-input" className="text-xs font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+              Width (W)
+            </label>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5 min-w-0">
                 <input
@@ -425,12 +417,9 @@ export const ConfigurationForm: React.FC<ConfigurationFormProps> = ({
 
           {/* Height Input */}
           <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex items-center justify-between gap-1 text-xs">
-              <label htmlFor="cfg-height-input" className="font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
-                Height (H)
-              </label>
-              <span className="font-mono text-[11px] text-slate-500 font-medium truncate">{hMm} mm</span>
-            </div>
+            <label htmlFor="cfg-height-input" className="text-xs font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+              Height (H)
+            </label>
             {unit === 'in-soot' ? (
               <div className="grid grid-cols-2 gap-1.5 min-w-0">
                 <input
