@@ -774,6 +774,7 @@ export interface AuthUser {
   orgRole?: OrgRole;
   subscriptionTier?: SubscriptionTier;
   subscriptionStatus?: SubscriptionStatus;
+  subscriptionExpiresAt?: string;
   isLocalMode?: boolean;
 }
 
@@ -788,6 +789,13 @@ export interface AdminUserAccount {
   customerCount?: number;
   quotationCount?: number;
   invoiceCount?: number;
+  orgId?: string;
+  orgName?: string;
+  subscriptionTier?: SubscriptionTier;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionExpiresAt?: string;
+  subscriptionNotes?: string;
+  aiUsageThisMonth?: number;
 }
 
 export type IndustryType = 'upvc_fenestration' | 'aluminium' | 'wooden_doors' | 'architectural_gates' | 'interiors_services';

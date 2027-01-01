@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { ErrorAlert } from '../common/ErrorAlert';
 import {
@@ -17,12 +17,44 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+const RESEND_COOLDOWN_SECONDS = 60;
+const RESET_COOLDOWN_KEY = 'upvc_auth_cooldown_reset_until';
+const VERIFY_COOLDOWN_KEY = 'upvc_auth_cooldown_verify_until';
+
+function getRemainingCooldownSeconds(storageKey: string): number {
+  try {
+    const until = parseInt(localStorage.getItem(storageKey) || '0', 10);
+    if (!Number.isFinite(until) || until <= Date.now()) return 0;
+    return Math.ceil((until - Date.now()) / 1000);
+  } catch {
+    return 0;
+  }
+}
+
+function startCooldown(storageKey: string, seconds = RESEND_COOLDOWN_SECONDS): number {
+  try {
+    localStorage.setItem(storageKey, String(Date.now() + seconds * 1000));
+  } catch {}
+  return seconds;
+}
+
 export const AuthScreen: React.FC = () => {
-  const { signIn, signUp, sendPasswordReset, resendVerificationEmail, launchDemoSession, isCloudAuth } = useAuth();
+  const {
+    signIn,
+    signUp,
+    signOut,
+    sendPasswordReset,
+    updatePassword,
+    resendVerificationEmail,
+    launchDemoSession,
+    isCloudAuth,
+    isPasswordRecovery,
+  } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [shopName, setShopName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -30,11 +62,58 @@ export const AuthScreen: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [resetCooldown, setResetCooldown] = useState<number>(() =>
+    getRemainingCooldownSeconds(RESET_COOLDOWN_KEY)
+  );
+  const [verifyCooldown, setVerifyCooldown] = useState<number>(() =>
+    getRemainingCooldownSeconds(VERIFY_COOLDOWN_KEY)
+  );
+
+  // Tick down persisted banking-style resend cooldown timers every second
+  useEffect(() => {
+    if (resetCooldown <= 0 && verifyCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldown(getRemainingCooldownSeconds(RESET_COOLDOWN_KEY));
+      setVerifyCooldown(getRemainingCooldownSeconds(VERIFY_COOLDOWN_KEY));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldown, verifyCooldown]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+
+    if (isPasswordRecovery) {
+      if (!password || password.length < 6) {
+        setErrorMsg('Password must be at least 6 characters long.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg('Passwords do not match.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await updatePassword(password);
+        if (!res.success) {
+          setErrorMsg(res.error || 'Could not update password. Please request a fresh reset link.');
+        } else if (res.info) {
+          setInfoMsg(res.info);
+          setPassword('');
+          setConfirmPassword('');
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'reset' && resetCooldown > 0) {
+      setErrorMsg(`Please wait ${resetCooldown}s before requesting another reset email.`);
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -47,6 +126,7 @@ export const AuthScreen: React.FC = () => {
           setErrorMsg(res.error || 'Failed to register account.');
         } else if (res.info) {
           setInfoMsg(res.info);
+          setVerifyCooldown(startCooldown(VERIFY_COOLDOWN_KEY));
         }
       } else {
         const res = await sendPasswordReset(email);
@@ -54,6 +134,7 @@ export const AuthScreen: React.FC = () => {
           setErrorMsg(res.error || 'Failed to send reset link.');
         } else if (res.info) {
           setInfoMsg(res.info);
+          setResetCooldown(startCooldown(RESET_COOLDOWN_KEY));
         }
       }
     } finally {
@@ -156,7 +237,21 @@ export const AuthScreen: React.FC = () => {
       <div className="flex-1 flex flex-col items-center justify-start lg:justify-center p-4 sm:p-8 pb-[calc(2rem+var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))] bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-slate-100">
         <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl lg:shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-8 flex flex-col gap-5">
           {/* Tab Switcher */}
-          {mode !== 'reset' ? (
+          {isPasswordRecovery ? (
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-blue-700 dark:text-blue-400">
+                <ShieldCheck className="w-4 h-4" />
+                <h3 className="text-base font-bold">Set New Password</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+              >
+                Cancel &amp; Sign Out
+              </button>
+            </div>
+          ) : mode !== 'reset' ? (
             <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
@@ -208,35 +303,44 @@ export const AuthScreen: React.FC = () => {
 
           <div>
             <h2 className="text-xl font-extrabold tracking-tight">
-              {mode === 'login' && 'Sign in to your workshop'}
-              {mode === 'register' && 'Register your shop'}
-              {mode === 'reset' && 'Reset your password'}
+              {isPasswordRecovery && 'Create a new password'}
+              {!isPasswordRecovery && mode === 'login' && 'Sign in to your workshop'}
+              {!isPasswordRecovery && mode === 'register' && 'Register your shop'}
+              {!isPasswordRecovery && mode === 'reset' && 'Reset your password'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {mode === 'login' && 'Access your quotations, customer records, and GST bills.'}
-              {mode === 'register' && 'Set up your shop profile, rate card, and GST billing.'}
-              {mode === 'reset' && 'Enter your email address to receive a password reset link.'}
+              {isPasswordRecovery && 'For your security, please set a new password before entering your workspace.'}
+              {!isPasswordRecovery && mode === 'login' && 'Access your quotations, customer records, and GST bills.'}
+              {!isPasswordRecovery && mode === 'register' && 'Set up your shop profile, rate card, and GST billing.'}
+              {!isPasswordRecovery && mode === 'reset' && 'Enter your email address to receive a password reset link.'}
             </p>
           </div>
 
           {errorMsg && (
             <div className="flex flex-col gap-1.5">
               <ErrorAlert message={errorMsg} onDismiss={() => setErrorMsg(null)} />
-              {isCloudAuth && errorMsg.toLowerCase().includes('confirm') && email.trim() && (
+              {!isPasswordRecovery && isCloudAuth && errorMsg.toLowerCase().includes('confirm') && email.trim() && (
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={submitting || verifyCooldown > 0}
                   onClick={async () => {
+                    if (verifyCooldown > 0) return;
                     setSubmitting(true);
                     setErrorMsg(null);
                     const res = await resendVerificationEmail(email);
-                    if (!res.success) setErrorMsg(res.error || 'Could not resend verification email.');
-                    else if (res.info) setInfoMsg(res.info);
+                    if (!res.success) {
+                      setErrorMsg(res.error || 'Could not resend verification email.');
+                    } else if (res.info) {
+                      setInfoMsg(res.info);
+                      setVerifyCooldown(startCooldown(VERIFY_COOLDOWN_KEY));
+                    }
                     setSubmitting(false);
                   }}
-                  className="self-start ml-2 text-[11px] font-bold underline text-red-800 dark:text-red-200 hover:opacity-80 cursor-pointer disabled:opacity-50"
+                  className="self-start ml-2 text-[11px] font-bold underline text-red-800 dark:text-red-200 hover:opacity-80 cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed"
                 >
-                  Resend verification email to {email.trim()}
+                  {verifyCooldown > 0
+                    ? `Resend verification available in ${verifyCooldown}s`
+                    : `Resend verification email to ${email.trim()}`}
                 </button>
               )}
             </div>
@@ -250,7 +354,56 @@ export const AuthScreen: React.FC = () => {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
-            {mode === 'register' && (
+            {isPasswordRecovery ? (
+              <>
+                <div>
+                  <label htmlFor="auth-new-password" className="text-xs font-bold block mb-1">
+                    New Password *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="auth-new-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      placeholder="Minimum 6 characters"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full h-10 pl-9 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((p) => !p)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="auth-confirm-password" className="text-xs font-bold block mb-1">
+                    Confirm New Password *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="auth-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      placeholder="Re-enter your new password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {mode === 'register' && (
               <>
                 <div>
                   <label htmlFor="auth-fullname" className="text-xs font-bold block mb-1">Owner / Contact Full Name *</label>
@@ -344,22 +497,28 @@ export const AuthScreen: React.FC = () => {
                 </div>
               </div>
             )}
+              </>
+            )}
 
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all cursor-pointer mt-2"
+              disabled={submitting || (!isPasswordRecovery && mode === 'reset' && resetCooldown > 0)}
+              className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all cursor-pointer mt-2"
             >
               <span>
                 {submitting
                   ? 'Please wait...'
+                  : isPasswordRecovery
+                  ? 'Update Password & Continue'
                   : mode === 'login'
                   ? 'Sign In to Workspace'
                   : mode === 'register'
                   ? 'Create Account & Launch'
+                  : resetCooldown > 0
+                  ? `Resend available in ${resetCooldown}s`
                   : 'Send Recovery Email'}
               </span>
-              {!submitting && <ArrowRight className="w-4 h-4" />}
+              {!submitting && !(mode === 'reset' && resetCooldown > 0) && <ArrowRight className="w-4 h-4" />}
             </button>
           </form>
 

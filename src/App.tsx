@@ -31,7 +31,11 @@ import {
   Vendor,
   WorkspaceMode,
 } from './types';
-import { canCreateQuotation } from './utils/subscription';
+import {
+  canCreateQuotation,
+  getSubscriptionHealth,
+  getLocalAiUsageThisMonth,
+} from './utils/subscription';
 import {
   addOperationBreadcrumb,
   reportOperationFailure,
@@ -315,8 +319,16 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
   );
   const workspaceMode: WorkspaceMode =
     getStoredWorkspaceMode(user.id) || appSettings.workspaceMode || 'pro';
-  const effectiveSubscriptionTier: SubscriptionTier =
-    appSettings.subscriptionTier || user.subscriptionTier || (isDemoUser ? 'business' : 'free');
+  const subscriptionHealth = getSubscriptionHealth({
+    userRole: user.role,
+    isLocalMode: Boolean(user.isLocalMode),
+    isDemoUser,
+    orgTier: user.subscriptionTier,
+    orgStatus: user.subscriptionStatus,
+    orgExpiresAt: user.subscriptionExpiresAt,
+    settingsTierOverride: appSettings.subscriptionTier,
+  });
+  const effectiveSubscriptionTier: SubscriptionTier = subscriptionHealth.effectiveTier;
   const [billingModalOpen, setBillingModalOpen] = useState(false);
   const [billingLockedFeature, setBillingLockedFeature] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>(() =>
@@ -1937,6 +1949,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
         isAdmin={user.role === 'super_admin'}
         workspaceMode={workspaceMode}
         subscriptionTier={effectiveSubscriptionTier}
+        subscriptionHealth={subscriptionHealth}
         mobileOpen={mobileMenuOpen}
         mobileDragProgress={mobileDrawerDragProgress}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1983,6 +1996,52 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 
         {/* View Routing */}
         <main className="min-w-0 w-full pt-[calc(4rem+var(--safe-area-inset-top,env(safe-area-inset-top,0px)))] pb-20 md:pb-6 flex-1 flex flex-col">
+          {subscriptionHealth.noticeLevel !== 'none' && subscriptionHealth.noticeTitle && (
+            <div
+              role="alert"
+              className={`mx-4 sm:mx-6 mt-4 p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
+                subscriptionHealth.noticeLevel === 'danger'
+                  ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-700 text-red-900 dark:text-red-200'
+                  : subscriptionHealth.noticeLevel === 'warning'
+                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200'
+                  : 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-700 text-blue-900 dark:text-blue-200'
+              }`}
+            >
+              <div className="min-w-0">
+                <strong className="font-bold">{subscriptionHealth.noticeTitle}:</strong>{' '}
+                <span>{subscriptionHealth.noticeMessage}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {onRefreshProfile && (
+                  <button
+                    type="button"
+                    onClick={() => void onRefreshProfile()}
+                    className="px-2.5 py-1.5 rounded-lg border border-current/25 hover:bg-black/5 font-bold text-[11px] cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBillingLockedFeature(
+                      subscriptionHealth.noticeLevel === 'danger' ? subscriptionHealth.noticeTitle : null
+                    );
+                    setBillingModalOpen(true);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-white font-bold text-[11px] cursor-pointer ${
+                    subscriptionHealth.noticeLevel === 'danger'
+                      ? 'bg-red-600 hover:bg-red-700'
+                      : subscriptionHealth.noticeLevel === 'warning'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                >
+                  {subscriptionHealth.noticeLevel === 'danger' ? 'Renew / View Plans' : 'View Plans'}
+                </button>
+              </div>
+            </div>
+          )}
           {profileSyncWarning && (
             <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
               <span>
@@ -2031,6 +2090,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               hsnCode={appSettings.invoice.hsnCode}
               orgId={user.orgId}
               orgRole={user.orgRole}
+              subscriptionTier={effectiveSubscriptionTier}
               onAddProfileBrand={(brand) => {
                 const currentBrands =
                   appSettings.product.profileBrands && appSettings.product.profileBrands.length > 0
@@ -2557,7 +2617,10 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
               workspaceMode={workspaceMode}
               onChangeWorkspaceMode={handleSelectWorkspaceMode}
               subscriptionTier={effectiveSubscriptionTier}
+              subscriptionHealth={subscriptionHealth}
               quotesUsedThisMonth={canCreateQuotation(effectiveSubscriptionTier, quotations).usedThisMonth}
+              aiUsedThisMonth={getLocalAiUsageThisMonth(user.orgId)}
+              onRefreshPlan={onRefreshProfile}
               onOpenBillingModal={() => {
                 setBillingLockedFeature(null);
                 setBillingModalOpen(true);
@@ -2614,7 +2677,11 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           )}
 
           {activeTab === 'admin' && user.role === 'super_admin' && (
-            <AdminPanelView currentUser={user} onNotify={showToast} />
+            <AdminPanelView
+              currentUser={user}
+              onNotify={showToast}
+              onSelfPlanUpdated={onRefreshProfile}
+            />
           )}
         </main>
         <MobileBottomNav
@@ -2668,7 +2735,9 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
           setBillingLockedFeature(null);
         }}
         currentTier={effectiveSubscriptionTier}
+        subscriptionHealth={subscriptionHealth}
         quotesUsedThisMonth={canCreateQuotation(effectiveSubscriptionTier, quotations).usedThisMonth}
+        aiUsedThisMonth={getLocalAiUsageThisMonth(user.orgId)}
         isLocalOrDemo={Boolean(user.isLocalMode)}
         lockedFeatureLabel={billingLockedFeature}
         onSelectPlanPreview={(tier) => {
@@ -2681,7 +2750,7 @@ const AuthenticatedWorkspace: React.FC<AuthenticatedWorkspaceProps> = ({
 };
 
 function AuthGate({ onOpenQuotePortal }: { onOpenQuotePortal: (token: string) => void }) {
-  const { user, loading, signOut, profileSyncWarning, refreshUserProfile } = useAuth();
+  const { user, loading, isPasswordRecovery, signOut, profileSyncWarning, refreshUserProfile } = useAuth();
 
   if (loading) {
     return (
@@ -2692,7 +2761,7 @@ function AuthGate({ onOpenQuotePortal }: { onOpenQuotePortal: (token: string) =>
     );
   }
 
-  if (!user) {
+  if (!user || isPasswordRecovery) {
     return <AuthScreen />;
   }
 

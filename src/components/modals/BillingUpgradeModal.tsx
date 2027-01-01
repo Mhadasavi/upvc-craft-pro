@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { SubscriptionTier } from '../../types';
 import {
   FREE_TIER_QUOTATION_MONTHLY_LIMIT,
+  getMonthlyAiLimit,
   SUBSCRIPTION_PLANS,
+  SubscriptionHealth,
 } from '../../utils/subscription';
 import { ModalShell } from '../common/ModalShell';
 import { Check, Crown, Sparkles, ShieldCheck, CreditCard, AlertCircle } from 'lucide-react';
@@ -11,7 +13,9 @@ interface BillingUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentTier: SubscriptionTier;
+  subscriptionHealth?: SubscriptionHealth;
   quotesUsedThisMonth?: number;
+  aiUsedThisMonth?: number;
   isLocalOrDemo?: boolean;
   lockedFeatureLabel?: string | null;
   onSelectPlanPreview?: (tier: SubscriptionTier) => void;
@@ -21,11 +25,14 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
   isOpen,
   onClose,
   currentTier,
+  subscriptionHealth,
   quotesUsedThisMonth = 0,
+  aiUsedThisMonth = 0,
   isLocalOrDemo = false,
   lockedFeatureLabel = null,
   onSelectPlanPreview,
 }) => {
+  const aiLimit = getMonthlyAiLimit(currentTier);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
 
@@ -63,9 +70,16 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
       title="uPVC Craft Pro — Plans & Razorpay Billing"
       subtitle={
         <span>
-          Current Plan: <strong className="uppercase text-emerald-300">{currentTier}</strong>
+          Current Plan:{' '}
+          <strong className="uppercase text-emerald-300">
+            {subscriptionHealth ? subscriptionHealth.badgeLabel : currentTier}
+          </strong>
           {currentTier === 'free' &&
-            ` • ${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} monthly quotes used`}
+            ` • ${quotesUsedThisMonth}/${FREE_TIER_QUOTATION_MONTHLY_LIMIT} quotes/mo`}
+          {` • AI: ${aiUsedThisMonth}/${aiLimit}/mo`}
+          {subscriptionHealth?.formattedExpiry && !subscriptionHealth.isExpired && (
+            <> • Valid till {subscriptionHealth.formattedExpiry}</>
+          )}
         </span>
       }
       headerRight={
@@ -91,6 +105,24 @@ export const BillingUpgradeModal: React.FC<BillingUpgradeModalProps> = ({
         </div>
       }
     >
+          {subscriptionHealth?.noticeLevel !== 'none' && subscriptionHealth?.noticeTitle && (
+            <div
+              role="alert"
+              className={`p-3 rounded-xl border text-xs flex items-start gap-2 font-medium ${
+                subscriptionHealth.noticeLevel === 'danger'
+                  ? 'bg-red-50 border-red-300 text-red-900'
+                  : subscriptionHealth.noticeLevel === 'warning'
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
+                  : 'bg-blue-50 border-blue-200 text-blue-900'
+              }`}
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                <strong>{subscriptionHealth.noticeTitle}:</strong> {subscriptionHealth.noticeMessage}
+              </span>
+            </div>
+          )}
+
           {lockedFeatureLabel && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-center gap-2 font-semibold">
               <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />

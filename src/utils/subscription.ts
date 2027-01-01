@@ -1,4 +1,4 @@
-import { Quotation, SubscriptionTier } from '../types';
+import { Quotation, SubscriptionStatus, SubscriptionTier } from '../types';
 
 export type SubscriptionFeature =
   | 'unlimited_quotes'
@@ -150,6 +150,207 @@ const FEATURE_REQUIRED_TIER: Record<SubscriptionFeature, SubscriptionTier> = {
 
 export function requiredTierForFeature(feature: SubscriptionFeature): SubscriptionTier {
   return FEATURE_REQUIRED_TIER[feature];
+}
+
+export interface SubscriptionHealth {
+  assignedTier: SubscriptionTier;
+  effectiveTier: SubscriptionTier;
+  status: SubscriptionStatus;
+  expiresAt?: string;
+  formattedExpiry?: string;
+  isExpired: boolean;
+  isCancelled: boolean;
+  isPastDue: boolean;
+  isTrialing: boolean;
+  isExpiringSoon: boolean;
+  daysRemaining: number | null;
+  isSuperAdminBypass: boolean;
+  isLocalPreview: boolean;
+  noticeLevel: 'none' | 'info' | 'warning' | 'danger';
+  badgeLabel: string;
+  noticeTitle: string | null;
+  noticeMessage: string | null;
+}
+
+const EXPIRING_SOON_DAYS = 7;
+
+export function formatSubscriptionDate(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return undefined;
+  return dt.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function tierDisplayName(tier: SubscriptionTier): string {
+  switch (tier) {
+    case 'starter':
+      return 'Starter';
+    case 'pro':
+      return 'Workshop Pro';
+    case 'business':
+      return 'Business';
+    default:
+      return 'Free';
+  }
+}
+
+/**
+ * Single source of truth for effective subscription tier:
+ * - In cloud mode, DB `organizations.subscription_tier` ALWAYS wins over client `appSettings`
+ *   so shops cannot self-upgrade via localStorage.
+ * - Super Admin accounts automatically unlock `business` tier unless explicitly previewing a tier.
+ * - Cancelled or expired plans gracefully fall back to `free` without deleting any data.
+ */
+export function resolveEffectiveSubscriptionTier(params: {
+  userRole?: 'super_admin' | 'user';
+  isLocalMode?: boolean;
+  isDemoUser?: boolean;
+  orgTier?: SubscriptionTier;
+  orgStatus?: SubscriptionStatus;
+  orgExpiresAt?: string;
+  settingsTierOverride?: SubscriptionTier;
+  now?: Date;
+}): SubscriptionTier {
+  return getSubscriptionHealth(params).effectiveTier;
+}
+
+/**
+ * Computes full subscription health, expiry state, days remaining, and user-facing
+ * notification copy so Admin Console, top banner, Sidebar, Settings, and Billing Modal
+ * always agree 100%.
+ */
+export function getSubscriptionHealth(params: {
+  userRole?: 'super_admin' | 'user';
+  isLocalMode?: boolean;
+  isDemoUser?: boolean;
+  orgTier?: SubscriptionTier;
+  orgStatus?: SubscriptionStatus;
+  orgExpiresAt?: string;
+  settingsTierOverride?: SubscriptionTier;
+  now?: Date;
+}): SubscriptionHealth {
+  const {
+    userRole,
+    isLocalMode,
+    isDemoUser,
+    orgTier,
+    orgStatus = 'active',
+    orgExpiresAt,
+    settingsTierOverride,
+    now = new Date(),
+  } = params;
+
+  const assignedTier: SubscriptionTier = orgTier || 'free';
+  const isLocalPreview = Boolean(isLocalMode || isDemoUser);
+  const formattedExpiry = formatSubscriptionDate(orgExpiresAt);
+
+  const expDate = orgExpiresAt ? new Date(orgExpiresAt) : null;
+  const hasValidExpiry = Boolean(expDate && !Number.isNaN(expDate.getTime()));
+  const diffMs = hasValidExpiry && expDate ? expDate.getTime() - now.getTime() : null;
+  const isExpired = diffMs !== null && diffMs < 0;
+  const daysRemaining =
+    diffMs !== null ? (diffMs < 0 ? Math.floor(diffMs / 86400000) : Math.ceil(diffMs / 86400000)) : null;
+
+  const isCancelled = orgStatus === 'cancelled';
+  const isPastDue = orgStatus === 'past_due';
+  const isTrialing = orgStatus === 'trialing';
+  const isPaidAssigned = assignedTier !== 'free';
+  const isExpiringSoon =
+    Boolean(isPaidAssigned || isTrialing) &&
+    !isExpired &&
+    !isCancelled &&
+    daysRemaining !== null &&
+    daysRemaining >= 0 &&
+    daysRemaining <= EXPIRING_SOON_DAYS;
+
+  let effectiveTier: SubscriptionTier = assignedTier;
+  let isSuperAdminBypass = false;
+
+  if (isLocalPreview) {
+    effectiveTier = settingsTierOverride || (userRole === 'super_admin' ? 'business' : orgTier || (isDemoUser ? 'business' : 'free'));
+  } else if (userRole === 'super_admin') {
+    if (settingsTierOverride) {
+      effectiveTier = settingsTierOverride;
+    } else {
+      effectiveTier = 'business';
+      isSuperAdminBypass = assignedTier !== 'business';
+    }
+  } else {
+    if (isCancelled || isExpired) {
+      effectiveTier = 'free';
+    } else {
+      effectiveTier = assignedTier;
+    }
+  }
+
+  let noticeLevel: SubscriptionHealth['noticeLevel'] = 'none';
+  let noticeTitle: string | null = null;
+  let noticeMessage: string | null = null;
+  let badgeLabel = tierDisplayName(effectiveTier);
+
+  // Skip customer-facing expiry/lock banners only for Super Admin bypass in cloud
+  if (!isSuperAdminBypass && !isLocalPreview) {
+    if (isCancelled && isPaidAssigned) {
+      noticeLevel = 'danger';
+      badgeLabel = `${tierDisplayName(assignedTier)} (Cancelled → Free)`;
+      noticeTitle = `${tierDisplayName(assignedTier)} plan cancelled`;
+      noticeMessage =
+        'Your subscription has been cancelled, so your account is currently on the Free plan (10 quotes/month). All your data is safe. Renew or contact support to reactivate.';
+    } else if (isExpired && isPaidAssigned) {
+      noticeLevel = 'danger';
+      badgeLabel = `${tierDisplayName(assignedTier)} (Expired → Free)`;
+      noticeTitle = `${tierDisplayName(assignedTier)} plan expired${formattedExpiry ? ` on ${formattedExpiry}` : ''}`;
+      noticeMessage =
+        'Your account has automatically moved to the Free plan (10 quotes/month, PDF footer note enabled). All your saved data is safe. Renew to unlock your features.';
+    } else if (isPastDue) {
+      noticeLevel = 'danger';
+      badgeLabel = `${tierDisplayName(effectiveTier)} (Past Due)`;
+      noticeTitle = `${tierDisplayName(assignedTier)} payment past due`;
+      noticeMessage = `Your ${tierDisplayName(assignedTier)} plan payment is overdue. Please renew promptly to avoid falling back to the Free plan.`;
+    } else if (isExpiringSoon && daysRemaining !== null) {
+      noticeLevel = 'warning';
+      badgeLabel = `${tierDisplayName(effectiveTier)} (${daysRemaining === 0 ? 'Expires Today' : `${daysRemaining}d left`})`;
+      noticeTitle =
+        daysRemaining === 0
+          ? `${tierDisplayName(assignedTier)} ${isTrialing ? 'trial' : 'plan'} expires today`
+          : `${tierDisplayName(assignedTier)} ${isTrialing ? 'trial' : 'plan'} expires in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}`;
+      noticeMessage = `Valid until ${formattedExpiry}. Renew before expiry to keep uninterrupted access to ${tierDisplayName(assignedTier)} features.`;
+    } else if (isTrialing && formattedExpiry && isPaidAssigned) {
+      noticeLevel = 'info';
+      badgeLabel = `${tierDisplayName(effectiveTier)} (Trial)`;
+      noticeTitle = `${tierDisplayName(assignedTier)} trial active`;
+      noticeMessage = `Trial ends on ${formattedExpiry}${daysRemaining !== null ? ` (${daysRemaining} days left)` : ''}.`;
+    }
+  } else if (isLocalPreview && isExpired && isPaidAssigned) {
+    noticeLevel = 'danger';
+    badgeLabel = `${tierDisplayName(assignedTier)} (Expired)`;
+    noticeTitle = `${tierDisplayName(assignedTier)} plan expired${formattedExpiry ? ` on ${formattedExpiry}` : ''}`;
+    noticeMessage = 'This local account’s allotted plan has expired. Update it in Admin Console or preview another plan.';
+  }
+
+  return {
+    assignedTier,
+    effectiveTier,
+    status: orgStatus,
+    expiresAt: orgExpiresAt,
+    formattedExpiry,
+    isExpired,
+    isCancelled,
+    isPastDue,
+    isTrialing,
+    isExpiringSoon,
+    daysRemaining,
+    isSuperAdminBypass,
+    isLocalPreview,
+    noticeLevel,
+    badgeLabel,
+    noticeTitle,
+    noticeMessage,
+  };
 }
 
 export function canAccessFeature(

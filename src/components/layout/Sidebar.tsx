@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { ThemeMode } from '../../utils/theme';
 import { SubscriptionTier, WorkspaceMode } from '../../types';
-import { canAccessFeature } from '../../utils/subscription';
+import { canAccessFeature, SubscriptionHealth } from '../../utils/subscription';
 import { useLanguage } from '../../context/LanguageContext';
 
 export type NavTab =
@@ -54,6 +54,7 @@ interface SidebarProps {
   isAdmin?: boolean;
   workspaceMode?: WorkspaceMode;
   subscriptionTier?: SubscriptionTier;
+  subscriptionHealth?: SubscriptionHealth;
   mobileOpen?: boolean;
   mobileDragProgress?: number | null;
   onCloseMobile?: () => void;
@@ -72,6 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isAdmin = false,
   workspaceMode = 'pro',
   subscriptionTier = 'business',
+  subscriptionHealth,
   mobileOpen = false,
   mobileDragProgress = null,
   onCloseMobile,
@@ -255,9 +257,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {shopCity}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {workspaceMode === 'quick' ? 'Quick Shop' : 'Workshop Pro'} •{' '}
-                {subscriptionTier.charAt(0).toUpperCase() + subscriptionTier.slice(1)}
+              <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                <span>
+                  {workspaceMode === 'quick' ? 'Quick Shop' : 'Workshop Pro'} •{' '}
+                  {subscriptionTier.charAt(0).toUpperCase() + subscriptionTier.slice(1)}
+                </span>
+                {subscriptionHealth?.noticeLevel === 'danger' && (
+                  <span className="px-1.5 py-0.2 rounded bg-red-500/25 text-red-300 font-mono text-[9px] font-bold">
+                    {subscriptionHealth.isExpired ? 'EXPIRED' : subscriptionHealth.isCancelled ? 'CANCELLED' : 'DUE'}
+                  </span>
+                )}
+                {subscriptionHealth?.noticeLevel === 'warning' && subscriptionHealth.daysRemaining !== null && (
+                  <span className="px-1.5 py-0.2 rounded bg-amber-500/25 text-amber-300 font-mono text-[9px] font-bold">
+                    {subscriptionHealth.daysRemaining === 0 ? 'EXP TODAY' : `${subscriptionHealth.daysRemaining}d LEFT`}
+                  </span>
+                )}
               </p>
             </div>
 
@@ -367,6 +381,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       >
                         <Icon className="w-4 h-4 shrink-0" />
                         <span className="truncate">{item.label}</span>
+                        {item.id === 'workshop' && !canAccessFeature(subscriptionTier, 'workshop_optimizer') && (
+                          <span className="ml-auto font-mono text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.2 rounded font-bold shrink-0">
+                            PRO
+                          </span>
+                        )}
+                        {item.id === 'reports' && !canAccessFeature(subscriptionTier, 'ca_reports') && (
+                          <span className="ml-auto font-mono text-[9px] bg-purple-500/20 text-purple-300 px-1.5 py-0.2 rounded font-bold shrink-0">
+                            BIZ
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -411,11 +435,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="flex items-center justify-between text-xs pt-1 border-t border-white/10">
+                <div className="flex items-center justify-between text-xs pt-1 border-t border-white/10 gap-2">
                   <span className="font-bold text-white truncate">{shopName}</span>
-                  <span className="font-mono text-[10px] text-emerald-300 bg-emerald-900/60 px-1.5 py-0.5 rounded shrink-0">
-                    {shopCity}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span
+                      className={`font-mono text-[9.5px] px-1.5 py-0.5 rounded uppercase font-bold ${
+                        subscriptionHealth?.noticeLevel === 'danger'
+                          ? 'bg-red-500/30 text-red-200'
+                          : subscriptionHealth?.noticeLevel === 'warning'
+                          ? 'bg-amber-500/30 text-amber-200'
+                          : 'bg-blue-500/25 text-blue-200'
+                      }`}
+                    >
+                      {subscriptionHealth?.isExpired && subscriptionHealth.assignedTier !== 'free'
+                        ? 'Free (Exp)'
+                        : subscriptionHealth?.isCancelled && subscriptionHealth.assignedTier !== 'free'
+                        ? 'Free (Off)'
+                        : subscriptionTier}
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-300 bg-emerald-900/60 px-1.5 py-0.5 rounded">
+                      {shopCity}
+                    </span>
+                  </div>
                 </div>
               </div>
             </aside>

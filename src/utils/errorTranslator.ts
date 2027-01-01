@@ -75,11 +75,22 @@ const EXACT_ERROR_TRANSLATIONS_HI: Record<string, string> = {
 
   // Auth, Team, Portal, Vault, Payments & Backup
   'Please enter both email and password.': 'कृपया ईमेल और पासवर्ड दोनों दर्ज करें।',
+  'Invalid login credentials': 'गलत ईमेल या पासवर्ड। कृपया दोबारा प्रयास करें।',
+  'Invalid login credentials.': 'गलत ईमेल या पासवर्ड। कृपया दोबारा प्रयास करें।',
+  'Email not confirmed': 'आपका ईमेल अभी सत्यापित नहीं हुआ है। कृपया अपना इनबॉक्स जांचें और सत्यापन लिंक पर क्लिक करें।',
+  'Email not confirmed.': 'आपका ईमेल अभी सत्यापित नहीं हुआ है। कृपया अपना इनबॉक्स जांचें और सत्यापन लिंक पर क्लिक करें।',
+  'User already registered': 'इस ईमेल से पहले से एक खाता पंजीकृत है।',
+  'User already registered.': 'इस ईमेल से पहले से एक खाता पंजीकृत है।',
   'No account found with this email. Please create an account first.': 'इस ईमेल से कोई खाता नहीं मिला। कृपया पहले नया खाता बनाएँ।',
   'Incorrect password. Please try again.': 'गलत पासवर्ड। कृपया दोबारा प्रयास करें।',
   'Please fill in your full name, shop name, and email.': 'कृपया अपना पूरा नाम, दुकान का नाम और ईमेल भरें।',
   'Password must be at least 6 characters long.': 'पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।',
+  'Password should be at least 6 characters.': 'पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।',
+  'Passwords do not match.': 'दोनों पासवर्ड मेल नहीं खा रहे हैं।',
+  'Could not update password. Please request a fresh reset link.': 'पासवर्ड अपडेट नहीं हो सका। कृपया नया रीसेट लिंक मँगवाएँ।',
   'An account with this email already exists.': 'इस ईमेल से पहले से एक खाता मौजूद है।',
+  'Email rate limit exceeded': 'बहुत बार ईमेल अनुरोध किया गया है। कृपया कुछ समय बाद दोबारा प्रयास करें।',
+  'Too many requests': 'बहुत अधिक प्रयास किए गए हैं। कृपया एक मिनट बाद दोबारा प्रयास करें।',
   'Please enter your registered email address.': 'कृपया अपना पंजीकृत ईमेल पता दर्ज करें।',
   'Password reset via email is unavailable while working in offline mode.': 'ऑफ़लाइन मोड में ईमेल द्वारा पासवर्ड रीसेट उपलब्ध नहीं है।',
   'Please enter your email address first.': 'कृपया पहले अपना ईमेल पता दर्ज करें।',
@@ -129,6 +140,14 @@ export function translateErrorMessage(message: string, targetLang: AppLanguage):
 
   const exact = EXACT_ERROR_TRANSLATIONS_HI[raw];
   if (exact) return exact;
+
+  // Case-insensitive common Supabase Auth error fallbacks
+  if (/^invalid login credentials\.?$/i.test(raw)) {
+    return 'गलत ईमेल या पासवर्ड। कृपया दोबारा प्रयास करें।';
+  }
+  if (/^email not confirmed\.?$/i.test(raw)) {
+    return 'आपका ईमेल अभी सत्यापित नहीं हुआ है। कृपया अपना इनबॉक्स जांचें और सत्यापन लिंक पर क्लिक करें।';
+  }
 
   // 1. Mobile digit count: "Enter a valid 10-digit mobile number (7/10 digits)."
   const mobileCountMatch = raw.match(/Enter a valid 10-digit mobile number \((\d+)\/10 digits\)\./i);
